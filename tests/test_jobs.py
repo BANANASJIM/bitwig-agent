@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from bitwig_agent.core import batch, jobs
-from bitwig_agent.core.invoke import Envelope, Error, Result, Running, follow_running, invoke, wrap
+from bitwig_agent.core import batch, composed, jobs
+from bitwig_agent.core.invoke import Envelope, Error, FollowOptions, Result, Running, follow_running, invoke, wrap
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.frontends import cli
 from bitwig_agent.frontends.mcp import envelope_result
@@ -357,3 +357,54 @@ async def test_follow_running_returns_error_envelope_on_invalid_port(monkeypatch
     assert isinstance(envelope, Error)
     assert envelope.usage is True
     assert envelope.error["code"] == "invalid_params"
+
+
+@pytest.mark.anyio
+async def test_resume_loop_sleeps_remaining_poll_interval_when_clock_advances_slightly(monkeypatch):
+    run_id = "20261222T010203000000Z-deadbeef"
+    running: dict[str, Any] = {
+        "job": {"id": "render:1", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/tree",
+    }
+    done: dict[str, Any] = {"runId": run_id, "findings": [], "nodes": []}
+    now = [0.0]
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(jobs, "clock", lambda: now[0])
+    monkeypatch.setattr(jobs, "sleep", fake_sleep)
+
+    replies = iter([running, done])
+
+    async def slightly_advancing(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        now[0] += 0.01
+        return next(replies)
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", slightly_advancing)
+    fake_client: Any = Client()
+    settled = await follow_running(
+        Running(running),
+        FollowOptions(method="project.analyzeTree", client=fake_client, timeout_ms=5000),
+    )
+    assert isinstance(settled, Result)
+    assert settled.result == done
+    assert sleeps == [pytest.approx(jobs.POLL_SECONDS - 0.01)]
+
+    now[0] = 0.0
+    sleeps.clear()
+
+    async def past_budget(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        now[0] += 10.0
+        return running
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", past_budget)
+    expired = await follow_running(
+        Running(running),
+        FollowOptions(method="project.analyzeTree", client=fake_client, timeout_ms=1000),
+    )
+    assert isinstance(expired, Running)
+    assert sleeps == []

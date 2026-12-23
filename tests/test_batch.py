@@ -359,3 +359,36 @@ async def test_refuse_call_timeouts_handles_missing_and_invalid_methods():
     assert response.structured_content is not None
     assert response.structured_content["code"] == "invalid_params"
     assert "<missing>" in response.structured_content["message"]
+
+
+@pytest.mark.anyio
+async def test_batch_enforces_timeout_ms_and_marks_remaining_entries_not_reached(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(batch.time, "monotonic", lambda: now[0])
+
+    class TimedHost:
+        def __init__(self, step_seconds: float) -> None:
+            self.step_seconds = step_seconds
+            self.calls: list[tuple[str, int]] = []
+
+        async def call(self, method: str, params: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+            self.calls.append((method, timeout_ms))
+            now[0] += self.step_seconds
+            return dict(ANSWERS["native"])
+
+    slow: Any = TimedHost(0.3)
+    expired = await invoke("batch", {"calls": [WRITE, WRITE, WRITE], "timeoutMs": 200}, slow)
+    assert not isinstance(expired, Error)
+    assert slow.calls == [("transport.set", 200)]
+    assert expired.result["outcome"] == "not_applied"
+    assert expired.result["reason"] == "not_reached"
+    assert expired.result["entries"] == [ANSWERS["native"], NOT_REACHED, NOT_REACHED]
+
+    now[0] = 0.0
+    fast: Any = TimedHost(0.1)
+    short_write = {"method": "transport.set", "params": {"playing": False, "timeoutMs": 150}}
+    completed = await invoke("batch", {"calls": [WRITE, short_write], "timeoutMs": 1000}, fast)
+    assert not isinstance(completed, Error)
+    assert fast.calls == [("transport.set", 1000), ("transport.set", 150)]
+    assert completed.result["outcome"] == "applied"
+    assert completed.result["entries"] == [ANSWERS["native"], ANSWERS["native"]]

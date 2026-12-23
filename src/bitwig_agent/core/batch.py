@@ -7,7 +7,9 @@ every later call is not_reached. The result is the calls' own results in input o
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, NamedTuple
 
@@ -16,9 +18,11 @@ from pydantic import ValidationError
 from bitwig_agent.core import invoke as call_path
 from bitwig_agent.core import views
 from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
-from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, worst
+from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, timeout_default, worst
 from bitwig_agent.protocol.batch import BatchCall
 from bitwig_agent.protocol.clips import plain
+from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 
 Emit = Callable[["call_path.Envelope"], None]
 Start = Callable[[int], None]
@@ -209,6 +213,49 @@ async def _check_view_hash(expect_view_hash: str, client: Any) -> call_path.Erro
     return None
 
 
+@dataclass(frozen=True)
+class _RunOptions:
+    emit: Emit | None = None
+    start: Start | None = None
+    expect_view_hash: str | None = None
+    timeout_ms: int | None = None
+
+
+def _bounded_params(call: Mapping[str, Any], deadline: float | None) -> dict[str, Any]:
+    params: dict[str, Any] = dict(call.get("params") or {})
+    if deadline is None:
+        return params
+    remaining_ms = max(MIN_TIMEOUT_MS, int((deadline - time.monotonic()) * 1000))
+    spec = TOOLS[call["method"]]
+    requested = params.get("timeoutMs", timeout_default(spec.model))
+    if remaining_ms < requested:
+        params["timeoutMs"] = min(remaining_ms, spec.max_timeout_ms)
+    return params
+
+
+async def _execute(calls: Sequence[Mapping[str, Any]], client: Any, options: _RunOptions) -> call_path.Envelope:
+    error = _preflight(calls)
+    if error is not None:
+        return error
+    deadline = None if options.timeout_ms is None else time.monotonic() + options.timeout_ms / 1000.0
+    if options.expect_view_hash is not None:
+        stale = await _check_view_hash(options.expect_view_hash, client)
+        if stale is not None:
+            return stale
+    envelopes: list[call_path.Envelope] = []
+    for call in calls:
+        if (envelopes and envelopes[-1].stops) or (deadline is not None and time.monotonic() >= deadline):
+            envelope: call_path.Envelope = call_path.Result(dict(NOT_REACHED))
+        else:
+            if options.start is not None:
+                options.start(len(envelopes))
+            envelope = await call_path.invoke(call["method"], _bounded_params(call, deadline), client)
+        envelopes.append(envelope)
+        if options.emit is not None:
+            options.emit(envelope)
+    return call_path.wrap(report(calls, envelopes))
+
+
 async def run(
     calls: Sequence[Mapping[str, Any]],
     client: Any = None,
@@ -219,25 +266,7 @@ async def run(
 ) -> call_path.Envelope:
     """The batch's envelope. A front end streaming rows gets start(index) as a call is sent and emit(envelope) for
     every row as it is final, the not_reached ones included."""
-    error = _preflight(calls)
-    if error is not None:
-        return error
-    if expect_view_hash is not None:
-        stale = await _check_view_hash(expect_view_hash, client)
-        if stale is not None:
-            return stale
-    envelopes: list[call_path.Envelope] = []
-    for call in calls:
-        if envelopes and envelopes[-1].stops:
-            envelope: call_path.Envelope = call_path.Result(dict(NOT_REACHED))
-        else:
-            if start is not None:
-                start(len(envelopes))
-            envelope = await call_path.invoke(call["method"], call.get("params", {}), client)
-        envelopes.append(envelope)
-        if emit is not None:
-            emit(envelope)
-    return call_path.wrap(report(calls, envelopes))
+    return await _execute(calls, client, _RunOptions(emit=emit, start=start, expect_view_hash=expect_view_hash))
 
 
 def refuse_call_timeouts(args: Mapping[str, Any]) -> call_path.Error | None:
@@ -257,7 +286,11 @@ def refuse_call_timeouts(args: Mapping[str, Any]) -> call_path.Error | None:
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     """The composed method: a refused batch is the call's error (nothing ran), else its result."""
-    envelope = await run(args["calls"], client, expect_view_hash=args.get("expectViewHash"))
+    envelope = await _execute(
+        args["calls"],
+        client,
+        _RunOptions(expect_view_hash=args.get("expectViewHash"), timeout_ms=timeout_ms),
+    )
     if isinstance(envelope, call_path.Error):
         raise BridgeError(envelope.error)
     return envelope.result
