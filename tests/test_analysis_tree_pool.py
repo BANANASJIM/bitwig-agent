@@ -30,7 +30,7 @@ def stems(tmp_path):
     }
 
 
-@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.usefixtures("spawn_pool")
 def test_the_pool_measures_what_one_file_after_another_does_and_caches_it(tmp_path):
     files = stems(tmp_path)
     project = tmp_path / "project"
@@ -48,7 +48,7 @@ def test_the_pool_measures_what_one_file_after_another_does_and_caches_it(tmp_pa
     assert again == serial
 
 
-@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.usefixtures("spawn_pool")
 def test_a_failing_file_ends_the_measurement_with_its_own_error(tmp_path):
     (tmp_path / "broken.wav").write_text("not audio", encoding="utf-8")
     files = {**stems(tmp_path), "broken": tmp_path / "broken.wav"}
@@ -62,11 +62,16 @@ def two_cpus(monkeypatch):
     monkeypatch.setattr(pool, "usable_cpus", lambda: 2)
 
 
+@pytest.fixture
+def spawn_pool(monkeypatch, two_cpus):
+    monkeypatch.setattr(pool, "can_spawn", lambda _start="spawn": True)
+
+
 async def collect(fn, tasks):
     return {key: value async for key, value in pool.completed(fn, tasks)}
 
 
-@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.usefixtures("spawn_pool")
 def test_a_worker_runs_single_threaded_and_the_parent_environment_is_never_touched(monkeypatch):
     monkeypatch.setenv("OMP_NUM_THREADS", "7")
     monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
@@ -91,13 +96,13 @@ def test_one_task_or_one_cpu_runs_in_this_process(monkeypatch):
 
 
 @pytest.mark.skipif(not hasattr(os, "nice"), reason="no process priority on this platform")
-@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.usefixtures("spawn_pool")
 def test_workers_are_niced_below_the_parent():
     if sys.platform != "win32":
         assert asyncio.run(collect(os.nice, {"a": (0,), "b": (0,)})) == dict.fromkeys("ab", os.nice(0) + pool.NICE)
 
 
-@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.usefixtures("spawn_pool")
 def test_abandoning_the_measurement_does_not_block_the_event_loop():
     async def abandon():
         finished = pool.completed(time.sleep, {"a": (5,), "b": (5,)})
@@ -119,7 +124,7 @@ def _fail_after(delay: float, label: str) -> None:
     raise ValueError(label)
 
 
-@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.usefixtures("spawn_pool")
 def test_sibling_failure_logs_no_unretrieved_task_exceptions():
     async def run() -> list[dict[str, object]]:
         errors: list[dict[str, object]] = []
@@ -166,13 +171,47 @@ def test_can_spawn_rejects_missing_or_non_file_main_under_spawn_and_forkserver(m
     assert pool.can_spawn("fork") is True
 
 
-def test_can_spawn_allows_existing_script_file(monkeypatch, tmp_path):
-    script = tmp_path / "run.py"
-    script.write_text("", encoding="utf-8")
+def test_can_spawn_rejects_user_scripts_and_allows_packaged_entrypoints(monkeypatch, tmp_path):
+    user_script = tmp_path / "user_script.py"
+    user_script.write_text("", encoding="utf-8")
     fake_main = types.ModuleType("__main__")
-    fake_main.__file__ = str(script)
+    fake_main.__file__ = str(user_script)
+    fake_main.__package__ = None
     monkeypatch.setitem(sys.modules, "__main__", fake_main)
-    assert pool.can_spawn("spawn") is True
+    assert pool.can_spawn("spawn") is False
+    assert pool.can_spawn("forkserver") is False
+    assert pool.can_spawn("fork") is True
+
+    fake_main.__package__ = "bitwig_agent_user"
+    assert pool.can_spawn("spawn") is False
+
+    for pkg in ("bitwig_agent", "bitwig_agent.frontends"):
+        fake_main.__package__ = pkg
+        assert pool.can_spawn("spawn") is True
+        assert pool.can_spawn("forkserver") is True
+
+    fake_main.__package__ = None
+    for name in ("bitwig-agent", "bitwig-agent-mcp", "bitwig-agent.exe", "bitwig-agent-script.py"):
+        entrypoint = tmp_path / name
+        entrypoint.write_text("", encoding="utf-8")
+        fake_main.__file__ = str(entrypoint)
+        assert pool.can_spawn("spawn") is True
+
+
+def test_completed_runs_from_unguarded_user_script_without_broken_process_pool(tmp_path):
+    script = tmp_path / "user_script.py"
+    script.write_text(
+        "import asyncio, os\n"
+        "from bitwig_agent.analysis_tree import pool\n"
+        "pool.usable_cpus = lambda: 2\n"
+        "async def run():\n"
+        "    return {k: v async for k, v in pool.completed(os.getpid, {'a': (), 'b': ()})}\n"
+        "res = asyncio.run(run())\n"
+        "assert res == {'a': os.getpid(), 'b': os.getpid()}, res\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run([sys.executable, str(script)], text=True, capture_output=True, check=False)
+    assert proc.returncode == 0, proc.stderr
 
 
 @pytest.mark.usefixtures("two_cpus")

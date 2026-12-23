@@ -353,11 +353,14 @@ async def _resume_loop(target: str, envelope: Running, opts: FollowOptions) -> E
         )
         if opts.on_step is not None:
             opts.on_step(current)
-        if isinstance(current, Running) and not jobs.is_acknowledged(current.result) and jobs.clock() <= before:
-            remaining = until - jobs.clock()
+        if isinstance(current, Running) and not jobs.is_acknowledged(current.result):
+            now = jobs.clock()
+            remaining = until - now
             if remaining <= 0:
                 break
-            await jobs.sleep(min(jobs.POLL_SECONDS, remaining))
+            delay = jobs.POLL_SECONDS - max(0.0, now - before)
+            if delay > 0:
+                await jobs.sleep(min(delay, remaining))
     return current
 
 

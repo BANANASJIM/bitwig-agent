@@ -13,6 +13,16 @@ from typing import Any
 
 NICE = 10
 SINGLE_THREAD = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
+SAFE_MAIN_NAMES = frozenset(
+    {
+        "bitwig-agent",
+        "bitwig-agent-mcp",
+        "bitwig-agent.exe",
+        "bitwig-agent-mcp.exe",
+        "bitwig-agent-script.py",
+        "bitwig-agent-mcp-script.py",
+    }
+)
 
 
 def initialize_worker() -> None:
@@ -32,6 +42,13 @@ def _consume(task: asyncio.Task[Any]) -> None:
         task.exception()
 
 
+def _is_packaged_main(main: object, main_file: str) -> bool:
+    package = getattr(main, "__package__", None)
+    if isinstance(package, str) and (package == "bitwig_agent" or package.startswith("bitwig_agent.")):
+        return True
+    return Path(main_file).name in SAFE_MAIN_NAMES
+
+
 def can_spawn(start_method: str = "spawn") -> bool:
     if start_method not in ("spawn", "forkserver"):
         return True
@@ -39,7 +56,7 @@ def can_spawn(start_method: str = "spawn") -> bool:
     main_file = getattr(main, "__file__", None)
     if not isinstance(main_file, str) or not main_file or main_file.startswith("<"):
         return False
-    return Path(main_file).is_file()
+    return Path(main_file).is_file() and _is_packaged_main(main, main_file)
 
 
 async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]) -> AsyncGenerator[tuple[str, Any]]:
