@@ -223,6 +223,7 @@ def settle(cm: ClassMap) -> None:
 
 def build(old: Jar, new: Jar) -> ClassMap:
     cm = ClassMap(old, new)
+    # A class with a plain name in both jars is mapped already, and add() keeps that pair.
     for a, (b, number) in typenumbers.pairs(old, new).items():
         cm.add(a, b, f"type-number({number})")
     fingerprint_round(cm, FINGERPRINT_LEVELS)

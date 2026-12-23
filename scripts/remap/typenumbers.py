@@ -8,7 +8,7 @@ both give (generated base class, model class) per number.
 
 import re
 import struct
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .bytecode import tokens
 from .classfile import LOOKUPSWITCH, TABLESWITCH, ClassFile, Member, code_body, instructions
@@ -18,7 +18,8 @@ Pair = tuple[str | None, str | None]
 CLASS_GETTER = "()Ljava/lang/Class;"
 CLASS_BY_NUMBER = "(I)Ljava/lang/Class;"
 SYNTHETIC = 0x1000
-ICONST_0, BIPUSH, SIPUSH, LDC_INT = 0x03, "10", "11", "12 N:"
+ICONST_0, BIPUSH, SIPUSH = 0x03, "10", "11"
+LDC_INT = re.compile(r"1[23] N:([0-9a-f]{8})")  # ldc and ldc_w
 NAMED_NUMBER = re.compile(r"b7 R10:\S+\.<init>:\(Ljava/lang/String;I\)V")
 ASKS_BASE = re.compile(r"b8 R1[01]:(\S+)\.([^.:]+):\(\)Ljava/lang/Class;")
 THROWS = "bb C:java/lang/IllegalStateException"
@@ -33,8 +34,8 @@ def body(c: ClassFile, m: Member) -> list[str]:
 
 def number(token: str) -> int | None:
     """The int a push instruction pushes, as `tokens` renders it."""
-    if token.startswith(LDC_INT):
-        return int.from_bytes(bytes.fromhex(token[len(LDC_INT) :]), "big", signed=True)
+    if loaded := LDC_INT.fullmatch(token):
+        return int.from_bytes(bytes.fromhex(loaded[1]), "big", signed=True)
     if token[:2] in (BIPUSH, SIPUSH):
         return int.from_bytes(bytes.fromhex(token[2:]), "big", signed=True)
     return int(token, 16) - ICONST_0 if re.fullmatch("0[3-8]", token) else None
@@ -120,19 +121,19 @@ def type_numbers(jar: Jar) -> dict[int, Pair]:
     return {key: next(iter(pairs)) for key, pairs in found.items() if len(pairs) == 1}
 
 
+def claims(numbers: dict[int, Pair]) -> Counter[str]:
+    """How many numbers of one jar name each class."""
+    return Counter(c for pair in numbers.values() for c in pair if c is not None)
+
+
 def pairs(old: Jar, new: Jar) -> dict[str, tuple[str, int]]:
-    """old class -> (new class, type number) for the types both jars number. A class two numbers disagree on, or whose
-    new class another one claims, is left out."""
+    """old class -> (new class, type number) for the types both jars number. A class that two numbers of its own jar
+    name is left out."""
     before, after = type_numbers(old), type_numbers(new)
-    forward: defaultdict[str, dict[str, int]] = defaultdict(dict)
-    backward: defaultdict[str, set[str]] = defaultdict(set)
-    for key in sorted(before.keys() & after.keys()):
-        for a, b in zip(before[key], after[key], strict=True):
-            if a in old and b in new:
-                forward[a].setdefault(b, key)
-                backward[b].add(a)
+    old_claims, new_claims = claims(before), claims(after)
     return {
-        a: next(iter(targets.items()))
-        for a, targets in forward.items()
-        if len(targets) == 1 and len(backward[next(iter(targets))]) == 1
+        a: (b, key)
+        for key in sorted(before.keys() & after.keys())
+        for a, b in zip(before[key], after[key], strict=True)
+        if a in old and b in new and old_claims[a] == new_claims[b] == 1
     }
