@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.project_analysis.model import Device, Lane, Song, TrackChain
@@ -22,7 +23,7 @@ DIRECTIONS = {"up": "rise", "down": "fall", "flat": "flat"}
 """The metric's words for how a lane moves, as the intent writes them."""
 
 
-async def read_enabled(client: Any, song: Song, timeout_ms: int, reads: Counter[str]) -> dict[str, Any]:
+async def read_enabled(client: HostClient, song: Song, timeout_ms: int, reads: Counter[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for chain in song.chains or ():
         for device in chain.devices:

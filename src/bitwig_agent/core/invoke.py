@@ -6,7 +6,7 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from bitwig_agent.client import BridgeClient, configured_port
+from bitwig_agent.client import BridgeClient, HostClient, configured_port, is_read_only
 from bitwig_agent.core import composed, jobs, views
 from bitwig_agent.core.jobs import follow, is_running
 from bitwig_agent.core.serialize import load_json
@@ -28,6 +28,7 @@ __all__ = [
     "Envelope",
     "Error",
     "FollowOptions",
+    "HostClient",
     "NotApplied",
     "Outcome",
     "Result",
@@ -42,6 +43,7 @@ __all__ = [
     "invalid_params",
     "invalid_params_error",
     "invoke",
+    "is_read_only",
     "is_running",
     "make_client",
     "offer_alternatives",
@@ -260,7 +262,7 @@ def _prepare_call(
     return prepare(name, args)
 
 
-def _select_bridge(client: BridgeClient | None, *, read_only: bool) -> BridgeClient:
+def _select_bridge(client: HostClient | None, *, read_only: bool) -> HostClient:
     if client is not None:
         return client
     return BridgeClient(configured_port(), read_only=True) if read_only else BridgeClient(configured_port())
@@ -269,7 +271,7 @@ def _select_bridge(client: BridgeClient | None, *, read_only: bool) -> BridgeCli
 async def invoke(
     name: str,
     args: Mapping[str, Any],
-    client: BridgeClient | None = None,
+    client: HostClient | None = None,
     *,
     read_only: bool = False,
     allow_local_files: bool = True,
@@ -284,12 +286,12 @@ async def invoke(
 async def _invoke(
     name: str,
     args: Mapping[str, Any],
-    client: BridgeClient | None,
+    client: HostClient | None,
     *,
     read_only: bool = False,
     allow_local_files: bool = True,
 ) -> Envelope:
-    effective_read_only = read_only or bool(getattr(client, "read_only", False))
+    effective_read_only = is_read_only(client, read_only)
     prepared = _prepare_call(
         name,
         args,
@@ -316,7 +318,7 @@ async def _invoke(
 class FollowOptions:
     method: str | None = None
     params: Mapping[str, Any] | None = None
-    client: BridgeClient | None = None
+    client: HostClient | None = None
     timeout_ms: int | None = None
     read_only: bool = False
     allow_local_files: bool = True
@@ -371,7 +373,7 @@ async def follow_running(envelope: Running, options: FollowOptions | None = None
     target = jobs.resume_method(envelope.result, opts.method)
     if target is not None:
         return await _resume_loop(target, envelope, opts)
-    effective_read_only = opts.read_only or bool(getattr(opts.client, "read_only", False))
+    effective_read_only = is_read_only(opts.client, opts.read_only)
     follower = follow if opts.follow_job is None else opts.follow_job
     try:
         bridge = _select_bridge(opts.client, read_only=effective_read_only)

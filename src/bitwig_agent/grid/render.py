@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from typing import Any, NamedTuple
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import bridge_error, unknown_result
 from bitwig_agent.grid.read import GridCall, device_target, host_call, read_graph, read_params
 from bitwig_agent.protocol.base import Verification
@@ -392,7 +393,7 @@ def _written(path: str, fmt: str, data: bytes) -> dict[str, Any]:
     return unknown_result("readback_mismatch", f"{path} does not read back as the {fmt} file just written")
 
 
-async def render(client: Any, args: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+async def render(client: HostClient, args: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
     path, fmt, overwrite = args["outPath"], args.get("fileType", "svg"), args.get("overwrite", False)
     if not overwrite and os.path.exists(path):
         raise bridge_error("target_exists", f"{path} exists; pass overwrite=true to replace it")

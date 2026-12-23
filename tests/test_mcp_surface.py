@@ -1,7 +1,7 @@
 import json
 import re
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from fakes import SPEC, FakeGrid
@@ -274,7 +274,7 @@ async def test_handlers_run_in_process_for_help_unexposed_and_methods(host, monk
 
 async def test_grid_apply_still_reaches_the_hidden_blocks_through_the_client():
     host = FakeGrid()
-    envelope = await invoke("grid.apply", SPEC, client=cast(Any, host))
+    envelope = await invoke("grid.apply", SPEC, client=host)
     assert not isinstance(envelope, Error)
     assert envelope.result["outcome"] == "applied"
     reached = {method for method, _ in host.calls}

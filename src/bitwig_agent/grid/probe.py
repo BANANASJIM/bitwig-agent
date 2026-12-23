@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from bitwig_agent.audio import checks, live, offline
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.grid.read import GridCall, device_target, host_call, module_names, read_graph
 from bitwig_agent.grid.safety import RECORDING_FLAGS
@@ -139,7 +140,7 @@ def _checked_keep_path(args: dict[str, Any]) -> str | None:
     return keep
 
 
-async def _playing(client: Any, timeout_ms: int) -> bool:
+async def _playing(client: HostClient, timeout_ms: int) -> bool:
     """Whether the transport plays; refuses recording or automation write. Reads only."""
     transport = await client.call("transport.get", {}, timeout_ms)
     unsafe = [k for k in RECORDING_FLAGS if transport.get(k) is not False]
@@ -231,7 +232,7 @@ async def _put_back(rewire: _Rewire, capture_error: BaseException | None) -> dic
     return restored
 
 
-async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def probe(client: HostClient, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     backend = await live.preflight()
     allow_audible = args.get("allowAudible", False)
     module, port_key = _parse_port(args["port"])

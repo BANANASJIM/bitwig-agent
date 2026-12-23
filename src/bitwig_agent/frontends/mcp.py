@@ -28,9 +28,9 @@ from mcp.types import (
 
 from bitwig_agent.core import batch, shaping, views
 from bitwig_agent.core.invoke import (
-    BridgeClient,
     Envelope,
     Error,
+    HostClient,
     ask_help,
     invalid_params,
     invalid_params_error,
@@ -115,7 +115,7 @@ def spell_methods(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class _DispatchOptions:
-    client: BridgeClient | None = None
+    client: HostClient | None = None
     read_only: bool = False
     allow_local_files: bool = True
 
@@ -173,7 +173,7 @@ async def call_tool(
     ctx: ServerRequestContext,
     params: CallToolRequestParams,
     *,
-    client: BridgeClient | None = None,
+    client: HostClient | None = None,
     read_only: bool = False,
     allow_local_files: bool = True,
 ) -> CallToolResult:
@@ -186,7 +186,7 @@ async def call_tool(
 
 
 def create_server(
-    client: BridgeClient | None = None,
+    client: HostClient | None = None,
     *,
     read_only: bool = False,
     allow_local_files: bool = True,

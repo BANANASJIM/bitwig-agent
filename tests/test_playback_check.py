@@ -153,7 +153,7 @@ def test_playback_check_protocol_validation_and_read_only():
 async def test_healthy_playback_check_is_read_only_and_ok(monkeypatch):
     _patch_sidecars(monkeypatch, route={"mode": "status", "silent": False, "links": [{"from": "a", "to": "b"}]})
     client = FakePlaybackClient()
-    envelope = await invoke("playback.check", {"windowMs": 600}, client=cast(Any, client), read_only=True)
+    envelope = await invoke("playback.check", {"windowMs": 600}, client=client, read_only=True)
     assert not isinstance(envelope, Error)
     result = envelope.result
     assert result["engineActive"] is True

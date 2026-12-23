@@ -331,7 +331,7 @@ class NoHost:
 
 
 def from_file(path, tracks):
-    return asyncio.run(invoke("song.beatRelay", {"tracks": tracks, "file": path}, NoHost()))  # type: ignore[arg-type]
+    return asyncio.run(invoke("song.beatRelay", {"tracks": tracks, "file": path}, NoHost()))
 
 
 def test_a_saved_project_read_answers_without_a_host(tmp_path):
@@ -444,7 +444,7 @@ def test_same_name_tracks_keep_their_own_partial_reads_and_stems(tmp_path):
             if e["method"] == "notes.get" and e["target"]["track"]["id"] == "b"
         ],
     )
-    out = asyncio.run(invoke("song.beatRelay", {"tracks": ["a"], "file": path}, NoHost()))  # type: ignore[arg-type]
+    out = asyncio.run(invoke("song.beatRelay", {"tracks": ["a"], "file": path}, NoHost()))
     assert isinstance(out, Result)
     assert len(out.result["findings"]) == 1
     assert "unknownSpans" not in out.result["tracks"][0]

@@ -1366,6 +1366,12 @@ def test_replay_falls_back_to_live_client_and_keeps_key_error_offline():
         with pytest.raises(KeyError):
             asyncio.run(offline_replay.call("tracks.list", {}, 5000))
 
+    left_out = bridge_error("limit_reached", "too large", "read it").error
+    unbacked = acquire.Replay([{"method": "notes.get", "target": {"id": "c"}, "error": left_out}], None)
+    with pytest.raises(BridgeError) as raised:
+        asyncio.run(unbacked.call("notes.get", {"target": {"id": "c"}}, 5000))
+    assert raised.value.error == left_out
+
 
 def test_mixer_guards_parent_cycles_and_missing_send_effect_tracks():
     a = strip("a", "A", "Group", "-2.0 dB", parent=track_ref("b", "B"))

@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Coroutine
 from typing import Any, NamedTuple
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import bridge_error
 
 GridCall = Callable[[str, dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]]
@@ -22,12 +23,11 @@ def device_target(args: dict[str, Any]) -> dict[str, Any]:
     return {"target": args["target"]}
 
 
-def host_call(client: Any, target: dict[str, Any], timeout_ms: int) -> GridCall:
+def host_call(client: HostClient, target: dict[str, Any], timeout_ms: int) -> GridCall:
     """A GridCall that addresses `target` on every method."""
 
     async def call(method: str, params: dict[str, Any]) -> dict[str, Any]:
-        result: dict[str, Any] = await client.call(method, {**target, **params}, timeout_ms)
-        return result
+        return await client.call(method, {**target, **params}, timeout_ms)
 
     return call
 

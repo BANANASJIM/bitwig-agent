@@ -8,7 +8,7 @@ import json
 import os
 import uuid
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any
+from typing import Any, Protocol
 
 from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, bridge_error, unknown_result
@@ -146,6 +146,14 @@ def _transport_failure(exc: Exception, method: str, params: dict[str, Any], disp
     if dispatched and not TOOLS[method].read_only:
         return unknown_result(reason, message + " The request was not retried.", inspect_for(method, params))
     raise bridge_error(reason, message) from exc
+
+
+class HostClient(Protocol):
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int, /) -> dict[str, Any]: ...
+
+
+def is_read_only(client: HostClient | None, read_only: bool = False) -> bool:
+    return read_only or bool(getattr(client, "read_only", False))
 
 
 class BridgeClient:

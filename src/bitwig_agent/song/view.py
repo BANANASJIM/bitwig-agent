@@ -18,6 +18,7 @@ from dataclasses import replace
 from typing import Any, NamedTuple
 
 from bitwig_agent.analysis.pitch import key_spec, parse_key
+from bitwig_agent.client import HostClient
 from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
@@ -46,7 +47,7 @@ class Reading(NamedTuple):
     enabled: dict[str, Any]
 
 
-async def _read_declared_key(extra: Any, timeout_ms: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
+async def _read_declared_key(extra: HostClient, timeout_ms: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
     try:
         return declared_key(await extra.call("project.key.get", {}, TOOLS["project.key.get"].bound(timeout_ms))), None
     except BridgeError as exc:
@@ -64,7 +65,9 @@ def _base_reads(song: Song) -> Counter[str]:
     return counts
 
 
-async def _read_from(source: Any, extra: Any, timeout_ms: int, with_mix: bool, inputs: frozenset[str]) -> Reading:
+async def _read_from(
+    source: acquire.Replay | acquire.Saved, extra: HostClient, timeout_ms: int, with_mix: bool, inputs: frozenset[str]
+) -> Reading:
     song = await acquire.acquire(source, timeout_ms, include_muted=True, keep_unreadable=True, inputs=inputs)
     reads = Counter(source.served)
     enabled = await mix.read_enabled(extra, song, timeout_ms, reads) if with_mix else {}
@@ -75,7 +78,7 @@ async def _read_from(source: Any, extra: Any, timeout_ms: int, with_mix: bool, i
 
 async def view_hash_for(
     song: Song,
-    client: Any,
+    client: HostClient,
     timeout_ms: int,
     args: dict[str, Any] | None = None,
 ) -> str:
@@ -91,7 +94,7 @@ async def view_hash_for(
     return str(build(reading, options)["source"]["viewHash"])
 
 
-async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:
+async def read(client: HostClient, timeout_ms: int, with_mix: bool = False) -> Reading:
     inputs = frozenset(acquire.HOST_READS) if with_mix else frozenset()
     replay = await acquire.read_project(client, include_muted=True, inputs=inputs)
     return await _read_from(replay, client, timeout_ms, with_mix, inputs)
@@ -110,7 +113,7 @@ async def read_file(path: str, timeout_ms: int, with_mix: bool = False) -> tuple
     return reading, saved
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def handle(client: HostClient, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     with_mix = args.get("level", 1) >= MIX_LEVEL
     reading = (
         (await read_file(args["file"], timeout_ms, with_mix))[0]

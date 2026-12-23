@@ -12,13 +12,14 @@ from typing import Any
 
 from bitwig_agent.analysis.metrics import REGISTRY, Metric, MissingExtra, evaluate
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, Section, sections_from_args
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX
 from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections, song_end
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def handle(client: HostClient, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     if "midiPath" in args:
         song = acquire.from_midi(args["midiPath"])
     else:

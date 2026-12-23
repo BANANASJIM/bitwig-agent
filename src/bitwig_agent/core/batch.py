@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 from pydantic import ValidationError
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.core import invoke as call_path
 from bitwig_agent.core import views
 from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
@@ -196,7 +197,7 @@ def validate_batch(calls: Sequence[Mapping[str, Any]]) -> call_path.Error | None
     return _preflight(calls)
 
 
-async def _check_view_hash(expect_view_hash: str, client: Any) -> call_path.Error | None:
+async def _check_view_hash(expect_view_hash: str, client: HostClient | None) -> call_path.Error | None:
     view = await call_path.invoke("song.view", {"level": 0}, client)
     if isinstance(view, call_path.Error):
         return view
@@ -235,7 +236,9 @@ def _bounded_params(call: Mapping[str, Any], remaining_ms: int | None) -> dict[s
     return params
 
 
-async def _execute(calls: Sequence[Mapping[str, Any]], client: Any, options: _RunOptions) -> call_path.Envelope:
+async def _execute(
+    calls: Sequence[Mapping[str, Any]], client: HostClient | None, options: _RunOptions
+) -> call_path.Envelope:
     error = _preflight(calls)
     if error is not None:
         return error
@@ -261,7 +264,7 @@ async def _execute(calls: Sequence[Mapping[str, Any]], client: Any, options: _Ru
 
 async def run(
     calls: Sequence[Mapping[str, Any]],
-    client: Any = None,
+    client: HostClient | None = None,
     emit: Emit | None = None,
     start: Start | None = None,
     *,
@@ -287,7 +290,7 @@ def refuse_call_timeouts(args: Mapping[str, Any]) -> call_path.Error | None:
     return refused(calls, refusals) if any(refusals) else None
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def handle(client: HostClient | None, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     """The composed method: a refused batch is the call's error (nothing ran), else its result."""
     envelope = await _execute(
         args["calls"],
