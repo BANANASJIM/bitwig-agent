@@ -143,4 +143,15 @@ final class NativeAutomationAccessTest {
             HostBridge.checkSchema(HostFixture.SPECS, "automation.points.get", req);
         }
     }
+
+    @Test
+    void normalizeSpreadReturnsZeroForNonPositiveOrNonFiniteSpan() {
+        assertEquals(0.5, NativeAutomationAccess.normalizeSpread(1.5, 3.0), 1e-12);
+        assertEquals(0.0, NativeAutomationAccess.normalizeSpread(0.0, 0.0), 1e-12);
+        assertEquals(0.0, NativeAutomationAccess.normalizeSpread(2.0, 0.0), 1e-12);
+        assertEquals(0.0, NativeAutomationAccess.normalizeSpread(2.0, -4.0), 1e-12);
+        assertEquals(0.0, NativeAutomationAccess.normalizeSpread(2.0, Double.NaN), 1e-12);
+        assertEquals(0.0, NativeAutomationAccess.normalizeSpread(2.0, Double.POSITIVE_INFINITY), 1e-12);
+        assertEquals(0.0, NativeAutomationAccess.normalizeSpread(2.0, Double.NEGATIVE_INFINITY), 1e-12);
+    }
 }

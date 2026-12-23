@@ -379,11 +379,16 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
      * ({@code automation.lane.parameter}, declared by the lane's base class), bound on first use.
      */
     private final class Listing {
-        final Method list, parameter;
+        final Method list, parameter, parameterName;
 
         Listing() throws ReflectiveOperationException {
             list = a.exactMethod("automation.laneSet.lanes", List.class, false);
             parameter = a.exactMethod("automation.lane.parameter", parameterType, false);
+            parameterName = a.exactMethod("parameter.target.name", String.class, false);
+        }
+
+        String parameterName(Object target) {
+            return target == null ? null : (String) a.invoke(parameterName, target);
         }
     }
 
@@ -942,7 +947,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         double normalizedSpread(Object point) {
             if (kind != AutomationLane.Values.CONTINUOUS) return 0;
             Spread s = spread();
-            return (Double) a.invoke(s.get, point) / s.span(range);
+            return normalizeSpread((Double) a.invoke(s.get, point), s.span(range));
         }
 
         /**
@@ -1117,7 +1122,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             Object parameter = laneParams[i];
             Integer candidate = known.get(parameter);
             Object[] device = candidate == null && parameter != null ? direct.get(parameter) : null;
-            out.add(listed(laneList.get(i), parameter, candidate == null ? -1 : candidate, device));
+            out.add(listed(l, laneList.get(i), parameter, candidate == null ? -1 : candidate, device));
         }
         check.run();
         a.requireModelThread(owner);
@@ -1175,8 +1180,12 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
     }
 
-    private AutomationModule.Listed listed(Object lane, Object parameter, int candidate, Object[] device) {
-        String name = parameters.chains().parameterName(parameter);
+    static double normalizeSpread(double spread, double span) {
+        return span <= 0.0 || !Double.isFinite(span) ? 0.0 : spread / span;
+    }
+
+    private AutomationModule.Listed listed(Listing l, Object lane, Object parameter, int candidate, Object[] device) {
+        String name = l.parameterName(parameter);
         Object timeline = arrangerPoints(lane);
         List<?> natives = (List<?>) a.invoke(events, timeline);
         Object scale = natives.isEmpty() ? null : a.invoke(range, timeline);

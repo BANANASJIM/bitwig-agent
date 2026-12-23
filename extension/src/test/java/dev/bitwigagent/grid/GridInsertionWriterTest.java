@@ -554,6 +554,48 @@ public final class GridInsertionWriterTest {
     }
 
     @Test
+    void staticAckReleasesHoldWithoutInsertionWriterOrFootprints() {
+        Fixture partial = new Fixture();
+        String device = device(partial);
+        partial.guard.poison(partial.guard.reserve(device), device, new JsonObject());
+        JsonObject released = GridInsertionWriter.ack(
+                partial.model.reader,
+                partial.model,
+                partial.context.reader,
+                null,
+                partial.guard,
+                partial.model.source,
+                device,
+                () -> {});
+        assertEquals("applied", released.get("outcome").getAsString());
+        assertFalse(partial.guard.quarantined());
+
+        Fixture noFootprint = new Fixture();
+        noFootprint.model.unavailable.add(GridSnapshotReader.Metadata.FOOTPRINT);
+        String noFpDevice = device(noFootprint);
+        JsonObject detail = new JsonObject();
+        detail.addProperty("moduleId", new UUID(1, 1).toString());
+        detail.addProperty("typeId", new UUID(2, 1).toString());
+        detail.addProperty("modulesBefore", 1);
+        noFootprint.guard.poison(noFootprint.guard.reserve(noFpDevice), noFpDevice, detail);
+        JsonObject acked = GridInsertionWriter.ack(
+                noFootprint.model.reader,
+                noFootprint.model,
+                null,
+                null,
+                noFootprint.guard,
+                noFootprint.model.source,
+                noFpDevice,
+                () -> {});
+        assertEquals("applied", acked.get("outcome").getAsString());
+        JsonObject module = acked.getAsJsonObject("found").getAsJsonObject("module");
+        assertTrue(module.get("inserted").getAsBoolean());
+        assertFalse(module.has("width"));
+        assertFalse(module.has("height"));
+        assertFalse(noFootprint.guard.quarantined());
+    }
+
+    @Test
     void allTopologyWritersConsultPendingLifetime() {
         Fixture f = new Fixture();
         f.start();

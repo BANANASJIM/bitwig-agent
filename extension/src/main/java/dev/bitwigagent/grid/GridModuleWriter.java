@@ -116,6 +116,7 @@ public final class GridModuleWriter {
             try {
                 values.documentThread();
                 check.run();
+                available(device);
                 snapshots.guardTarget(target);
                 Layout after = layout(target.graph, check);
                 contexts.capture(target.target, target.graph, after.modules, context, check);
@@ -127,6 +128,7 @@ public final class GridModuleWriter {
                 snapshots.guardTarget(target);
                 contexts.capture(target.target, target.graph, after.modules, context, check);
                 check.run();
+                available(device);
                 JsonObject result = Results.outcome(
                         changed ? Outcome.APPLIED : Outcome.ALREADY_MATCHED, Verification.NATIVE_READBACK);
                 result.addProperty("moduleId", moduleId.toString());

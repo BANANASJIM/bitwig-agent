@@ -876,6 +876,18 @@ public final class GridInsertionWriter {
      * nothing native is invoked and no other device is affected. Null when {@code proxy} is another device.
      */
     public JsonObject ack(DeviceSources.Source source, String device, Runnable check) {
+        return ack(snapshots, values, contexts, nativeWriter, quarantine, source, device, check);
+    }
+
+    public static JsonObject ack(
+            GridSnapshotReader snapshots,
+            GridSnapshotReader.Access values,
+            GridTopologyContext contexts,
+            Access nativeWriter,
+            GridTopologyQuarantine quarantine,
+            DeviceSources.Source source,
+            String device,
+            Runnable check) {
         values.documentThread();
         check.run();
         GridSnapshotReader.NativeTarget target;
@@ -895,14 +907,15 @@ public final class GridInsertionWriter {
         } catch (RuntimeException malformed) {
             recorded = null;
         }
+        boolean footprints = values.metadataAvailable(GridSnapshotReader.Metadata.FOOTPRINT);
         JsonObject found = new JsonObject();
         try {
-            Layout now = layout(target.graph, check);
-            contexts.capture(target.target, target.graph, now.modules, null, check);
-            nativeWriter.requirePlacementReady(target.graph);
+            Layout now = layout(snapshots, values, target.graph, check, footprints);
+            if (contexts != null) contexts.capture(target.target, target.graph, now.modules, null, check);
+            if (nativeWriter != null) nativeWriter.requirePlacementReady(target.graph);
             JsonObject graph =
                     snapshots.snapshot(source, 0, GridTopologyContext.MAX_MODULES, false, false, null, check);
-            now.same(layout(target.graph, check));
+            now.same(layout(snapshots, values, target.graph, check, footprints), footprints);
             snapshots.guardTarget(target);
             found.addProperty("moduleCount", now.rows.size());
             if (recorded != null && recorded.has("modulesBefore"))
@@ -920,8 +933,10 @@ public final class GridInsertionWriter {
                                 Reason.READBACK_MISMATCH, "Recorded module UUID now has a different type.");
                     late.addProperty("typeId", module.typeId.toString());
                     late.add("actualPosition", GridModuleWriter.position(module.x, module.y));
-                    late.addProperty("width", module.width);
-                    late.addProperty("height", module.height);
+                    if (footprints) {
+                        late.addProperty("width", module.width);
+                        late.addProperty("height", module.height);
+                    }
                 }
                 found.add("module", late);
             }
@@ -943,26 +958,46 @@ public final class GridInsertionWriter {
     }
 
     private Layout layout(Object graph, Runnable check) {
+        return layout(snapshots, values, graph, check, true);
+    }
+
+    private static Layout layout(
+            GridSnapshotReader snapshots,
+            GridSnapshotReader.Access values,
+            Object graph,
+            Runnable check,
+            boolean footprints) {
         List<Object> modules = snapshots.topologyModules(graph, check);
         List<Row> rows = new ArrayList<>(modules.size());
         for (Object module : modules) {
             check.run();
-            rows.add(row(module, integer(X, module), integer(Y, module)));
+            rows.add(row(values, module, integer(values, X, module), integer(values, Y, module), footprints));
         }
         Layout result = new Layout(modules, rows);
-        result.bounds(null, false);
+        if (footprints) result.bounds(null, false);
         return result;
     }
 
     private Row row(Object module, int x, int y) {
+        return row(values, module, x, y, true);
+    }
+
+    private static Row row(GridSnapshotReader.Access values, Object module, int x, int y, boolean footprints) {
         Object id = values.read(INSTANCE_ID, module), descriptor = values.read(DESCRIPTOR, module);
         Object typeId = descriptor == null ? null : values.read(TYPE_ID, descriptor);
         if (!(id instanceof UUID) || !(typeId instanceof UUID))
             throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Insertion requires native instance and type UUIDs.");
-        return new Row(module, (UUID) id, (UUID) typeId, x, y, integer(WIDTH, module), integer(HEIGHT, module));
+        return new Row(
+                module,
+                (UUID) id,
+                (UUID) typeId,
+                x,
+                y,
+                footprints ? integer(values, WIDTH, module) : 0,
+                footprints ? integer(values, HEIGHT, module) : 0);
     }
 
-    private int integer(GridSnapshotReader.Field field, Object module) {
+    private static int integer(GridSnapshotReader.Access values, GridSnapshotReader.Field field, Object module) {
         Object value = values.read(field, module);
         if (!(value instanceof Integer))
             throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Insertion geometry reader is unavailable: " + field);
@@ -1043,12 +1078,16 @@ public final class GridInsertionWriter {
         }
 
         void same(Layout actual) {
+            same(actual, true);
+        }
+
+        void same(Layout actual, boolean footprint) {
             if (rows.size() != actual.rows.size())
                 throw Errors.notApplied(
                         Reason.TARGET_CHANGED, "Native destination membership changed during insertion.");
             for (Row row : rows) {
                 Row now = actual.find(row.id);
-                row.identity(now);
+                row.identity(now, footprint);
                 if (now.x != row.x || now.y != row.y)
                     throw Errors.notApplied(
                             Reason.TARGET_CHANGED, "Native destination layout changed during insertion.");

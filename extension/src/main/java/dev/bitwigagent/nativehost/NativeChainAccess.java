@@ -395,7 +395,9 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public void solo(Object chain, boolean on) {
         Layers l = layers();
-        a.invoke(l.setSolo, a.invoke(l.mixer, chain), on);
+        Object mixer = a.invoke(l.mixer, chain);
+        if (mixer == null) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Chain has no native mixer.");
+        a.invoke(l.setSolo, mixer, on);
     }
 
     @Override
@@ -408,7 +410,9 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public void activeChain(Object device, int index) {
         Layers l = layers();
-        a.invoke(l.set, selectorIndex(l, device), index);
+        Object target = selectorIndex(l, device);
+        if (target == null) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Device has no native chain selector.");
+        a.invoke(l.set, target, index);
     }
 
     private Object selectorIndex(Layers l, Object device) {

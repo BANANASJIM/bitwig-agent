@@ -2117,6 +2117,45 @@ public final class GridSnapshotReaderTest {
     }
 
     @Test
+    void moduleReadbackRechecksDeviceQuarantine() {
+        ModuleWriterFixture beforeReadback = new ModuleWriterFixture();
+        String device = GridTopologyQuarantine.device(TRACK_ID, beforeReadback.model.graph);
+        HostOperation first = beforeReadback.start(new GridModuleWriter.Move(7, 3, 10, 3));
+        beforeReadback.quarantine.poison(beforeReadback.quarantine.reserve(device), device, new JsonObject());
+        beforeReadback.next();
+        assertUnknown("unresolved", first);
+
+        ModuleWriterFixture baseline = new ModuleWriterFixture();
+        int[] totalChecks = {0};
+        HostOperation probe = new HostOperation(Long.MAX_VALUE);
+        baseline.edit(
+                new GridModuleWriter.Move(7, 3, 10, 3),
+                () -> totalChecks[0]++,
+                probe::markDispatched,
+                probe.result::complete,
+                probe::fail);
+        baseline.next();
+        assertEquals("applied", probe.result.join().get("outcome").getAsString());
+
+        ModuleWriterFixture lateQuarantine = new ModuleWriterFixture();
+        String lateDevice = GridTopologyQuarantine.device(TRACK_ID, lateQuarantine.model.graph);
+        int[] seen = {0};
+        HostOperation second = new HostOperation(Long.MAX_VALUE);
+        lateQuarantine.edit(
+                new GridModuleWriter.Move(7, 3, 10, 3),
+                () -> {
+                    if (++seen[0] == totalChecks[0])
+                        lateQuarantine.quarantine.poison(
+                                lateQuarantine.quarantine.reserve(lateDevice), lateDevice, new JsonObject());
+                },
+                second::markDispatched,
+                second.result::complete,
+                second::fail);
+        lateQuarantine.next();
+        assertUnknown("unresolved", second);
+    }
+
+    @Test
     void moduleFailuresQuarantineOnlyNativeInvocation() {
         ModuleWriterFixture unsupported = new ModuleWriterFixture();
         unsupported.moveSupported = false;
