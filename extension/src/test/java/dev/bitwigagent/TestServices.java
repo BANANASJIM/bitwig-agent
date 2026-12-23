@@ -132,7 +132,7 @@ public final class TestServices {
         projectState = new ProjectState(application, project, window, scheduler);
         transportSafety = new TransportSafety(transport);
         trackRefs = new TrackRefs(window);
-        sources = new DeviceSources(window, trackRefs);
+        sources = new DeviceSources(window, trackRefs, projectState);
         natives = new NativePorts(host, scheduler);
         chains = new NativeChains(scheduler, sources, port(nativeChains, natives.chains()));
         deviceSelection = nativeChains;

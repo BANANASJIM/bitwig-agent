@@ -554,13 +554,7 @@ public final class AutomationModule implements HostModule {
     public void dispatch(HostOperation op, String method, JsonObject p) {
         scheduler.check(op);
         boolean write = !method.equals(GET) && !method.equals(LANES);
-        if (holds.held(PENDING))
-            throw Errors.notApplied(Reason.BUSY, "Another native automation operation is pending.");
-        if (write && holds.held(QUARANTINE))
-            throw holds.blocked(
-                    QUARANTINE,
-                    "An earlier automation write has an unknown outcome; automation writes are refused.",
-                    "Inspect automation.points.get");
+        admit(write);
         if (method.equals(LANES)) {
             lanes(op, p.getAsJsonObject("target"));
             return;
@@ -757,6 +751,16 @@ public final class AutomationModule implements HostModule {
      * Runs the read or write as one native task; {@code check} runs before every native step, {@code after} once the
      * result is back on the controller thread.
      */
+    private void admit(boolean write) {
+        if (holds.held(PENDING))
+            throw Errors.notApplied(Reason.BUSY, "Another native automation operation is pending.");
+        if (write && holds.held(QUARANTINE))
+            throw holds.blocked(
+                    QUARANTINE,
+                    "An earlier automation write has an unknown outcome; automation writes are refused.",
+                    "Inspect automation.points.get");
+    }
+
     private void run(
             HostOperation op,
             JsonObject p,
@@ -766,8 +770,9 @@ public final class AutomationModule implements HostModule {
             String id,
             Runnable check,
             Runnable after) {
-        Access bridge = access.get(op);
         boolean write = !method.equals(GET);
+        admit(write);
+        Access bridge = access.get(op);
         String what = id == null ? "the transport" : "track " + id;
         Runnable beforeWrite = () -> {
             check.run();

@@ -1362,6 +1362,56 @@ public final class RenderModuleTest {
                 "a late bounce's first verification decides the quarantine");
     }
 
+    @Test
+    void unretrievedCompletedExportBlocksNextRenderUntilJobsGetOrAck() throws IOException {
+        Sim sim = new Sim();
+        sim.finish = false;
+        HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 200);
+        sim.drainUntil(op);
+        assertRunning(op);
+        sim.complete();
+        assertTrue(sim.holds().size() == 1
+                && sim.holds().get(0).id.equals("render.finished")
+                && sim.holds().get(0).ackable
+                && sim.holds().get(0).description.contains("jobs.get render:t:1"));
+        HostOperation second = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
+        sim.drainUntil(second);
+        assertTrue(assertRpcError("busy", second).next.contains("jobs.get render:t:1"));
+        HostOperation bounce = sim.start("tracks.bounce", bounce(A), 5000);
+        sim.drainUntil(bounce);
+        assertTrue(assertRpcError("busy", bounce).next.contains("jobs.get render:t:1"));
+        assertEquals(1, sim.dispatches);
+        JsonObject delivered = sim.job("render:t:1");
+        assertEquals("applied", delivered.get("outcome").getAsString());
+        assertEquals(Set.of("Mix.wav"), names(sim.dir));
+        assertTrue(sim.holds().isEmpty());
+        sim.finish = true;
+        JsonObject overwrite = export(sim.dir.toString(), "master");
+        overwrite.addProperty("overwrite", true);
+        HostOperation next = sim.start("export.audio", overwrite, 5000);
+        sim.drainUntil(next);
+        assertOutcome("applied", next);
+        assertEquals(2, sim.dispatches);
+
+        Sim acked = new Sim();
+        acked.finish = false;
+        HostOperation timedOut = acked.start("export.audio", export(acked.dir.toString(), "master"), 200);
+        acked.drainUntil(timedOut);
+        assertRunning(timedOut);
+        acked.complete();
+        Path staging = Path.of(acked.paths[0]).getParent();
+        assertTrue(Files.isDirectory(staging));
+        acked.fixture.services.holds.ack("render.finished");
+        assertTrue(acked.holds().isEmpty());
+        acked.finish = true;
+        HostOperation replacement = acked.start("export.audio", export(acked.dir.toString(), "master"), 5000);
+        acked.drainUntil(replacement);
+        assertOutcome("applied", replacement);
+        assertFalse(Files.exists(staging));
+        assertEquals(Set.of("Mix.wav"), names(acked.dir));
+        assertEquals(2, acked.dispatches);
+    }
+
     /** Simulated native side: a job that writes its files or replaces lanes, and completes when told. */
     private static final class Sim {
         final HostFixture fixture = new HostFixture();

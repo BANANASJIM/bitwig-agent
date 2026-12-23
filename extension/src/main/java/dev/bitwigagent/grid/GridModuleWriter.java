@@ -109,7 +109,7 @@ public final class GridModuleWriter {
         available(device);
         if (changed) {
             dispatch.run();
-            quarantine.invoke(device, mutation);
+            quarantine.invoke(device, source.projectName(), mutation);
         }
         // The native move callback precedes close. Only native return may enqueue this later document event.
         nativeWriter.execute(() -> {

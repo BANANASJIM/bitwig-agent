@@ -109,7 +109,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         projectState = new ProjectState(application, project, window, scheduler);
         transportSafety = new TransportSafety(transport);
         TrackRefs trackRefs = new TrackRefs(window);
-        DeviceSources sources = new DeviceSources(window, trackRefs);
+        DeviceSources sources = new DeviceSources(window, trackRefs, projectState);
         NativePorts natives = new NativePorts(host, scheduler);
         dialogs = new Dialogs(scheduler, natives.dialogs());
         trackParents = new TrackParents(scheduler, window, natives.trackParents());

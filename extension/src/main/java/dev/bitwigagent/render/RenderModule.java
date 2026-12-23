@@ -312,10 +312,14 @@ public final class RenderModule implements HostModule, JobsModule.Source {
 
     private String finishedUnverified() {
         Job current = job;
-        return !holds.held(QUARANTINE) && current != null && unverified(current)
-                ? "A tracks.bounce finished after its request returned and is not verified yet; call jobs.get "
-                        + current.id + "."
-                : null;
+        if (current == null) return null;
+        if (!holds.held(QUARANTINE) && unverified(current))
+            return "A tracks.bounce finished after its request returned and is not verified yet; call jobs.get "
+                    + current.id + ".";
+        if (unretrievedExport(current))
+            return "An export.audio finished after its request returned and its files are not retrieved yet; call jobs.get "
+                    + current.id + ".";
+        return null;
     }
 
     private boolean returned() {
@@ -335,6 +339,15 @@ public final class RenderModule implements HostModule, JobsModule.Source {
 
     private static boolean unverified(Job current) {
         return current.bounce() && current.dispatched && current.done() && !current.reported;
+    }
+
+    private static boolean unretrievedExport(Job current) {
+        return !current.bounce()
+                && current.dispatched
+                && current.handle != null
+                && current.done()
+                && current.exported == null
+                && !current.abandoned;
     }
 
     /** What the schema cannot say: distinct sources, the range, the file type's bit depths and the file names. */
@@ -427,6 +440,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     Reason.BUSY,
                     "The previous tracks.bounce returned before it was verified; no request was queued.",
                     "Verify it with jobs.get " + previous.id + ".");
+        if (previous != null && unretrievedExport(previous))
+            throw Errors.notApplied(
+                    Reason.BUSY,
+                    "The previous export.audio finished before its files were retrieved; no request was queued.",
+                    "Retrieve them with jobs.get " + previous.id + ".");
         boolean export = method.equals(EXPORT);
         List<JsonElement> sources = new ArrayList<>();
         List<String> ids = new ArrayList<>();
@@ -501,6 +519,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             }
         }
         Double positionBefore = export && playhead != null ? playhead.beats() : null;
+        if (previous != null
+                && !previous.bounce()
+                && previous.abandoned
+                && previous.done()
+                && previous.exported == null) previous.plan.discard();
         job = next;
         op.result.whenComplete((result, error) -> next.returned = true);
         try {

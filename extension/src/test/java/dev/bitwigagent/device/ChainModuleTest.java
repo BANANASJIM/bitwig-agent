@@ -275,6 +275,27 @@ public final class ChainModuleTest {
     }
 
     @Test
+    void unwritableNumericFaderWithDisplayFieldIsRefusedBeforeFirstProbe() {
+        Fixture x = new Fixture();
+        decibels(x.chain(0).volume);
+        x.chain(0).pan.writable = false;
+        assertRpcError(
+                "invalid_target",
+                x.fails(
+                        "chains.set",
+                        params("target", x.rack.chainRef(0), "volume", params("display", "-6 dB"), "pan", 0.25)));
+        assertEquals(0, x.chain(0).volume.writes);
+        assertEquals(.7, x.chain(0).volume.value, 1e-9);
+        JsonObject ok = x.set(0, "volume", params("display", "-6 dB"), "pan", 0.5);
+        assertEquals("applied", ok.get("outcome").getAsString());
+        assertEquals("already_matched", field(ok, "pan").get("outcome").getAsString());
+        x.chain(0).pan.writable = true;
+        JsonObject both = x.set(0, "volume", params("display", "-12 dB"), "pan", 0.25);
+        assertEquals("applied", both.get("outcome").getAsString());
+        assertEquals("applied", field(both, "pan").get("outcome").getAsString());
+    }
+
+    @Test
     void aDisplayWriteNeedsAStoppedTransport() {
         Fixture x = new Fixture();
         decibels(x.chain(0).volume);

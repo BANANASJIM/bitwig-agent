@@ -22,7 +22,7 @@ import java.util.function.Supplier;
 public final class GridTopologyQuarantine {
     static final String KEY = "dev.bitwigagent.grid.topology.native-lifetime.v1";
     public static final String DEVICE_PREFIX = KEY + ".device.";
-    static final String NATIVE = "native_failure", SETTLEMENT = "settlement_mismatch";
+    static final String NATIVE = "native_failure", SETTLEMENT = "settlement_mismatch", PROJECT = "project";
     private static final String IDLE = "v1:idle", PENDING = "v1:pending:";
     private final Supplier<Properties> properties;
     private volatile boolean inaccessible;
@@ -312,22 +312,36 @@ public final class GridTopologyQuarantine {
         }
     }
 
-    public JsonObject ackOrphaned(String device) {
+    public JsonObject ackOrphaned(String device, String currentProject) {
         Properties p = properties();
         synchronized (p) {
             String pending = pendingReason(p);
             if (pending != null) throw Errors.notApplied(Reason.BUSY, pending);
             String now = record(p, device);
             if (now == null) return null;
+            JsonObject recorded = null;
+            try {
+                recorded = JsonParser.parseString(now).getAsJsonObject();
+            } catch (RuntimeException ignored) {
+            }
+            if (recorded != null
+                    && recorded.has(PROJECT)
+                    && recorded.get(PROJECT).isJsonPrimitive()) {
+                String heldProject = recorded.get(PROJECT).getAsString();
+                if (!heldProject.equals(currentProject))
+                    throw Errors.notApplied(
+                            Reason.UNKNOWN_HOLD,
+                            "This Grid topology hold belongs to project \"" + heldProject
+                                    + "\", not the current project.",
+                            "Switch back to project \"" + heldProject + "\" and inspect or ack " + holdId(device)
+                                    + " there.");
+            }
             removeRecord(p, device);
             JsonObject result = Results.released();
             result.addProperty("id", holdId(device));
             result.addProperty("released", "orphaned");
             result.addProperty("orphaned", true);
-            try {
-                result.add("recorded", JsonParser.parseString(now).getAsJsonObject());
-            } catch (RuntimeException ignored) {
-            }
+            if (recorded != null) result.add("recorded", recorded);
             result.addProperty(
                     "next", "The held Grid device is no longer in the project; its orphaned hold was cleared.");
             return result;
@@ -343,13 +357,14 @@ public final class GridTopologyQuarantine {
         }
     }
 
-    void invoke(String device, Runnable mutation) {
+    void invoke(String device, String project, Runnable mutation) {
         String owner = reserve(device);
         try {
             mutation.run();
         } catch (Throwable error) {
             JsonObject detail = new JsonObject();
             detail.addProperty("operation", "synchronous_topology_edit");
+            if (project != null) detail.addProperty(PROJECT, project);
             JsonObject why = new JsonObject();
             why.addProperty("code", error.getClass().getSimpleName());
             String message = String.valueOf(error.getMessage());

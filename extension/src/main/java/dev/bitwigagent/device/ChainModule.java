@@ -240,6 +240,9 @@ public final class ChainModule implements HostModule {
             requirePresent(now, field);
             boolean solved = request.solves.stream().anyMatch(solve -> solve.field.equals(field));
             if (solved) requireWritable(a, now, field);
+            else if ((field.equals(VOLUME) || field.equals(PAN))
+                    && !RULES.get(field).matches(request.wanted.get(field), now.bare(field)))
+                requireWritable(a, now, field);
         }
     }
 

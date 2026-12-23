@@ -87,7 +87,7 @@ public final class LauncherFake {
     /** The window position the scene bank scrolled to, and how often it was scrolled. */
     public int bankOffset, scrolls;
     /** When above 0 the scene bank echoes a scroll only after this many milliseconds of host time. */
-    long scrollEchoMs;
+    public long scrollEchoMs;
 
     public int records;
     public boolean armed;
@@ -1251,6 +1251,7 @@ public final class LauncherFake {
         public String path;
         public List<ClipImport.Event> events = List.of(new ClipImport.Event("RAW", 26.61, 13.305, 120.0));
         public boolean audio = true, failRead;
+        public RuntimeException failGuard;
 
         @Override
         public void execute(Runnable work) {
@@ -1258,8 +1259,16 @@ public final class LauncherFake {
         }
 
         @Override
-        public void insert(Object slot, String trackId, String path, ClipImport.Stretch stretch, Runnable check) {
+        public void insert(
+                Object slot,
+                String trackId,
+                String path,
+                ClipImport.Stretch stretch,
+                Runnable check,
+                Runnable beforeWrite) {
             check.run();
+            if (failGuard != null) throw failGuard;
+            beforeWrite.run();
             inserted++;
             this.path = path;
             this.stretch = stretch;

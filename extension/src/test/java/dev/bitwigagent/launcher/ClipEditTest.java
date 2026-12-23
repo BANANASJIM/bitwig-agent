@@ -947,6 +947,35 @@ public final class ClipEditTest {
     }
 
     @Test
+    void transformBatchKeepsSelectionLeaseBetweenEntries() {
+        LauncherFake f = twoWindows();
+        f.scrollEchoMs = 50;
+        f.slots[2].content = true;
+        f.slots[2].name = "Other";
+        HostOperation op = f.start("clips.transform", params("targets", clips(f, 3, 33), "op", "doubleContent"));
+        boolean checkedBetweenEntries = false;
+        while (!op.result.isDone()) {
+            f.next();
+            if (f.duplicates == 1 && !op.result.isDone()) {
+                assertTrue(f.services.selection.held());
+                assertRpcError("busy", () -> f.services.selection.requireFree());
+                if (f.slots[3].length == 8 && !checkedBetweenEntries) {
+                    HostOperation concurrent = f.start("clips.delete", params("target", f.clip(2)));
+                    f.next();
+                    assertRpcError("busy", concurrent);
+                    checkedBetweenEntries = true;
+                }
+            }
+        }
+        assertTrue(checkedBetweenEntries);
+        assertEquals("applied", op.result.join().get("outcome").getAsString());
+        assertEquals(2, f.duplicates);
+        assertEquals(8, f.slots[3].length);
+        assertEquals(8, f.slots[33].length);
+        assertFalse(f.services.selection.held());
+    }
+
+    @Test
     void oneStaleTargetRefusesTheWholeBatchBeforeAnythingIsWritten() {
         LauncherFake f = twoWindows();
         JsonArray targets = clips(f, 3);

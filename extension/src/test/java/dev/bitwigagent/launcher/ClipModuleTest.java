@@ -586,6 +586,20 @@ public final class ClipModuleTest {
         assertEquals(1, f.services.holds.list().size());
     }
 
+    @Test
+    void aPreWriteGuardRefusalOnStretchedImportReturnsNotAppliedWithoutHold(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        f.importsBound = true;
+        f.importAccess.failGuard = Errors.notApplied(Reason.TARGET_EXISTS, "Slot no longer empty");
+        HostOperation op = f.startAndDrain("clips.import", stretched(f, file, "sync"));
+        RpcException error = assertRpcError("target_exists", op);
+        assertFalse(error.unknown);
+        assertFalse(op.dispatched());
+        assertEquals(0, f.importAccess.inserted);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
     /** A 10 s wav took Bitwig longer than 750 ms to show in the slot (native 6.1.7); the import waits for its deadline. */
     @Test
     void aSlowImportIsObservedUntilTheRequestDeadline(@TempDir Path dir) throws Exception {
@@ -979,6 +993,18 @@ public final class ClipModuleTest {
                 f.call("clips.record", params("target", f.slot(0)))
                         .get("outcome")
                         .getAsString());
+    }
+
+    @Test
+    void slotRecordIsRefusedWhileSlotHasAnActiveHold() {
+        LauncherFake f = new LauncherFake();
+        f.armed = true;
+        f.emitCreateContent = false;
+        HostOperation failed = f.startAndDrain("clips.insert", insertParams(f, 0));
+        assertEquals("unknown", failed.result.join().get("outcome").getAsString());
+        assertEquals(1, f.services.holds.list().size());
+        assertRpcError("unresolved", f.startAndDrain("clips.record", params("target", f.slot(0))));
+        assertEquals(0, f.records);
     }
 
     // ---- clips.launch ----

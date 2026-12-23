@@ -88,6 +88,10 @@ public final class ProjectState {
     }
 
     /** Observed Project.isModified(); null until the first callback, never a getter default. */
+    public String projectName() {
+        return nameObserved ? observedName : null;
+    }
+
     public Boolean modified() {
         return modified;
     }

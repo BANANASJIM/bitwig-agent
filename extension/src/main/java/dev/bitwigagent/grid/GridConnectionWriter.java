@@ -96,7 +96,7 @@ public final class GridConnectionWriter {
         quarantine.requireAvailable(device);
         if (changed) {
             dispatch.run();
-            quarantine.invoke(device, mutation);
+            quarantine.invoke(device, deviceSource.projectName(), mutation);
         }
         // Setter return is intermediate: normal local/project repair drains before this ordinary later event.
         nativeWriter.execute(() -> {

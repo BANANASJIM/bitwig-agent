@@ -25,12 +25,14 @@ public final class DeviceSources {
     public final List<Source> all = new ArrayList<>(TRACKS * DEVICES);
     private final TrackWindow window;
     private final TrackRefs trackRefs;
+    private final ProjectState projectState;
     private final TrackState[] tracks = new TrackState[TRACKS];
     private Integer trackOffset;
 
-    public DeviceSources(TrackWindow window, TrackRefs trackRefs) {
+    public DeviceSources(TrackWindow window, TrackRefs trackRefs, ProjectState projectState) {
         this.window = window;
         this.trackRefs = trackRefs;
+        this.projectState = projectState;
         window.bank().scrollPosition().addValueObserver((IntegerValueChangedCallback) value -> {
             boolean changed = trackOffset != null && trackOffset != value;
             trackOffset = value;
@@ -298,6 +300,10 @@ public final class DeviceSources {
             changed(true, false);
         }
 
+        public String projectName() {
+            return DeviceSources.this.projectName();
+        }
+
         @Override
         public JsonObject ref() {
             return Refs.device(trackRefs.ref(track.slot), position, name);
@@ -307,6 +313,10 @@ public final class DeviceSources {
         public RequestSnapshot snapshot() {
             return RequestSnapshot.of(this);
         }
+    }
+
+    public String projectName() {
+        return projectState.projectName();
     }
 
     /** Whether a device ref names a track's Track Controls rather than a device in a chain. */

@@ -572,6 +572,39 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void aHoldPlacedWhileWaitingOnLauncherSceneScrollRefusesBeforeDispatch() {
+        Scoped quarantined = new Scoped(33);
+        quarantined.f.scenes = 40;
+        quarantined.f.scrollEchoMs = 50;
+        quarantined.lane.exists = true;
+        JsonObject write = quarantined.p.deepCopy();
+        write.add("points", points(point(0, 0.5, "hold")));
+        HostOperation waiting = quarantined.f.start("automation.points.set", write);
+        quarantined.f.next();
+        assertFalse(waiting.result.isDone());
+        quarantined.f.services.holds.place("automation.quarantine", "Earlier automation write failed.");
+        quarantined.f.drain(waiting);
+        assertRpcError("unresolved", waiting);
+        assertFalse(waiting.dispatched());
+        assertEquals(0, quarantined.lane.writes);
+
+        Scoped busy = new Scoped(33);
+        busy.f.scenes = 40;
+        busy.f.scrollEchoMs = 50;
+        busy.lane.exists = true;
+        JsonObject busyWrite = busy.p.deepCopy();
+        busyWrite.add("points", points(point(0, 0.5, "hold")));
+        HostOperation waitingBusy = busy.f.start("automation.points.set", busyWrite);
+        busy.f.next();
+        assertFalse(waitingBusy.result.isDone());
+        busy.f.services.holds.inFlight("automation.pending", "Other automation op.");
+        busy.f.drain(waitingBusy);
+        assertRpcError("busy", waitingBusy);
+        assertFalse(waitingBusy.dispatched());
+        assertEquals(0, busy.lane.writes);
+    }
+
+    @Test
     void insertCreatesTheAutomationClipOnceAndThenItTakesPoints() {
         Scoped c = new Scoped(2);
         LauncherFake f = c.f;
