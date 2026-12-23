@@ -130,7 +130,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
         if known
         else None,
         "atUnity": [ref for ref, value in faders if value is not None and abs(value) < UNITY_DB],
-        "silentFaders": [c.ref for c in song.channels if silent(c.volume.display)],
+        "silentFaders": [c.ref for c in song.channels if c.type != "Master" and silent(c.volume.display)],
         "muted": [c.ref for c in song.channels if c.mute],
         "soloed": [c.ref for c in song.channels if c.solo],
         "sends": list(sends.values()),

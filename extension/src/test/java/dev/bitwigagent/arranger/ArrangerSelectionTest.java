@@ -109,4 +109,18 @@ public final class ArrangerSelectionTest {
         f.tracks[1].child("trackType").data = "Effect";
         assertRpcError("unsupported_scope", start("arranger.selection.set", params("clips", array(ref(B, 0, "Loop")))));
     }
+
+    @Test
+    void emptyLaneTracksReturnsEmptySelectionAndRefusesSet() {
+        f.tracks[0].child("trackType").data = "Group";
+        f.tracks[1].child("trackType").data = "Effect";
+        lanes.selected.clear();
+        lanes.timeTracks.clear();
+        lanes.timeElsewhere = 0;
+        JsonObject out = call("arranger.selection.get", new JsonObject());
+        assertEquals(array(), out.getAsJsonArray("clips"));
+        assertTrue(out.get("time").isJsonNull());
+        assertRpcError("unsupported_scope", start("arranger.selection.set", params("clips", array())));
+        assertTrue(f.services.holds.list().isEmpty());
+    }
 }

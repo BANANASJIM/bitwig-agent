@@ -748,6 +748,55 @@ def test_replace_reports_cords_on_ports_the_new_type_lacks():
     assert host.source("R: a", "IN") == ("R: src", "OUT")
 
 
+def test_replace_dropped_cables_uses_generated_label_for_unnamed_modules(monkeypatch):
+    host = FakeGrid()
+    target_id = host.add("Add", "R: a", 0, 0)
+    unnamed_id = host.add("Add", "", 6, 0)
+    host.conns[(target_id, "IN2")] = (unnamed_id, "OUT")
+    real_row = host.row
+
+    def row_with_diff_name(m, params, full=False):
+        row = real_row(m, params, full)
+        if m["instanceId"] == unnamed_id:
+            row["name"] = "Add"
+            row["ref"] = {**row["ref"], "name": "Add_6_0"}
+        return row
+
+    monkeypatch.setattr(host, "row", row_with_diff_name)
+    undeclared_spec: dict[str, Any] = {
+        "target": DEVICE,
+        "modules": [{"name": "R: a", "type": "Amplify", "x": 0, "y": 0}],
+        "connections": [],
+    }
+    plan = apply_grid(host, undeclared_spec, replace=True, dryRun=True)
+    assert plan["plan"]["droppedConnections"] == ["Add_6_0.OUT -> R: a.IN2"]
+    assert any("Add_6_0.OUT -> R: a.IN2" in w for w in plan["warnings"])
+
+    live_host = FakeGrid(version="9.9.9")
+    live_target = live_host.add("Add", "R: a", 0, 0)
+    live_unnamed = live_host.add("Add", "", 6, 0)
+    live_host.conns[(live_target, "IN2")] = (live_unnamed, "OUT")
+    live_real_row = live_host.row
+
+    def live_row_with_diff_name(m, params, full=False):
+        row = live_real_row(m, params, full)
+        if m["instanceId"] == live_unnamed:
+            row["name"] = "Add"
+            row["ref"] = {**row["ref"], "name": "Add_6_0"}
+        return row
+
+    monkeypatch.setattr(live_host, "row", live_row_with_diff_name)
+    redeclared_spec: dict[str, Any] = {
+        "target": DEVICE,
+        "external": ["Add_6_0"],
+        "modules": [{"name": "R: a", "type": "Multiply", "x": 0, "y": 0}],
+        "connections": [{"from": "Add_6_0.OUT", "to": "R: a.IN2"}],
+    }
+    redeclared_plan = apply_grid(live_host, redeclared_spec, replace=True, dryRun=True)
+    assert "droppedConnections" not in redeclared_plan["plan"]
+    assert not any("replace may drop" in w for w in redeclared_plan.get("warnings", ()))
+
+
 SAMPLE = {"file": "/samples/Kit.multisample"}
 
 

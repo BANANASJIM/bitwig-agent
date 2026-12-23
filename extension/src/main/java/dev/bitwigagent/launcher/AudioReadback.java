@@ -33,9 +33,13 @@ public final class AudioReadback {
     /** Whether every event of {@code now} has the sample range of the same event of {@code before}, swapped, within rounding. */
     public static boolean reversed(List<double[]> before, List<double[]> now) {
         if (before.size() != now.size()) return false;
-        for (int i = 0; i < now.size(); i++)
-            if (!samePosition(now.get(i)[0], before.get(i)[1]) || !samePosition(now.get(i)[1], before.get(i)[0]))
-                return false;
+        for (int i = 0; i < now.size(); i++) {
+            double b0 = before.get(i)[0], b1 = before.get(i)[1];
+            double n0 = now.get(i)[0], n1 = now.get(i)[1];
+            if ((b0 != b1 && Double.compare(n0, n1) != Double.compare(b1, b0))
+                    || !samePosition(n0, b1)
+                    || !samePosition(n1, b0)) return false;
+        }
         return true;
     }
 

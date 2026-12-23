@@ -105,7 +105,13 @@ def _verified_raw(pid: str, text: str, basis: DisplayBasis, type_name: str | Non
             [f"{pid}: display {text!r} must be a number with a unit suffix {sorted(DISPLAY_UNITS[unit][0])}"]
         )
     shown = parse_quantity(unit, basis.display)
-    if shown is None or not _near_quantity(shown, from_raw(basis.raw)):
+    natural = None
+    if shown is not None and isinstance(basis.raw, (int, float)) and not isinstance(basis.raw, bool):
+        try:
+            natural = from_raw(basis.raw)
+        except (OverflowError, ValueError):
+            natural = None
+    if shown is None or natural is None or not _near_quantity(shown, natural):
         raise SpecError(
             [f"{pid}: its default raw/display pair does not fit the verified {unit} scale; write the raw value instead"]
         )

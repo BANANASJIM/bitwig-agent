@@ -8,13 +8,18 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.bitwigagent.HostFixture;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
+import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.grid.GridTopologyQuarantine;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.launcher.AudioClipWrite;
+import dev.bitwigagent.launcher.ClipSlicer;
+import dev.bitwigagent.launcher.ClipTempo;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +56,11 @@ final class NativeAuditFixesTest {
         StubInsertPoint.class,
         StubInterp.class,
         StubCopyMode.class,
+        StubAudioClip.class,
+        StubSliceMode.class,
+        StubTrackKind.class,
+        StubSliceSource.class,
+        StubSliceDest.class,
     };
 
     private static final class HostLoader extends URLClassLoader {
@@ -518,16 +528,8 @@ final class NativeAuditFixesTest {
         JsonObject table = baseTable();
         try (SyntheticHost host = new SyntheticHost(table)) {
             NativeArrangerCopyAccess copyAccess = new NativeArrangerCopyAccess(host.runtime.access());
-            Object project = host.make(StubProject.class);
-            Object channel = host.make(StubChannel.class);
-            host.set(channel, "uuid", TRACK_ID);
-            host.set(channel, "project", project);
-            Object mainLane = host.make(StubNode.class);
-            Object timeline = host.make(StubNode.class);
-            host.set(mainLane, "project", project);
-            host.set(timeline, "project", project);
-            host.set(channel, "lane", mainLane);
-            host.set(mainLane, "timeline", timeline);
+            Object[] lane = setupArrangerLane(host);
+            Object project = lane[0], timeline = lane[1], trackProxy = lane[2];
 
             Object clip = host.make(StubNode.class);
             host.set(clip, "project", project);
@@ -536,8 +538,6 @@ final class NativeAuditFixesTest {
             host.set(clip, "name", "Beat");
             host.set(timeline, "eventList", new ArrayList<>(List.of(clip)));
 
-            Object trackProxy = Proxy.newProxyInstance(
-                    host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> channel);
             JsonObject clipRef = Refs.arrangerClip(Refs.track(TRACK_ID.toString(), "Track 0"), 0.0, "Beat");
 
             Object sharedNormal = host.make(StubNode.class);
@@ -691,6 +691,344 @@ final class NativeAuditFixesTest {
         }
     }
 
+    @Test
+    void clipTempoUsesAbsoluteSampleSpanForReversedAndZeroLengthAudioEvents() throws Exception {
+        JsonObject table = baseTable();
+        addAudioModelTable(table);
+        JsonObject classes = table.getAsJsonObject("classes");
+        JsonObject members = table.getAsJsonObject("members");
+        for (String key : List.of("selection.items", "selection.itemHandler", "stretch.clipOperation")) {
+            classes.addProperty(key, StubNode.class.getName());
+        }
+        for (String[] m : new String[][] {
+            {"stretch.clipOperation.create", "stretch.clipOperation", "createStretchOp"},
+            {"stretch.operation.setTempo", "stretch.clipOperation", "setStretchTempo"},
+            {"stretch.operation.setKeepEnd", "stretch.clipOperation", "setStretchKeepEnd"},
+            {"stretch.operation.perform", "stretch.clipOperation", "performStretch"},
+        }) {
+            addMember(members, m[0], m[1], m[2]);
+        }
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeClipTempoAccess access = new NativeClipTempoAccess(host.runtime.access());
+            Object[] lane = setupArrangerLane(host);
+            Object project = lane[0], timeline = lane[1], trackProxy = lane[2];
+
+            Object clip = host.make(StubAudioClip.class);
+            host.set(clip, "project", project);
+            host.set(clip, "startVal", 0.0);
+            host.set(clip, "lengthVal", 8.0);
+            host.set(clip, "name", "Rev");
+            host.set(timeline, "eventList", new ArrayList<>(List.of(clip)));
+
+            Object audioContent = host.make(StubNode.class);
+            Object audioLane = host.make(StubNode.class);
+            Object reversedEvent = host.make(StubNode.class);
+            Object zeroEvent = host.make(StubNode.class);
+            Object warpMap = host.make(StubNode.class);
+            host.set(warpMap, "warpPoints", List.of(host.make(StubNode.class), host.make(StubNode.class)));
+            host.set(reversedEvent, "warpMapObj", warpMap);
+            host.set(reversedEvent, "lengthVal", 8.0);
+            host.set(reversedEvent, "sampleStartField", 4.0);
+            host.set(reversedEvent, "sampleEndField", 0.0);
+            host.set(zeroEvent, "warpMapObj", warpMap);
+            host.set(zeroEvent, "lengthVal", 8.0);
+            host.set(zeroEvent, "sampleStartField", 2.0);
+            host.set(zeroEvent, "sampleEndField", 2.0);
+            host.set(audioLane, "eventList", new ArrayList<>(List.of(reversedEvent)));
+            host.set(audioContent, "audioLaneList", List.of(audioLane));
+            host.set(clip, "content", audioContent);
+
+            JsonObject clipRef = Refs.arrangerClip(Refs.track(TRACK_ID.toString(), "Track 0"), 0.0, "Rev");
+            AudioClipWrite.Clip target = arrangerClip(trackProxy, clipRef);
+
+            ClipTempo.Stretched stretched = access.stretch(target, 140.0, true, () -> {}, events -> {});
+            Object beforeEvents = readField(stretched, "before");
+            Object afterEvents = readField(stretched, "after");
+            Double[] beforeTempo = (Double[]) readField(beforeEvents, "tempo");
+            Double[] afterTempo = (Double[]) readField(afterEvents, "tempo");
+            assertEquals(120.0, beforeTempo[0], 1e-6);
+            assertEquals(140.0, afterTempo[0], 1e-6);
+            assertTrue((Boolean) callMethod(stretched, "matches", new Class<?>[] {double.class}, 140.0));
+
+            host.set(audioLane, "eventList", new ArrayList<>(List.of(zeroEvent)));
+            ClipTempo.Events zeroEvents = access.stretchBindings().events(clip);
+            Double[] zeroTempo = (Double[]) readField(zeroEvents, "tempo");
+            assertNull(zeroTempo[0]);
+        }
+    }
+
+    @Test
+    void arrangerSelectionAccessHandlesEmptyProxyListWithoutIndexing() throws Exception {
+        JsonObject table = baseTable();
+        JsonObject classes = table.getAsJsonObject("classes");
+        JsonObject members = table.getAsJsonObject("members");
+        for (String key :
+                List.of("selection.document", "selection.arranger", "selection.arrangerObjects", "selection.time")) {
+            classes.addProperty(key, StubNode.class.getName());
+        }
+        for (String[] m : new String[][] {
+            {"project.state.selections", "project", "selectionsObj"},
+            {"selection.document.arranger", "selection.document", "arrangerObj"},
+            {"selection.panel.objects", "selection.arranger", "objectsObj"},
+            {"selection.panel.time", "selection.arranger", "timeObj"},
+            {"selection.base.items", "model.object", "items"},
+            {"selection.editable.set", "model.object", "setSelection"},
+            {"selection.timeBase.setRange", "selection.time", "setTimeRange"},
+            {"selection.timeBase.from", "selection.time", "timeFrom"},
+            {"selection.timeBase.to", "selection.time", "timeTo"},
+        }) {
+            addMember(members, m[0], m[1], m[2]);
+        }
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeArrangerSelectionAccess access = new NativeArrangerSelectionAccess(host.runtime.access());
+            boolean[] checked = new boolean[2];
+            ArrangerSelection.Selected empty = access.selection(List.of(), List.of(), () -> checked[0] = true);
+            assertTrue(checked[0]);
+            assertTrue(((List<?>) readField(empty, "clipRows")).isEmpty());
+            assertTrue(((List<?>) readField(empty, "timeTracks")).isEmpty());
+            assertRpcError(
+                    "unsupported_scope",
+                    () -> access.select(
+                            List.of(), List.of(), new JsonArray(), new int[0], 0, 0, () -> checked[1] = true));
+            assertTrue(checked[1]);
+        }
+    }
+
+    @Test
+    void trackReshapeConvertSkipsNullTargetWhenRestoringSelection() throws Exception {
+        JsonObject table = baseTable();
+        JsonObject classes = table.getAsJsonObject("classes");
+        JsonObject members = table.getAsJsonObject("members");
+        classes.addProperty("track.player", StubChannel.class.getName());
+        for (String key :
+                List.of("selection.document", "selection.tracks", "selection.descriptor", "selection.channels")) {
+            classes.addProperty(key, StubNode.class.getName());
+        }
+        for (String[] m : new String[][] {
+            {"project.state.selections", "project", "selectionsObj"},
+            {"selection.documentBase.tracks", "selection.document", "tracksSelectionObj"},
+            {"selection.base.items", "model.object", "selectedItems"},
+            {"selection.editable.set", "model.object", "setSelection"},
+            {"selection.objects.descriptor", "model.object", "selectionDescriptor"},
+            {"selection.descriptor.invoke", "selection.descriptor", "invokeCommand"},
+            {"track.player.hasAudioClips", "track.player", "falseFlag"},
+            {"track.player.hasNoteClips", "track.player", "falseFlag"},
+            {"track.groupNode.ungroup", "track.group", "ungroupNow"},
+        }) {
+            addMember(members, m[0], m[1], m[2]);
+        }
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeTrackReshapeAccess access = new NativeTrackReshapeAccess(host.runtime.access());
+            Object project = host.make(StubProject.class);
+            Object track = host.make(StubChannel.class);
+            Object other = host.make(StubChannel.class);
+            Object rebuilt = host.make(StubChannel.class);
+            host.set(track, "uuid", TRACK_ID);
+            host.set(track, "project", project);
+            host.set(other, "project", project);
+            host.set(rebuilt, "project", project);
+            Object sel = host.make(StubNode.class);
+            host.set(project, "selectionsObjVal", project);
+            host.set(project, "tracksSelObj", sel);
+            host.set(sel, "selectionList", new ArrayList<>(List.of(other, track)));
+
+            Object[] currentTarget = {track};
+            Object proxy = Proxy.newProxyInstance(
+                    host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> currentTarget[0]);
+            host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = null);
+
+            JsonObject dropped = access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
+            assertTrue(dropped.get("selectionRestored").getAsBoolean());
+            List<?> restoredAfterNull = (List<?>) host.get(sel, "selectionList");
+            assertEquals(1, restoredAfterNull.size());
+            assertSame(other, restoredAfterNull.get(0));
+
+            currentTarget[0] = track;
+            host.set(sel, "selectionList", new ArrayList<>(List.of(other, track)));
+            host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = rebuilt);
+            JsonObject swapped = access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
+            assertTrue(swapped.get("selectionRestored").getAsBoolean());
+            List<?> restoredAfterRebuild = (List<?>) host.get(sel, "selectionList");
+            assertEquals(2, restoredAfterRebuild.size());
+            assertSame(other, restoredAfterRebuild.get(0));
+            assertSame(rebuilt, restoredAfterRebuild.get(1));
+        }
+    }
+
+    @Test
+    void clipSliceSamplerChecksGuardAndAdmissionBeforeConstructingSource() throws Exception {
+        JsonObject table = baseTable();
+        addAudioModelTable(table);
+        JsonObject classes = table.getAsJsonObject("classes");
+        JsonObject members = table.getAsJsonObject("members");
+        classes.addProperty("sampler.device", StubDevice.class.getName());
+        classes.addProperty("slice.mode", StubSliceMode.class.getName());
+        classes.addProperty("track.kind", StubTrackKind.class.getName());
+        classes.addProperty("slice.launcherSource", StubSliceSource.class.getName());
+        classes.addProperty("slice.arrangerSource", StubSliceSource.class.getName());
+        classes.addProperty("slice.drumMachine", StubSliceDest.class.getName());
+        classes.addProperty("slice.multisample", StubSliceDest.class.getName());
+        for (String key : List.of(
+                "note.clipContent",
+                "note.clip",
+                "note.rowOwner",
+                "note.rows",
+                "slice.slicer",
+                "slice.source",
+                "device.atomic",
+                "device.atomContents",
+                "document.identified",
+                "sampler",
+                "sampler.resourceComponent",
+                "sample.resource",
+                "sample.sliced",
+                "sample.multisample",
+                "sample.single",
+                "sample.sliceItem",
+                "media.file",
+                "track.player",
+                "track.mixer")) {
+            classes.addProperty(key, StubNode.class.getName());
+        }
+        for (String[] m : new String[][] {
+            {"track.root.tracks", "track.root", "rootTracks"},
+            {"slice.slicer.of", "slice.slicer", "slicerOf"},
+            {"slice.splitter.slices", "model.object", "splitSlices"},
+            {"slice.destination.create", "model.object", "createSliceDest"},
+            {"device.atomic.contents", "device.atomic", "atomContents"},
+            {"device.contentsList.find", "model.object", "findAtom"},
+            {"sampler.resourceComponent", "sampler", "resComp"},
+            {"sampler.resourceSlot.resource", "model.object", "resVal"},
+            {"note.rowOwner.rows", "note.rowOwner", "noteTimeline"},
+            {"note.rowEvents.delete", "model.object", "timelineDelete"},
+            {"launcher.emptySlot.createClip", "model.object", "createEmpty"},
+            {"clip.lengthRange", "model.object", "timing"},
+            {"time.range.setLength", "time.range", "setLength"},
+            {"model.floatProperty.set", "model.floatProperty", "setFloat"},
+            {"audio.event.file", "model.object", "mediaFile"},
+            {"sampler.factory.create", "model.object", "createSampler"},
+            {"sampler.factory.slice", "model.object", "sliceSampler"},
+            {"track.root.create", "track.root", "createTrack"},
+            {"track.groupNode.add", "model.object", "addTrack"},
+            {"track.channel.devices", "track.channel", "deviceListObj"},
+            {"device.list.insert", "chain.deviceList", "insertDevice"},
+            {"device.named.name", "model.object", "clipName"},
+            {"sample.slice.start", "model.object", "sampleStartVal"},
+            {"sample.slice.end", "model.object", "sampleEndVal"},
+            {"sample.sliced.sliceKey", "sample.sliced", "sliceKey"},
+            {"slice.source.start", "slice.source", "start"},
+            {"slice.source.end", "slice.source", "length"},
+            {"slice.source.place", "slice.source", "placeClip"},
+        }) {
+            addMember(members, m[0], m[1], m[2]);
+        }
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeClipSliceAccess access = new NativeClipSliceAccess(host.runtime.access());
+            Class<?> sourceType = host.type(StubSliceSource.class);
+            sourceType.getField("constructed").setInt(null, 0);
+
+            Object[] lane = setupArrangerLane(host);
+            Object project = lane[0], timeline = lane[1], trackProxy = lane[2];
+
+            Object noteClip = host.make(StubNode.class);
+            host.set(noteClip, "project", project);
+            host.set(noteClip, "startVal", 0.0);
+            host.set(noteClip, "lengthVal", 4.0);
+            host.set(noteClip, "name", "Midi");
+            host.set(timeline, "eventList", new ArrayList<>(List.of(noteClip)));
+
+            JsonObject noteRef = Refs.arrangerClip(Refs.track(TRACK_ID.toString(), "Track 0"), 0.0, "Midi");
+
+            AudioClipWrite.Clip noteTarget = arrangerClip(trackProxy, noteRef);
+            assertRpcError(
+                    "unsupported_scope",
+                    () -> access.sampler(
+                            noteTarget,
+                            () -> {},
+                            (audio, count) -> {
+                                if (!audio) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "not audio");
+                            },
+                            null));
+            assertEquals(0, sourceType.getField("constructed").getInt(null));
+
+            Object audioClip = host.make(StubAudioClip.class);
+            host.set(audioClip, "project", project);
+            host.set(audioClip, "startVal", 0.0);
+            host.set(audioClip, "lengthVal", 4.0);
+            host.set(audioClip, "name", "Loop");
+            Object audioContent = host.make(StubNode.class);
+            Object audioLane = host.make(StubNode.class);
+            Object audioEvent = host.make(StubNode.class);
+            Object warpMap = host.make(StubNode.class);
+            host.set(warpMap, "warpPoints", List.of(host.make(StubNode.class), host.make(StubNode.class)));
+            host.set(audioEvent, "warpMapObj", warpMap);
+            host.set(audioEvent, "lengthVal", 4.0);
+            host.set(audioEvent, "sampleStartField", 0.0);
+            host.set(audioEvent, "sampleEndField", 2.0);
+            host.set(audioLane, "eventList", new ArrayList<>(List.of(audioEvent)));
+            host.set(audioContent, "audioLaneList", List.of(audioLane));
+            host.set(audioClip, "content", audioContent);
+            host.set(timeline, "eventList", new ArrayList<>(List.of(audioClip)));
+            JsonObject audioRef = Refs.arrangerClip(Refs.track(TRACK_ID.toString(), "Track 0"), 0.0, "Loop");
+
+            ClipSlicer.Sampled sampled =
+                    access.sampler(arrangerClip(trackProxy, audioRef), () -> {}, (audio, count) -> {}, null);
+            assertNotNull(sampled);
+            assertEquals(1, sourceType.getField("constructed").getInt(null));
+        }
+    }
+
+    private static void addAudioModelTable(JsonObject table) {
+        JsonObject classes = table.getAsJsonObject("classes");
+        JsonObject members = table.getAsJsonObject("members");
+        classes.addProperty("clip.audio", StubAudioClip.class.getName());
+        for (String key : List.of(
+                "audio.content",
+                "audio.warpMap",
+                "selection.document",
+                "selection.arranger",
+                "selection.arrangerObjects")) {
+            classes.addProperty(key, StubNode.class.getName());
+        }
+        for (String[] m : new String[][] {
+            {"clip.audio.content", "clip.audio", "audioContent"},
+            {"audio.content.lanes", "audio.content", "audioLanes"},
+            {"audio.lane.events", "model.object", "events"},
+            {"audio.event.warpMap", "model.object", "warpMap"},
+            {"project.state.selections", "project", "selectionsObj"},
+            {"selection.document.arranger", "selection.document", "arrangerObj"},
+            {"selection.panel.objects", "selection.arranger", "objectsObj"},
+            {"audio.event.sampleStart", "model.object", "sampleStartVal"},
+            {"audio.event.sampleEnd", "model.object", "sampleEndVal"},
+            {"audio.warpMap.points", "audio.warpMap", "warpPointList"},
+        }) {
+            addMember(members, m[0], m[1], m[2]);
+        }
+    }
+
+    private static Object[] setupArrangerLane(SyntheticHost host) throws Exception {
+        Object project = host.make(StubProject.class);
+        Object channel = host.make(StubChannel.class);
+        host.set(channel, "uuid", TRACK_ID);
+        host.set(channel, "project", project);
+        Object mainLane = host.make(StubNode.class);
+        Object timeline = host.make(StubNode.class);
+        host.set(mainLane, "project", project);
+        host.set(timeline, "project", project);
+        host.set(channel, "lane", mainLane);
+        host.set(mainLane, "timeline", timeline);
+        Object trackProxy =
+                Proxy.newProxyInstance(host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> channel);
+        return new Object[] {project, timeline, trackProxy};
+    }
+
+    private static AudioClipWrite.Clip arrangerClip(Object proxy, JsonObject ref) throws Exception {
+        Constructor<AudioClipWrite.Clip> ctor = AudioClipWrite.Clip.class.getDeclaredConstructor(
+                Object.class, String.class, String.class, JsonObject.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(proxy, null, null, ref);
+    }
+
     private static AutomationModule.Target volumeTarget(JsonObject ref) throws Exception {
         Constructor<AutomationModule.Target> ctor = AutomationModule.Target.class.getDeclaredConstructor(
                 AutomationModule.Target.Kind.class,
@@ -751,6 +1089,34 @@ final class NativeAuditFixesTest {
         COPY
     }
 
+    public enum StubSliceMode {
+        ONSET,
+        BAR,
+        HALF_NOTE,
+        QUARTER_NOTE,
+        EIGHTH_NOTE,
+        SIXTEENTH_NOTE,
+        THIRTY_TWO_NOTE
+    }
+
+    public enum StubTrackKind {
+        INSTRUMENT
+    }
+
+    public static final class StubAudioClip extends StubNode {}
+
+    public static final class StubSliceSource extends StubNode {
+        public static int constructed;
+
+        public StubSliceSource(StubNode clip) {
+            constructed++;
+        }
+    }
+
+    public static final class StubSliceDest extends StubNode {
+        public StubSliceDest(StubNode root) {}
+    }
+
     public static final class StubFile {
         public StubFile(File f) {}
     }
@@ -800,11 +1166,20 @@ final class NativeAuditFixesTest {
         public StubNode inner;
         public StubNode selParam;
         public StubNode idxProp;
+        public StubNode warpMapObj;
+        public StubNode selectionsObjVal;
+        public StubNode tracksSelObj;
         public List<Object> laneList = List.of();
         public List<Object> eventList = new ArrayList<>();
         public List<Object> moduleList = List.of();
+        public List<Object> audioLaneList = List.of();
+        public List<Object> warpPoints = List.of();
+        public List<Object> selectionList = new ArrayList<>();
+        public List<Object> rootTrackList = new ArrayList<>();
         public double startVal;
         public double lengthVal;
+        public double sampleStartField;
+        public double sampleEndField;
         public double normVal;
         public double spreadVal;
         public double minVal;
@@ -814,6 +1189,9 @@ final class NativeAuditFixesTest {
         public boolean soloVal;
         public StubInterp interpVal = StubInterp.LINEAR;
         public Runnable onMakeUnique;
+        public Runnable onCommand;
+        public double stretchTempo;
+        public List<?> stretchClips;
 
         public boolean isModelThread() {
             return true;
@@ -1358,5 +1736,173 @@ final class NativeAuditFixesTest {
         }
 
         public void createEmptyChain() {}
+
+        public StubNode audioContent() {
+            return content;
+        }
+
+        public List<?> audioLanes() {
+            return audioLaneList;
+        }
+
+        public StubNode warpMap() {
+            return warpMapObj;
+        }
+
+        public List<?> warpPointList() {
+            return warpPoints;
+        }
+
+        public double sampleStartVal() {
+            return sampleStartField;
+        }
+
+        public double sampleEndVal() {
+            return sampleEndField;
+        }
+
+        public StubNode selectionsObj() {
+            return selectionsObjVal == null ? this : selectionsObjVal;
+        }
+
+        public StubNode arrangerObj() {
+            return this;
+        }
+
+        public StubNode objectsObj() {
+            return this;
+        }
+
+        public StubNode timeObj() {
+            return this;
+        }
+
+        public StubNode tracksSelectionObj() {
+            return tracksSelObj == null ? this : tracksSelObj;
+        }
+
+        public List<?> selectedItems() {
+            return selectionList;
+        }
+
+        public void setSelection(Collection<?> items) {
+            selectionList = new ArrayList<>(items);
+        }
+
+        public void setTimeRange(double from, double to) {}
+
+        public double timeFrom() {
+            return 0.0;
+        }
+
+        public double timeTo() {
+            return 0.0;
+        }
+
+        public StubNode selectionDescriptor() {
+            return this;
+        }
+
+        public Object invokeCommand(StubNode sel, int command, List<?> args) {
+            if (sel.onCommand != null) sel.onCommand.run();
+            return null;
+        }
+
+        public void ungroupNow() {}
+
+        public static StubNode createStretchOp(List<?> clips, StubNode sel, StubNode handler) {
+            StubNode op = new StubNode();
+            op.stretchClips = clips;
+            return op;
+        }
+
+        public void setStretchTempo(double tempo) {
+            stretchTempo = tempo;
+        }
+
+        public void setStretchKeepEnd(boolean keepEnd) {}
+
+        public void performStretch() {
+            if (stretchClips == null) return;
+            for (Object clipObj : stretchClips) {
+                StubNode c = (StubNode) clipObj;
+                if (c.content == null) continue;
+                for (Object laneObj : c.content.audioLaneList) {
+                    for (Object evObj : ((StubNode) laneObj).eventList) {
+                        StubNode ev = (StubNode) evObj;
+                        double span = Math.abs(ev.sampleEndField - ev.sampleStartField);
+                        ev.lengthVal = stretchTempo * span / 60.0;
+                    }
+                }
+            }
+        }
+
+        public List<?> rootTracks() {
+            return rootTrackList;
+        }
+
+        public static StubNode slicerOf(StubSliceMode mode, double sensitivity) {
+            return new StubNode();
+        }
+
+        public List<?> splitSlices(StubNode source) {
+            return List.of();
+        }
+
+        public void createSliceDest(List<?> cut, int max) {}
+
+        public StubNode atomContents() {
+            return this;
+        }
+
+        public StubNode findAtom(String id) {
+            return this;
+        }
+
+        public StubNode resComp() {
+            return this;
+        }
+
+        public StubNode resVal() {
+            return this;
+        }
+
+        public void createEmpty() {}
+
+        public void setFloat(double v) {}
+
+        public StubNode mediaFile() {
+            return this;
+        }
+
+        public static StubDevice createSampler(StubNode media, double start, double end, boolean track) {
+            StubDevice s = new StubDevice();
+            s.name = "Sampler";
+            return s;
+        }
+
+        public static void sliceSampler(StubDevice device) {}
+
+        public StubNode createTrack(StubTrackKind kind) {
+            StubNode t = new StubNode();
+            t.uuid = UUID.randomUUID();
+            return t;
+        }
+
+        public void addTrack(StubNode track) {
+            rootTrackList.add(track);
+        }
+
+        public StubNode deviceListObj() {
+            return this;
+        }
+
+        public void insertDevice(StubDevice device, int index, boolean flag, StubNode task) {}
+
+        public int sliceKey(StubNode item) {
+            return 36;
+        }
+
+        public void placeClip(StubNode clip, StubNode track) {}
     }
 }

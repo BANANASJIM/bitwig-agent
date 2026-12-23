@@ -241,7 +241,7 @@ def _dropped_cables(
 ) -> list[str]:
     """Live cables on replaced modules that the new type has no port for and the spec does not re-declare."""
     gone = {r["instanceId"]: r for r in replaced}
-    label = {r["instanceId"]: r.get("customName") or r.get("name") for r in rows}
+    label = {r["instanceId"]: label_of(r) for r in rows}
     declared: set[tuple[Any, ...]] = set(spec.edges)
     out = []
     for c in conns:

@@ -1387,3 +1387,95 @@ def test_mixer_guards_parent_cycles_and_missing_send_effect_tracks():
     out = run("mixer", Case(replace(case.song, channels=(a, b)), case.sections))
     assert [row["pathDb"] for row in out["channels"]] == [None, None]
     assert out["sends"] == []
+
+
+def test_meter_of_strips_tick_suffix_and_signature_of_guards_unparseable_displays():
+    assert acquire.meter_of("3/4,16") == ConstantMeter(3)
+    assert acquire.meter_of("4/4,16") == ConstantMeter(4)
+    assert acquire.meter_of("3+3+2/8,16") == ConstantMeter(4)
+    for bad in ("0/4", "4/0", "-3/4", "3/-4", "not a signature"):
+        with pytest.raises(ValueError, match=r"invalid time signature|not enough values to unpack"):
+            acquire.meter_of(bad)
+    ticked = read_lanes(timeSignature=[point(0, "3/4,16"), point(12, "4/4,16")])
+    assert ticked.meter == ConstantMeter(3)
+    assert ticked.source["timeSignature"] == "3/4,16"
+    for bad_display in ("not a signature", ""):
+        fallback = read_lanes(timeSignature=[point(0, bad_display)])
+        assert fallback.meter == ConstantMeter(3)
+        assert fallback.source["timeSignature"] == "3/4"
+        assert fallback.source["complete"] is False
+        assert fallback.source["unknown"] == [
+            {
+                "element": "timeSignatureLane",
+                "method": "automation.points.get",
+                "reason": "unreadable_time_signature",
+                "beat": 0.0,
+                "display": bad_display,
+            }
+        ]
+
+
+def test_from_midi_supersedes_same_beat_tempo_events(tmp_path):
+    same_start = write_midi(
+        tmp_path / "same_start.mid",
+        [{"name": "Lead", "events": note_events(0, 480, 72)}],
+        tempos=[(0, 120), (0, 140)],
+    )
+    model_start = acquire.from_midi(same_start)
+    assert isinstance(model_start.tempo, ConstantTempo)
+    assert model_start.tempo.bpm == pytest.approx(140.0, rel=1e-4)
+    assert "tempoChanges" not in model_start.source
+
+    cancelled = write_midi(
+        tmp_path / "cancelled.mid",
+        [{"name": "Lead", "events": note_events(0, 2400, 72)}],
+        tempos=[(0, 120), (1920, 90), (1920, 120)],
+    )
+    model_cancelled = acquire.from_midi(cancelled)
+    assert isinstance(model_cancelled.tempo, ConstantTempo)
+    assert model_cancelled.tempo.bpm == pytest.approx(120.0, rel=1e-4)
+
+    stepped = write_midi(
+        tmp_path / "stepped.mid",
+        [{"name": "Lead", "events": note_events(0, 2400, 72)}],
+        tempos=[(0, 120), (1920, 90), (1920, 140)],
+    )
+    model_stepped = acquire.from_midi(stepped)
+    assert isinstance(model_stepped.tempo, PiecewiseTempo)
+    assert [(b, round(bpm, 3)) for b, bpm in model_stepped.tempo.changes] == [(0.0, 120.0), (4.0, 140.0)]
+    assert model_stepped.source["tempoChanges"] == 2
+
+
+def test_automation_movement_captures_interior_vertical_steps():
+    sawtooth = Lane(
+        track_ref("k"),
+        None,
+        None,
+        4,
+        None,
+        0,
+        (
+            Point(0.0, 0.0, False),
+            Point(4.0, 1.0, False),
+            Point(4.0, 0.0, False),
+            Point(8.0, 0.0, False),
+        ),
+    )
+    assert automation_module.movement(sawtooth, 0.0, 8.0) == {
+        "start": 0.0,
+        "end": 0.0,
+        "min": 0.0,
+        "max": 1.0,
+        "travel": 2.0,
+        "direction": "flat",
+    }
+
+
+def test_mixer_silent_faders_excludes_master():
+    channels = (
+        strip("f", "FX", "Audio", "-Inf dB"),
+        strip("m", "Master", "Master", "-Inf dB"),
+    )
+    case = song([FX], TWO)
+    out = run("mixer", Case(replace(case.song, channels=channels), case.sections))
+    assert out["silentFaders"] == [track_ref("f", "FX")]

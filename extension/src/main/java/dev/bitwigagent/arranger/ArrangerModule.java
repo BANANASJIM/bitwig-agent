@@ -378,9 +378,9 @@ public final class ArrangerModule implements HostModule {
             this.tracks = tracks;
             this.ids = ids;
             this.trackRefs = trackRefs;
-            track = tracks.get(0);
-            id = ids.get(0);
-            trackRef = trackRefs.get(0);
+            track = tracks.isEmpty() ? null : tracks.get(0);
+            id = ids.isEmpty() ? null : ids.get(0);
+            trackRef = trackRefs.isEmpty() ? null : trackRefs.get(0);
             this.check = check;
             this.beforeWrite = () -> {
                 beforeWrite.run();
