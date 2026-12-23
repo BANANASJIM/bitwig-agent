@@ -1,13 +1,17 @@
 package dev.bitwigagent.mix;
 
-import com.bitwig.extension.callback.*;
-import com.bitwig.extension.controller.api.*;
-import com.google.gson.*;
+import com.bitwig.extension.controller.api.ControllerHost;
+import com.bitwig.extension.controller.api.Send;
+import com.bitwig.extension.controller.api.Track;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.DisplayScale;
 import dev.bitwigagent.core.DisplaySolver;
 import dev.bitwigagent.core.Errors;
-import dev.bitwigagent.core.HexColor;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
@@ -26,61 +30,61 @@ import dev.bitwigagent.host.RequestSnapshot;
 import dev.bitwigagent.host.SelectionLease;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Ref-addressed mix operations over the single shared, bounded track bank. */
 public final class MixModule implements HostModule {
     static final Set<String> METHODS = Set.of("tracks.get", "tracks.set", "tracks.select", "tracks.sends.set");
 
-    private static final String[] FIELDS = {
-        "name",
-        "volume",
-        "pan",
-        "mute",
-        "solo",
-        "arm",
-        "selected",
-        "color",
-        "activated",
-        "monitorMode",
-        "crossFadeMode",
-        "groupExpanded"
-    };
-    private static final int NAME = 0,
-            VOLUME = 1,
-            PAN = 2,
-            SELECTED = 6,
-            COLOR = 7,
-            MONITOR = 9,
-            CROSS_FADE = 10,
-            GROUP_EXPANDED = 11;
-    private static final int BASE_FIELDS = 7;
-
     private static final Set<String> INPUT_TYPES = Set.of("Audio", "Instrument", "Hybrid");
 
-    private static final Set<String> WRITABLE = Set.of(
-            "name",
-            "volume",
-            "pan",
-            "mute",
-            "solo",
-            "arm",
-            "color",
-            "activated",
-            "monitorMode",
-            "crossFadeMode",
-            "groupExpanded");
-    private static final Map<String, ValueMatch> TRACK_RULES = rules(Set.of("volume", "pan"), WRITABLE);
-    private static final Map<String, ValueMatch> SEND_RULES =
-            rules(Set.of("value"), Set.of("value", "enabled", "mode"));
+    private enum SendField {
+        VALUE("value", ValueMatch.NORMALIZED, (s, v) -> s.value().setImmediately(v.getAsDouble())),
+        ENABLED("enabled", ValueMatch.EXACT, (s, v) -> s.isEnabled().set(v.getAsBoolean())),
+        MODE("mode", ValueMatch.EXACT, (s, v) -> s.sendMode().set(v.getAsString()));
+
+        static final Map<String, ValueMatch> RULES;
+
+        static {
+            Map<String, ValueMatch> rules = new LinkedHashMap<>();
+            for (SendField field : values()) rules.put(field.key, field.expectRule);
+            RULES = Collections.unmodifiableMap(rules);
+        }
+
+        final String key;
+        final ValueMatch expectRule;
+        private final BiConsumer<Send, JsonElement> writer;
+
+        SendField(String key, ValueMatch expectRule, BiConsumer<Send, JsonElement> writer) {
+            this.key = key;
+            this.expectRule = expectRule;
+            this.writer = writer;
+        }
+
+        void write(Send send, JsonElement value) {
+            writer.accept(send, value);
+        }
+    }
+
     private final Scheduler scheduler;
     private final TrackWindow window;
     private final TrackRefs trackRefs;
     private final SelectionLease selection;
     private final PortHandle<AutomationModule.Access> lanes;
     private final PortHandle<Selection> selected;
-    private final State[] states = new State[HostLimits.TRACKS];
+    private final MixState[] states = new MixState[HostLimits.TRACKS];
 
     /** The editor's native track selection, which tracks.select reads back. */
     public interface Selection {
@@ -108,49 +112,7 @@ public final class MixModule implements HostModule {
         this.selection = selection;
         this.lanes = lanes;
         this.selected = selected;
-        for (int i = 0; i < states.length; i++) {
-            Track track = window.at(i);
-            State state = new State(track, host);
-            states[i] = state;
-            track.channelId().addValueObserver((StringValueChangedCallback) value -> state.identity((String) value));
-            track.exists().addValueObserver((BooleanValueChangedCallback) state::existence);
-            observe(state, "type", track.trackType());
-            observe(state, "isGroup", track.isGroup());
-            observe(state, "index", track.position());
-            observe(state, "audioInput", track.sourceSelector().hasAudioInputSelected());
-            observe(state, "noteInput", track.sourceSelector().hasNoteInputSelected());
-            track.name().addValueObserver((StringValueChangedCallback) v -> state.seen(NAME));
-            track.volume().value().addValueObserver((DoubleValueChangedCallback) v -> state.seen(VOLUME));
-            track.pan().value().addValueObserver((DoubleValueChangedCallback) v -> state.seen(PAN));
-            track.mute().addValueObserver((BooleanValueChangedCallback) v -> state.seen(3));
-            track.solo().addValueObserver((BooleanValueChangedCallback) v -> state.seen(4));
-            track.arm().addValueObserver((BooleanValueChangedCallback) v -> state.seen(5));
-            track.addIsSelectedInEditorObserver(v -> {
-                state.selected = v;
-                state.seen(SELECTED);
-            });
-            track.color().addValueObserver((ColorValueChangedCallback) (r, g, b) -> state.seen(COLOR));
-            track.isActivated().addValueObserver((BooleanValueChangedCallback) v -> state.seen(8));
-            track.monitorMode().addValueObserver((EnumValueChangedCallback) v -> state.seen(MONITOR));
-            track.crossFadeMode().addValueObserver((EnumValueChangedCallback) v -> state.seen(CROSS_FADE));
-            track.isGroupExpanded().addValueObserver((BooleanValueChangedCallback) v -> state.seen(GROUP_EXPANDED));
-            observe(state, "volumeDisplay", track.volume().displayedValue());
-            observe(state, "panDisplay", track.pan().displayedValue());
-            SendBank sends = track.sendBank();
-            observe(state, "sendCount", sends.itemCount());
-            observe(state, "sendOffset", sends.scrollPosition());
-            for (int j = 0; j < HostLimits.SENDS; j++) {
-                Send send = (Send) sends.getItemAt(j);
-                String prefix = "send" + j + ".";
-                observe(state, prefix + "exists", send.exists());
-                observe(state, prefix + "name", send.name());
-                observe(state, prefix + "value", send.value());
-                observe(state, prefix + "display", send.displayedValue());
-                observe(state, prefix + "enabled", send.isEnabled());
-                observe(state, prefix + "preFader", send.isPreFader());
-                observe(state, prefix + "mode", send.sendMode());
-            }
-        }
+        for (int i = 0; i < states.length; i++) states[i] = new MixState(window.at(i), host);
     }
 
     @Override
@@ -160,7 +122,7 @@ public final class MixModule implements HostModule {
 
     @Override
     public void flush() {
-        for (State state : states) state.flush();
+        for (MixState state : states) state.flush();
     }
 
     @Override
@@ -171,16 +133,11 @@ public final class MixModule implements HostModule {
     /** What the schema cannot say: a write changes something. */
     static void validateParams(String method, JsonObject p) {
         ValueMatch.requireNamed(p);
-        if (method.equals("tracks.set") && WRITABLE.stream().noneMatch(p::has))
+        if (method.equals("tracks.set") && MixField.WRITABLE.stream().noneMatch(p::has))
             throw Errors.invalid("tracks.set requires at least one changed field.");
-        if (method.equals("tracks.sends.set") && !p.has("value") && !p.has("enabled") && !p.has("mode"))
+        if (method.equals("tracks.sends.set")
+                && SendField.RULES.keySet().stream().noneMatch(p::has))
             throw Errors.invalid("tracks.sends.set requires value, enabled or mode.");
-    }
-
-    private static Map<String, ValueMatch> rules(Set<String> normalized, Set<String> keys) {
-        Map<String, ValueMatch> out = new HashMap<>();
-        for (String key : keys) out.put(key, normalized.contains(key) ? ValueMatch.NORMALIZED : ValueMatch.EXACT);
-        return out;
     }
 
     @Override
@@ -193,7 +150,7 @@ public final class MixModule implements HostModule {
         boolean write = method.equals("tracks.set");
         Target target = target(p.getAsJsonObject("target"), write);
         if (method.equals("tracks.get")) {
-            withMidiLanes(op, target, snapshot(target));
+            withMidiLanes(op, target, target.state.snapshot(ref(target), effectSlots(), trackRefs::ref));
             return;
         }
         if (method.equals("tracks.select")) {
@@ -201,32 +158,27 @@ public final class MixModule implements HostModule {
             return;
         }
         JsonObject changes = new JsonObject();
-        for (String key : WRITABLE) if (p.has(key)) changes.add(key, p.get(key));
+        for (String key : MixField.WRITABLE) if (p.has(key)) changes.add(key, p.get(key));
         if (changes.has("color"))
             changes.addProperty("color", changes.get("color").getAsString().toLowerCase(Locale.ROOT));
         if (changes.has("groupExpanded")
                 || (p.has("expect") && p.getAsJsonObject("expect").has("groupExpanded"))) requireGroup(target);
         if (p.has("expect")) requireExpected(target, p.getAsJsonObject("expect"));
         if (changes.has("arm") && changes.get("arm").getAsBoolean()) requireInput(target);
-        // The host's own option list validates the enums before any write or display probe.
-        if (changes.has("monitorMode"))
-            EnumOptions.require(
-                    "monitorMode",
-                    target.state.track.monitorMode(),
-                    changes.get("monitorMode").getAsString());
-        if (changes.has("crossFadeMode"))
-            EnumOptions.require(
-                    "crossFadeMode",
-                    target.state.track.crossFadeMode(),
-                    changes.get("crossFadeMode").getAsString());
-        List<Solve> solves = new ArrayList<>();
-        for (String key : List.of("volume", "pan")) {
-            if (!changes.has(key)) continue;
-            ValueInput input = ValueInput.parse(key, changes.get(key));
-            if (input.form == ValueInput.Form.BARE) changes.addProperty(key, input.normalized(key));
-            else solves.add(new Solve(key, input.text));
+        for (MixField field : MixField.ENUM_FIELDS) {
+            if (changes.has(field.key))
+                EnumOptions.require(
+                        field.key,
+                        field.enumSource.apply(target.state.track),
+                        changes.get(field.key).getAsString());
         }
-        // Parse every display target before the first probe write: a bad string must never reach the host.
+        List<Solve> solves = new ArrayList<>();
+        for (MixField field : MixField.DISPLAY_FIELDS) {
+            if (!changes.has(field.key)) continue;
+            ValueInput input = ValueInput.parse(field.key, changes.get(field.key));
+            if (input.form == ValueInput.Form.BARE) changes.addProperty(field.key, input.normalized(field.key));
+            else solves.add(new Solve(field, input.text));
+        }
         for (Solve solve : solves) solve.parse();
         solveNext(op, target, changes, solves, 0);
     }
@@ -234,18 +186,25 @@ public final class MixModule implements HostModule {
     /** One display-addressed mixer value, resolved to a normalized value by DisplaySolver before the ordinary set flow. */
     private static final class Solve {
         final String key, displayKey, text;
-        final int field;
+        final MixField field;
         final DisplayScale.Kind kind;
         double target, original;
         long restoreSeq;
 
-        Solve(String key, String text) {
-            this.key = key;
+        Solve(MixField field, String text) {
+            this.key = field.key;
+            this.displayKey = field.displayKey;
             this.text = text;
-            boolean pan = key.equals("pan");
-            field = pan ? PAN : VOLUME;
-            displayKey = pan ? "panDisplay" : "volumeDisplay";
-            kind = pan ? DisplayScale.Kind.PERCENT : DisplayScale.Kind.DB;
+            this.field = field;
+            this.kind = field.displayKind;
+        }
+
+        Solve(String key, DisplayScale.Kind kind, String text) {
+            this.key = key;
+            this.displayKey = null;
+            this.text = text;
+            this.field = null;
+            this.kind = kind;
         }
 
         void parse() {
@@ -262,16 +221,16 @@ public final class MixModule implements HostModule {
             return;
         }
         Solve solve = solves.get(index);
-        State state = target.state;
+        MixState state = target.state;
         DisplaySolver.Port port = new DisplaySolver.Port() {
             @Override
             public long valueSeq() {
-                return state.sequence[solve.field];
+                return state.sequence(solve.field);
             }
 
             @Override
             public JsonElement value() {
-                return MixModule.value(state, solve.field);
+                return state.value(solve.field);
             }
 
             @Override
@@ -281,8 +240,7 @@ public final class MixModule implements HostModule {
 
             @Override
             public void write(double x) {
-                if (solve.field == VOLUME) state.track.volume().value().setImmediately(x);
-                else state.track.pan().value().setImmediately(x);
+                solve.field.write(state.track, new JsonPrimitive(x));
             }
 
             @Override
@@ -313,20 +271,17 @@ public final class MixModule implements HostModule {
     }
 
     /** Fields solved earlier in the same call stay at their probed value; put them back so a failed call changes nothing. */
-    private void restoreEarlier(
-            HostOperation op, Target target, List<Solve> solves, int upTo, java.util.function.Consumer<Boolean> done) {
+    private void restoreEarlier(HostOperation op, Target target, List<Solve> solves, int upTo, Consumer<Boolean> done) {
         List<Solve> pending = new ArrayList<>();
         try {
             for (int i = 0; i < upTo; i++) {
                 Solve earlier = solves.get(i);
                 guard(op, target);
-                JsonElement now = value(target.state, earlier.field);
+                JsonElement now = target.state.value(earlier.field);
                 if (!now.isJsonNull() && Math.abs(now.getAsDouble() - earlier.original) <= HostLimits.TOLERANCE)
                     continue;
-                earlier.restoreSeq = target.state.sequence[earlier.field];
-                Track track = target.state.track;
-                if (earlier.field == VOLUME) track.volume().value().setImmediately(earlier.original);
-                else track.pan().value().setImmediately(earlier.original);
+                earlier.restoreSeq = target.state.sequence(earlier.field);
+                earlier.field.write(target.state.track, new JsonPrimitive(earlier.original));
                 pending.add(earlier);
             }
         } catch (RpcException error) {
@@ -344,8 +299,8 @@ public final class MixModule implements HostModule {
         boolean all = target.matches(window);
         if (all)
             for (Solve earlier : pending) {
-                JsonElement now = value(target.state, earlier.field);
-                all &= target.state.sequence[earlier.field] > earlier.restoreSeq
+                JsonElement now = target.state.value(earlier.field);
+                all &= target.state.sequence(earlier.field) > earlier.restoreSeq
                         && !now.isJsonNull()
                         && Math.abs(now.getAsDouble() - earlier.original) <= HostLimits.TOLERANCE;
             }
@@ -362,7 +317,7 @@ public final class MixModule implements HostModule {
             Target target,
             DisplaySolver.Result result,
             boolean earlierRestored,
-            java.util.function.Supplier<JsonObject> targetRef,
+            Supplier<JsonObject> targetRef,
             boolean trackWrite) {
         boolean current = target.matches(window);
         JsonObject out = new JsonObject();
@@ -381,25 +336,25 @@ public final class MixModule implements HostModule {
         guard(null, target);
         JsonObject observed = new JsonObject();
         for (String key : expect.keySet()) {
-            JsonElement now = value(target.state, List.of(FIELDS).indexOf(key));
+            JsonElement now = target.state.value(MixField.byKey(key));
             if (now.isJsonNull()) throw Errors.notApplied(Reason.NOT_READY, key + " is not observed yet.");
             observed.add(key, now);
         }
         JsonObject lowered = expect.deepCopy();
         if (lowered.has("color"))
             lowered.addProperty("color", lowered.get("color").getAsString().toLowerCase(Locale.ROOT));
-        ValueMatch.requireExpected(lowered, observed, TRACK_RULES);
+        ValueMatch.requireExpected(lowered, observed, MixField.TRACK_RULES);
     }
 
     private void requireGroup(Target target) {
         guard(null, target);
-        State state = target.state;
+        MixState state = target.state;
         JsonElement type = state.meta("type");
         JsonElement group = state.meta("isGroup");
         if (type.isJsonNull() && group.isJsonNull())
             throw Errors.notApplied(
                     Reason.NOT_READY, "The track's group state is not observed yet, so groupExpanded was not sent.");
-        if (!isGroup(state))
+        if (!state.isGroup())
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "groupExpanded applies to group tracks only; this track is "
@@ -407,17 +362,9 @@ public final class MixModule implements HostModule {
                             + ".");
     }
 
-    private static boolean isGroup(State state) {
-        JsonElement type = state.meta("type");
-        JsonElement group = state.meta("isGroup");
-        boolean byType = !type.isJsonNull() && "Group".equals(type.getAsString());
-        boolean byFlag = !group.isJsonNull() && group.getAsBoolean();
-        return byType || byFlag;
-    }
-
     private void requireInput(Target target) {
         guard(null, target);
-        State state = target.state;
+        MixState state = target.state;
         if (state.track.arm().get()) return;
         JsonElement type = state.meta("type"), audio = state.meta("audioInput"), notes = state.meta("noteInput");
         if (type.isJsonNull() || audio.isJsonNull() || notes.isJsonNull())
@@ -440,77 +387,29 @@ public final class MixModule implements HostModule {
     }
 
     private void set(HostOperation op, Target target, JsonObject changes, JsonObject info, String infoKey) {
-        Map<String, Long> writes = new LinkedHashMap<>();
+        List<WriteEntry> entries = new ArrayList<>();
+        for (MixField field : MixField.values()) {
+            if (changes.has(field.key))
+                entries.add(WriteEntry.track(
+                        target.state, field, changes.get(field.key), target.solved.contains(field.key)));
+        }
+        Consumer<JsonObject> decorate = result -> {
+            if (info != null) result.add(infoKey, info);
+        };
         try {
-            for (int i = 0; i < FIELDS.length; i++) {
-                String key = FIELDS[i];
-                if (!changes.has(key)) continue;
-                guard(op, target);
-                if (target.state.fresh(i) && matchesField(i, value(target.state, i), changes.get(key))) {
-                    writes.put(key, -1L);
-                    continue;
-                }
-                long before = target.state.sequence[i];
-                guard(op, target);
-                // No callback has reported this field on the current binding (never, or not since a rebind: unchanged
-                // values do not replay): the getter is the only evidence, and an equal write raises none.
-                if (!target.state.fresh(i) && matchesField(i, raw(target.state, i), changes.get(key)))
-                    target.unchanged.add(key);
-                writes.put(key, before);
-                op.markDispatched();
-                JsonElement next = changes.get(key);
-                Track track = target.state.track;
-                switch (i) {
-                    case NAME:
-                        track.name().set(next.getAsString());
-                        break;
-                    // Absolute RPC targets must not participate in physical-controller pickup.
-                    case VOLUME:
-                        track.volume().value().setImmediately(next.getAsDouble());
-                        break;
-                    case PAN:
-                        track.pan().value().setImmediately(next.getAsDouble());
-                        break;
-                    case 3:
-                        track.mute().set(next.getAsBoolean());
-                        break;
-                    case 4:
-                        track.solo().set(next.getAsBoolean());
-                        break;
-                    case 5:
-                        track.arm().set(next.getAsBoolean());
-                        break;
-                    case COLOR:
-                        HexColor.set(track.color(), next.getAsString());
-                        break;
-                    case 8:
-                        track.isActivated().set(next.getAsBoolean());
-                        break;
-                    case MONITOR:
-                        track.monitorMode().set(next.getAsString());
-                        break;
-                    case CROSS_FADE:
-                        track.crossFadeMode().set(next.getAsString());
-                        break;
-                    case GROUP_EXPANDED:
-                        track.isGroupExpanded().set(next.getAsBoolean());
-                        break;
-                    default:
-                        throw new IllegalArgumentException(key);
-                }
-            }
+            for (WriteEntry entry : entries) entry.dispatch(op, () -> guard(op, target));
         } catch (RpcException error) {
             if (!op.dispatched()) throw error;
-            finish(op, target, changes, writes, info, infoKey, error.reason);
+            finishWrites(op, target, entries, () -> ref(target), decorate, error.reason);
             return;
         }
-        await(op, target, changes, writes, info, infoKey);
+        awaitWrites(op, target, entries, () -> ref(target), decorate);
     }
 
     /** A send ref located in the observed send window: its track slot, send slot and Send proxy. */
     private final class SendAt implements AutomationModule.Send {
         final int trackSlot, slot, index;
-        final State state;
+        final MixState state;
         final String prefix, name;
         final Send send;
 
@@ -565,7 +464,7 @@ public final class MixModule implements HostModule {
     /** The refs of the sends in the observed send window of the track a ref names, as tracks.get lists them. */
     public List<JsonObject> sendRefs(JsonObject trackRef) {
         int slot = trackRefs.resolve(trackRef, false);
-        State state = states[slot];
+        MixState state = states[slot];
         JsonElement offset = state.meta("sendOffset");
         if (offset.isJsonNull()) throw Errors.notApplied(Reason.NOT_READY, "Send window is not observed yet.");
         List<JsonObject> out = new ArrayList<>();
@@ -585,7 +484,7 @@ public final class MixModule implements HostModule {
         JsonObject ref = p.getAsJsonObject("target");
         SendAt at = new SendAt(ref);
         int trackSlot = at.trackSlot, slot = at.slot, index = at.index;
-        State state = at.state;
+        MixState state = at.state;
         String prefix = at.prefix;
         Send send = at.send;
         Target target = new Target(window.at(trackSlot).channelId().get(), state);
@@ -613,35 +512,34 @@ public final class MixModule implements HostModule {
         if (p.has("value")) {
             ValueInput input = ValueInput.parse("value", p.get("value"));
             if (input.form == ValueInput.Form.DISPLAY) {
-                solve = new Solve("value", input.text);
+                solve = new Solve("value", DisplayScale.Kind.DB, input.text);
                 solve.parse();
             }
         }
         new SendWrite(op, target, trackSlot, slot, index, at.name, send, p, solve).start();
     }
 
-    private void requireExpectedSend(State state, String prefix, JsonObject expect) {
+    private void requireExpectedSend(MixState state, String prefix, JsonObject expect) {
         JsonObject observed = new JsonObject();
         for (String key : expect.keySet()) {
             JsonElement now = state.send(prefix, key);
             if (now.isJsonNull()) throw Errors.notApplied(Reason.NOT_READY, "The send's " + key + " is not observed.");
             observed.add(key, now);
         }
-        ValueMatch.requireExpected(expect, observed, SEND_RULES);
+        ValueMatch.requireExpected(expect, observed, SendField.RULES);
     }
 
     private final class SendWrite {
         final HostOperation op;
         final Target target;
-        final State state;
-        final int trackSlot, slot, index;
+        final MixState state;
+        final int trackSlot, index;
         final String prefix, name;
         final Send send;
         final JsonObject p;
         final Solve solve;
-        final Map<String, Long> writes = new LinkedHashMap<>();
-        final Map<String, JsonElement> requested = new LinkedHashMap<>();
         JsonElement enabledBefore = JsonNull.INSTANCE;
+        WriteEntry solvedEntry;
         boolean solvedValue;
 
         SendWrite(
@@ -658,7 +556,6 @@ public final class MixModule implements HostModule {
             this.target = target;
             this.state = target.state;
             this.trackSlot = trackSlot;
-            this.slot = slot;
             this.index = index;
             this.prefix = "send" + slot + ".";
             this.name = name;
@@ -674,6 +571,20 @@ public final class MixModule implements HostModule {
                     || now.isJsonNull()
                     || !now.getAsString().equals(name))
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Send changed during operation.");
+        }
+
+        JsonObject sendRef() {
+            return Refs.send(trackRefs.ref(trackSlot), index, name);
+        }
+
+        void addAutoEnabled(JsonObject result) {
+            JsonElement now = state.meta(prefix + "enabled");
+            boolean auto = !p.has("enabled")
+                    && !enabledBefore.isJsonNull()
+                    && !now.isJsonNull()
+                    && !enabledBefore.getAsBoolean()
+                    && now.getAsBoolean();
+            result.addProperty("autoEnabled", auto);
         }
 
         void start() {
@@ -726,107 +637,49 @@ public final class MixModule implements HostModule {
             new DisplaySolver(scheduler, op, port, solve.kind, solve.target, result -> {
                         target.displayWrite.add("value", result.json(solve.text, solve.target));
                         if (!result.ok) {
-                            solverFailure(
-                                    op,
-                                    target,
-                                    result,
-                                    true,
-                                    () -> Refs.send(trackRefs.ref(trackSlot), index, name),
-                                    false);
+                            solverFailure(op, target, result, true, this::sendRef, false);
                             return;
                         }
-                        requested.put("value", new JsonPrimitive(result.normalized));
-                        writes.put("value", -1L);
                         solvedValue = result.wrote();
+                        solvedEntry = WriteEntry.send(
+                                state,
+                                prefix,
+                                send,
+                                SendField.VALUE,
+                                new JsonPrimitive(result.normalized),
+                                solvedValue,
+                                false,
+                                -1L);
                         writeFields();
                     })
                     .start();
         }
 
         void writeFields() {
+            List<WriteEntry> entries = new ArrayList<>();
+            if (solvedEntry != null) entries.add(solvedEntry);
             try {
-                boolean level = p.has("value") && solve == null && write("value", p.get("value"), false);
-                // Last: a level write can auto-enable the send on a later flush, so the metadata may be stale and an
-                // explicit disable is dispatched regardless of what it currently shows. A level write never turns a
-                // send off, so an enable that the metadata already shows is satisfied.
+                boolean level = p.has("value")
+                        && solve == null
+                        && dispatchSend(entries, SendField.VALUE, p.get("value"), false);
                 if (p.has("enabled")) {
                     boolean on = p.get("enabled").getAsBoolean();
-                    write("enabled", p.get("enabled"), !on && (level || solvedValue));
+                    dispatchSend(entries, SendField.ENABLED, p.get("enabled"), !on && (level || solvedValue));
                 }
-                if (p.has("mode")) write("mode", p.get("mode"), false);
+                if (p.has("mode")) dispatchSend(entries, SendField.MODE, p.get("mode"), false);
             } catch (RpcException error) {
                 if (!op.dispatched()) throw error;
-                finish(error.reason);
+                finishWrites(op, target, entries, this::sendRef, this::addAutoEnabled, error.reason);
                 return;
             }
-            await();
+            awaitWrites(op, target, entries, this::sendRef, this::addAutoEnabled);
         }
 
-        boolean write(String key, JsonElement value, boolean force) {
+        boolean dispatchSend(List<WriteEntry> entries, SendField field, JsonElement value, boolean force) {
             guardSend();
-            requested.put(key, value);
-            if (!force && matches(state.send(prefix, key), value)) {
-                writes.put(key, -1L);
-                return false;
-            }
-            writes.put(key, state.metaSeq(prefix + key));
-            guardSend();
-            op.markDispatched();
-            if (key.equals("enabled")) send.isEnabled().set(value.getAsBoolean());
-            else if (key.equals("mode")) send.sendMode().set(value.getAsString());
-            else send.value().setImmediately(value.getAsDouble());
-            return true;
-        }
-
-        boolean verified(String key) {
-            Long before = writes.get(key);
-            return before != null
-                    && (before == -1 || state.metaSeq(prefix + key) > before)
-                    && matches(state.send(prefix, key), requested.get(key));
-        }
-
-        void await() {
-            scheduler.poll(
-                    op,
-                    scheduler.observeUntil(op),
-                    () -> {
-                        boolean all = true;
-                        for (String key : requested.keySet()) all &= verified(key);
-                        return all;
-                    },
-                    done -> finish(null));
-        }
-
-        void finish(Reason reason) {
-            boolean current = target.matches(window);
-            JsonObject result = new JsonObject();
-            if (current) result.add("ref", Refs.send(trackRefs.ref(trackSlot), index, name));
-            JsonObject fields = new JsonObject();
-            for (Map.Entry<String, JsonElement> entry : requested.entrySet()) {
-                String key = entry.getKey();
-                fields.add(
-                        key,
-                        writeField(
-                                entry.getValue(),
-                                current ? state.send(prefix, key) : JsonNull.INSTANCE,
-                                current,
-                                writes.get(key),
-                                state.metaSeq(prefix + key),
-                                current && verified(key),
-                                key.equals("value") && solvedValue));
-            }
-            stamp(result, fields, current ? reason : null);
-            result.add("fields", fields);
-            // Guide 7.1.6: moving a send level turns the send on; say so rather than leaving it implicit.
-            JsonElement now = state.meta(prefix + "enabled");
-            boolean auto = !p.has("enabled")
-                    && !enabledBefore.isJsonNull()
-                    && !now.isJsonNull()
-                    && !enabledBefore.getAsBoolean()
-                    && now.getAsBoolean();
-            result.addProperty("autoEnabled", auto);
-            if (target.displayWrite.size() > 0) result.add("displayWrite", target.displayWrite);
-            op.result.complete(result);
+            WriteEntry entry = WriteEntry.send(state, prefix, send, field, value, false, force, null);
+            entries.add(entry);
+            return entry.dispatch(op, this::guardSend);
         }
     }
 
@@ -853,7 +706,7 @@ public final class MixModule implements HostModule {
     void guard(HostOperation op, Target target) {
         if (!target.matches(window))
             throw Errors.notApplied(Reason.TARGET_CHANGED, "The track changed during the operation.");
-        if (target.state.rebindPending)
+        if (target.state.rebindPending())
             throw Errors.notApplied(Reason.NOT_READY, "Track proxy rebind awaits a host flush.");
         if (op != null) scheduler.check(op);
     }
@@ -940,75 +793,47 @@ public final class MixModule implements HostModule {
         return trackRefs.ref(window.trackSlot(target.id));
     }
 
-    private void await(
+    private void awaitWrites(
             HostOperation op,
             Target target,
-            JsonObject changes,
-            Map<String, Long> writes,
-            JsonObject info,
-            String infoKey) {
+            List<WriteEntry> entries,
+            Supplier<JsonObject> targetRef,
+            Consumer<JsonObject> decorate) {
         scheduler.poll(
                 op,
                 scheduler.observeUntil(op),
                 () -> {
                     if (!target.matches(window)) return true;
                     boolean all = true;
-                    for (int i = 0; i < FIELDS.length; i++)
-                        if (changes.has(FIELDS[i]))
-                            all &= verified(target.state, i, changes.get(FIELDS[i]), effective(target, i, writes));
+                    for (WriteEntry entry : entries) all &= entry.verified();
                     return all;
                 },
-                done -> finish(
+                done -> finishWrites(
                         op,
                         target,
-                        changes,
-                        writes,
-                        info,
-                        infoKey,
+                        entries,
+                        targetRef,
+                        decorate,
                         target.matches(window) ? null : Reason.TARGET_CHANGED));
     }
 
-    private void finish(
+    private void finishWrites(
             HostOperation op,
             Target target,
-            JsonObject changes,
-            Map<String, Long> writes,
-            JsonObject info,
-            String infoKey,
+            List<WriteEntry> entries,
+            Supplier<JsonObject> targetRef,
+            Consumer<JsonObject> decorate,
             Reason reason) {
         boolean current = target.matches(window);
         JsonObject result = new JsonObject();
-        if (current) result.add("ref", ref(target));
+        if (current) result.add("ref", targetRef.get());
         JsonObject fields = new JsonObject();
-        for (int i = 0; i < FIELDS.length; i++) {
-            String key = FIELDS[i];
-            if (!changes.has(key)) continue;
-            Long before = effective(target, i, writes);
-            fields.add(
-                    key,
-                    writeField(
-                            changes.get(key),
-                            current
-                                    ? (before != null && before == -1 ? raw(target.state, i) : value(target.state, i))
-                                    : JsonNull.INSTANCE,
-                            current,
-                            before,
-                            target.state.sequence[i],
-                            current && verified(target.state, i, changes.get(key), before),
-                            target.solved.contains(key)));
-        }
+        for (WriteEntry entry : entries) fields.add(entry.key, entry.toResultField(current));
         stamp(result, fields, current ? reason : null);
         result.add("fields", fields);
-        if (info != null) result.add(infoKey, info);
+        decorate.accept(result);
         if (target.displayWrite.size() > 0) result.add("displayWrite", target.displayWrite);
         op.result.complete(result);
-    }
-
-    /** A write that found the getter already at the value raises no callback: with none, it changed nothing. */
-    private static Long effective(Target target, int i, Map<String, Long> writes) {
-        Long before = writes.get(FIELDS[i]);
-        boolean quiet = before != null && before != -1 && target.unchanged.contains(FIELDS[i]);
-        return quiet && target.state.sequence[i] <= before ? Long.valueOf(-1) : before;
     }
 
     /** One written field: its outcome and, when it is not a success, why. */
@@ -1052,105 +877,11 @@ public final class MixModule implements HostModule {
 
     /** Compact identity row for context.get (null fields when unobserved); never selects. */
     public JsonObject brief(int i) {
-        State state = states[i];
-        JsonObject out = new JsonObject();
-        out.add("ref", trackRefs.ref(i));
-        out.add("index", state.meta("index"));
-        out.add("name", value(state, NAME));
-        out.add("type", state.meta("type"));
-        out.add("selected", value(state, SELECTED));
-        return out;
+        return states[i].brief(trackRefs.ref(i));
     }
 
     void columns(int slot, JsonObject row) {
-        State state = states[slot];
-        for (int i : new int[] {VOLUME, PAN})
-            row.add(FIELDS[i], Results.unit(value(state, i), text(state.meta(FIELDS[i] + "Display")), null));
-        for (int i = 3; i <= 5; i++) row.add(FIELDS[i], value(state, i));
-        JsonElement offset = state.meta("sendOffset");
-        JsonObject ref = trackRefs.ref(slot);
-        JsonArray sends = new JsonArray();
-        for (int i = 0; i < HostLimits.SENDS; i++) {
-            String prefix = "send" + i + ".";
-            if (!state.meta(prefix + "exists").equals(new JsonPrimitive(true))) continue;
-            JsonObject send = new JsonObject();
-            JsonElement name = state.meta(prefix + "name");
-            if (!offset.isJsonNull() && !name.isJsonNull())
-                send.add("ref", Refs.send(ref, offset.getAsInt() + i, name.getAsString()));
-            for (String key : List.of("name", "display", "enabled")) send.add(key, state.meta(prefix + key));
-            sends.add(send);
-        }
-        row.add("sends", sends);
-    }
-
-    private JsonObject snapshot(Target target) {
-        State state = target.state;
-        JsonObject ref = ref(target);
-        JsonObject result = new JsonObject();
-        result.add("ref", ref);
-        result.add("controls", Refs.controls(ref));
-        boolean complete = true;
-        for (int i = 0; i < FIELDS.length; i++) {
-            JsonElement observed = value(state, i);
-            String key = FIELDS[i];
-            if (i == VOLUME || i == PAN) {
-                JsonObject unit = Results.unit(observed, text(state.meta(key + "Display")), null);
-                unit.add("ref", Refs.parameter(ref, key, null));
-                result.add(key, unit);
-                complete &= !state.meta(key + "Display").isJsonNull();
-            } else if (i == MONITOR || i == CROSS_FADE) {
-                result.add(key, Results.unit(observed, null, EnumOptions.json(enumValue(state.track, i))));
-            } else if (i == GROUP_EXPANDED) {
-                result.add(key, isGroup(state) ? observed : JsonNull.INSTANCE);
-            } else result.add(key, observed);
-            if (i < BASE_FIELDS) complete &= !observed.isJsonNull();
-        }
-        for (String key : List.of("index", "type")) {
-            JsonElement observed = state.meta(key);
-            result.add(key, observed);
-            complete &= !observed.isJsonNull();
-        }
-        JsonElement offset = state.meta("sendOffset"), count = state.meta("sendCount");
-        boolean sendsComplete = !offset.isJsonNull() && !count.isJsonNull();
-        JsonArray sends = new JsonArray();
-        List<Integer> effects = effectSlots();
-        for (int i = 0; i < HostLimits.SENDS; i++) {
-            String prefix = "send" + i + ".";
-            JsonElement exists = state.meta(prefix + "exists");
-            if (exists.isJsonNull()) {
-                sendsComplete = false;
-                continue;
-            }
-            if (!exists.getAsBoolean()) continue;
-            JsonObject item = new JsonObject();
-            JsonElement name = state.meta(prefix + "name");
-            if (!offset.isJsonNull() && !name.isJsonNull())
-                item.add("ref", Refs.send(ref, offset.getAsInt() + i, name.getAsString()));
-            else sendsComplete = false;
-            item.add("name", name);
-            item.add("value", Results.unit(state.send(prefix, "value"), text(state.meta(prefix + "display")), null));
-            for (String key : List.of("enabled", "preFader")) item.add(key, state.meta(prefix + key));
-            Send send = (Send) state.track.sendBank().getItemAt(i);
-            item.add("mode", Results.unit(state.meta(prefix + "mode"), null, EnumOptions.json(send.sendMode())));
-            sendsComplete &= !state.send(prefix, "value").isJsonNull()
-                    && !state.meta(prefix + "enabled").isJsonNull()
-                    && !state.meta(prefix + "preFader").isJsonNull()
-                    && !state.meta(prefix + "mode").isJsonNull();
-            int sendIndex = offset.isJsonNull() ? -1 : offset.getAsInt() + i;
-            JsonObject effect =
-                    sendIndex >= 0 && sendIndex < effects.size() ? trackRefs.ref(effects.get(sendIndex)) : null;
-            item.add("effectTrack", effect == null ? JsonNull.INSTANCE : effect);
-            sends.add(item);
-        }
-        result.add("sends", sends);
-        result.add(
-                "sendWindow",
-                offset.isJsonNull() || count.isJsonNull()
-                        ? JsonNull.INSTANCE
-                        : Results.window(offset.getAsInt(), HostLimits.SENDS, count.getAsInt()));
-        result.addProperty("sendObservationsComplete", sendsComplete);
-        result.addProperty("observationsComplete", complete && sendsComplete);
-        return result;
+        states[slot].columns(trackRefs.ref(slot), row);
     }
 
     /**
@@ -1196,235 +927,177 @@ public final class MixModule implements HostModule {
         result.addProperty("midiLanesUnavailable", error.getMessage());
     }
 
-    private static String text(JsonElement element) {
-        return element.isJsonNull() ? null : element.getAsString();
+    private interface FieldAccess {
+        long sequence();
+
+        boolean fresh();
+
+        JsonElement value();
+
+        JsonElement raw();
+
+        boolean matches(JsonElement observed, JsonElement expected);
+
+        void write(JsonElement value);
     }
 
-    private static EnumValue enumValue(Track track, int field) {
-        return field == MONITOR ? track.monitorMode() : track.crossFadeMode();
-    }
+    private static final class WriteEntry {
+        final String key;
+        final JsonElement requested;
+        final FieldAccess access;
+        final boolean solved;
+        final boolean force;
+        Long before;
+        boolean quietUnchanged;
 
-    private static boolean verified(State state, int i, JsonElement expected, Long before) {
-        return before != null
-                && (before == -1 || state.sequence[i] > before)
-                && matchesField(i, before == -1 ? raw(state, i) : value(state, i), expected);
-    }
-
-    private static boolean matchesField(int i, JsonElement a, JsonElement b) {
-        if (i != COLOR || a.isJsonNull()) return matches(a, b);
-        return HexColor.withinOneStep(a.getAsString(), b.getAsString());
-    }
-
-    private static boolean matches(JsonElement a, JsonElement b) {
-        if (a.isJsonNull()) return false;
-        if (a.getAsJsonPrimitive().isNumber())
-            return Math.abs(a.getAsDouble() - b.getAsDouble()) <= HostLimits.TOLERANCE;
-        return a.equals(b);
-    }
-
-    private static JsonElement finite(double v) {
-        return Double.isFinite(v) ? new JsonPrimitive(v) : JsonNull.INSTANCE;
-    }
-
-    private static JsonElement value(State state, int i) {
-        return state.sequence[i] == 0 ? JsonNull.INSTANCE : raw(state, i);
-    }
-
-    /** The getter's current value, readable even before any callback reported it. */
-    private static JsonElement raw(State state, int i) {
-        Track track = state.track;
-        if (!state.readable()) return JsonNull.INSTANCE;
-        switch (i) {
-            case NAME:
-                return new JsonPrimitive(track.name().get());
-            case VOLUME:
-                return finite(track.volume().value().get());
-            case PAN:
-                return finite(track.pan().value().get());
-            case 3:
-                return new JsonPrimitive(track.mute().get());
-            case 4:
-                return new JsonPrimitive(track.solo().get());
-            case 5:
-                return new JsonPrimitive(track.arm().get());
-            // This legacy observer has no interested-value getter to refresh at flush.
-            case SELECTED:
-                return state.fresh(i) ? new JsonPrimitive(state.selected) : JsonNull.INSTANCE;
-            case COLOR:
-                return new JsonPrimitive(HexColor.of(track.color()));
-            case 8:
-                return new JsonPrimitive(track.isActivated().get());
-            case MONITOR:
-                return new JsonPrimitive(track.monitorMode().get());
-            case CROSS_FADE:
-                return new JsonPrimitive(track.crossFadeMode().get());
-            case GROUP_EXPANDED:
-                return new JsonPrimitive(track.isGroupExpanded().get());
-            default:
-                throw new IllegalArgumentException("field");
-        }
-    }
-
-    private static void observe(State state, String key, StringValue source) {
-        state.metadataSources.put(key, source);
-        source.addValueObserver((StringValueChangedCallback) v -> {
-            state.metadata.put(key, new JsonPrimitive((String) v));
-            state.metaSeq.merge(key, 1L, Long::sum);
-        });
-    }
-
-    private static void observe(State state, String key, BooleanValue source) {
-        state.metadataSources.put(key, source);
-        source.addValueObserver((BooleanValueChangedCallback) v -> {
-            state.metadata.put(key, new JsonPrimitive(v));
-            state.metaSeq.merge(key, 1L, Long::sum);
-        });
-    }
-
-    private static void observe(State state, String key, IntegerValue source) {
-        state.metadataSources.put(key, source);
-        source.addValueObserver((IntegerValueChangedCallback) v -> {
-            state.metadata.put(key, new JsonPrimitive(v));
-            state.metaSeq.merge(key, 1L, Long::sum);
-        });
-    }
-
-    private static void observe(State state, String key, EnumValue source) {
-        state.metadataSources.put(key, source);
-        source.addValueObserver((EnumValueChangedCallback) v -> {
-            state.metadata.put(key, new JsonPrimitive(EnumOptions.canonical(source, (String) v)));
-            state.metaSeq.merge(key, 1L, Long::sum);
-        });
-    }
-
-    private static void observe(State state, String key, RangedValue source) {
-        state.metadataSources.put(key, source);
-        source.addValueObserver((DoubleValueChangedCallback) v -> {
-            state.metadata.put(key, finite(v));
-            state.metaSeq.merge(key, 1L, Long::sum);
-        });
-    }
-
-    private static JsonElement current(Value source) {
-        if (source instanceof StringValue) return new JsonPrimitive(((StringValue) source).get());
-        if (source instanceof BooleanValue) return new JsonPrimitive(((BooleanValue) source).get());
-        if (source instanceof IntegerValue) return new JsonPrimitive(((IntegerValue) source).get());
-        if (source instanceof EnumValue)
-            return new JsonPrimitive(EnumOptions.canonical((EnumValue) source, ((EnumValue) source).get()));
-        return finite(((RangedValue) source).get());
-    }
-
-    private static final class State {
-        final Track track;
-        final ControllerHost host;
-        // Subscriptions belong to the continuous bank proxy, not to a physical track UUID.
-        final long[] sequence = new long[FIELDS.length];
-        final long[] fieldGeneration = new long[FIELDS.length];
-        final Map<String, JsonElement> metadata = new HashMap<>();
-        final Map<String, Value> metadataSources = new HashMap<>();
-        final Map<String, Long> metaSeq = new HashMap<>();
-
-        long metaSeq(String key) {
-            return metaSeq.getOrDefault(key, 0L);
+        WriteEntry(String key, JsonElement requested, FieldAccess access, boolean solved, boolean force, Long before) {
+            this.key = key;
+            this.requested = requested;
+            this.access = access;
+            this.solved = solved;
+            this.force = force;
+            this.before = before;
         }
 
-        String identity;
-        Boolean exists;
-        boolean established, rebindPending;
-        long generation;
-        boolean selected;
+        static WriteEntry track(MixState state, MixField field, JsonElement requested, boolean solved) {
+            FieldAccess access = new FieldAccess() {
+                @Override
+                public long sequence() {
+                    return state.sequence(field);
+                }
 
-        State(Track track, ControllerHost host) {
-            this.track = track;
-            this.host = host;
+                @Override
+                public boolean fresh() {
+                    return state.fresh(field);
+                }
+
+                @Override
+                public JsonElement value() {
+                    return state.value(field);
+                }
+
+                @Override
+                public JsonElement raw() {
+                    return state.raw(field);
+                }
+
+                @Override
+                public boolean matches(JsonElement observed, JsonElement expected) {
+                    return field.matches(observed, expected);
+                }
+
+                @Override
+                public void write(JsonElement value) {
+                    field.write(state.track, value);
+                }
+            };
+            return new WriteEntry(field.key, requested, access, solved, false, null);
         }
 
-        void seen(int i) {
-            sequence[i]++;
-            fieldGeneration[i] = generation;
+        static WriteEntry send(
+                MixState state,
+                String prefix,
+                Send send,
+                SendField field,
+                JsonElement requested,
+                boolean solved,
+                boolean force,
+                Long before) {
+            FieldAccess access = new FieldAccess() {
+                @Override
+                public long sequence() {
+                    return state.metaSeq(prefix + field.key);
+                }
+
+                @Override
+                public boolean fresh() {
+                    return true;
+                }
+
+                @Override
+                public JsonElement value() {
+                    return state.send(prefix, field.key);
+                }
+
+                @Override
+                public JsonElement raw() {
+                    return state.send(prefix, field.key);
+                }
+
+                @Override
+                public boolean matches(JsonElement observed, JsonElement expected) {
+                    return MixField.matchesValue(observed, expected);
+                }
+
+                @Override
+                public void write(JsonElement value) {
+                    field.write(send, value);
+                }
+            };
+            return new WriteEntry(field.key, requested, access, solved, force, before);
         }
 
-        boolean fresh(int i) {
-            return sequence[i] > 0 && fieldGeneration[i] == generation;
+        boolean dispatch(HostOperation op, Runnable guard) {
+            guard.run();
+            if (!force && access.fresh() && access.matches(access.value(), requested)) {
+                before = -1L;
+                return false;
+            }
+            long seq = access.sequence();
+            guard.run();
+            if (!force && !access.fresh() && access.matches(access.raw(), requested)) quietUnchanged = true;
+            before = seq;
+            op.markDispatched();
+            access.write(requested);
+            return true;
         }
 
-        boolean sourceMatches() {
-            return Boolean.TRUE.equals(exists)
-                    && track.exists().get()
-                    && meaningful(identity)
-                    && identity.equals(track.channelId().get());
+        Long effectiveBefore() {
+            return before != null && before != -1L && quietUnchanged && access.sequence() <= before
+                    ? Long.valueOf(-1L)
+                    : before;
         }
 
-        boolean readable() {
-            return !rebindPending && sourceMatches();
+        JsonElement observed(Long effective) {
+            return effective != null && effective == -1L ? access.raw() : access.value();
         }
 
-        /** A send's metadata; a level the host shows as -Inf dB with no value is the minimum, 0. */
-        JsonElement send(String prefix, String key) {
-            JsonElement value = meta(prefix + key);
-            if (!key.equals("value") || !value.isJsonNull()) return value;
-            JsonElement display = meta(prefix + "display");
-            boolean minusInf = !display.isJsonNull()
-                    && DisplayScale.parse(DisplayScale.Kind.DB, display.getAsString()) <= DisplayScale.MINUS_INF;
-            return minusInf ? new JsonPrimitive(0.0) : value;
+        boolean verified() {
+            Long effective = effectiveBefore();
+            return effective != null
+                    && (effective == -1L || access.sequence() > effective)
+                    && access.matches(observed(effective), requested);
         }
 
-        JsonElement meta(String key) {
-            return readable() ? metadata.getOrDefault(key, JsonNull.INSTANCE) : JsonNull.INSTANCE;
-        }
-
-        void identity(String next) {
-            // Empty IDs and false existence are normal startup placeholders. Values may arrive
-            // before the first meaningful identity; only an existing identity can be replaced.
-            if ((established || meaningful(identity)) && !Objects.equals(identity, next)) invalidate();
-            identity = next;
-            established |= meaningful(identity) && Boolean.TRUE.equals(exists);
-            if (rebindPending && sourceMatches()) host.requestFlush();
-        }
-
-        void existence(boolean next) {
-            if (established && exists != null && exists != next) invalidate();
-            exists = next;
-            established |= meaningful(identity) && next;
-            if (rebindPending && sourceMatches()) host.requestFlush();
-        }
-
-        private static boolean meaningful(String id) {
-            return id != null && !id.isEmpty();
-        }
-
-        void invalidate() {
-            generation++;
-            rebindPending = true;
-        }
-
-        void flush() {
-            if (!rebindPending || !sourceMatches()) return;
-            // Value observers report current proxy values, not identity-stamped events. An
-            // unchanged position/value need not replay and changed fields may precede the ID.
-            // Refresh only previously observed sources at the host's output-update boundary.
-            // This is not an atomic physical-UUID snapshot or fresh write acknowledgement.
-            metadata.replaceAll((key, old) -> current(metadataSources.get(key)));
-            rebindPending = false;
+        JsonObject toResultField(boolean current) {
+            Long effective = effectiveBefore();
+            return writeField(
+                    requested,
+                    current ? observed(effective) : JsonNull.INSTANCE,
+                    current,
+                    effective,
+                    access.sequence(),
+                    current && verified(),
+                    solved);
         }
     }
 
     /** A resolved track: its UUID on one observed bank proxy generation, and what a request wrote while solving. */
     static final class Target {
         final String id;
-        private final State state;
+        private final MixState state;
         private final long generation;
         final JsonObject displayWrite = new JsonObject();
-        final Set<String> solved = new HashSet<>(), unchanged = new HashSet<>();
+        final Set<String> solved = new HashSet<>();
 
-        Target(String id, State state) {
+        Target(String id, MixState state) {
             this.id = id;
             this.state = state;
-            generation = state.generation;
+            generation = state.generation();
         }
 
         boolean matches(TrackWindow window) {
-            return generation == state.generation && state.sourceMatches() && window.trackMatches(id, state.track);
+            return generation == state.generation() && state.sourceMatches() && window.trackMatches(id, state.track);
         }
     }
 }
