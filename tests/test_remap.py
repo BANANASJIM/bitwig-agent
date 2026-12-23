@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from remap import classfile, inventory, table
 from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
+from remap.classmap import ClassMap, settled
 from tooling import sha256_of
 
 OBJECT = "java/lang/Object"
@@ -464,8 +465,60 @@ def test_votes_of_the_finished_map_settle_a_class_whose_shape_changed(tmp_path):
     result = run_table(old, new, names)
     assert result["symbols"]["k"]["new"] == "p"
     assert result["symbols"]["k"]["status"] == "confident"
-    assert "settled by 10 votes" in result["symbols"]["k"]["evidence"]
+    assert "settled by 8 independent votes" in result["symbols"]["k"]["evidence"]
     assert result["symbols"]["j"]["new"] == "o"
     assert result["symbols"]["j"]["status"] == "uncertain"
     assert result["table"]["classes"] == {"voted": "p"}
     assert [e.split(":")[0] for e in result["errors"]] == ["class weak"]
+
+
+def voted(tmp_path, pairs: dict[str, str], references: dict[str, list[tuple[str, str]]]) -> ClassMap:
+    """A map with `pairs`, where each class refers to (old, new) class pairs, one method each."""
+
+    def side(new: bool) -> list[Spec]:
+        def methods(owner: str) -> list[tuple]:
+            listed = references.get(owner, [])
+            return [(0x1, f"m{n}", f"(L{ref[new]};{'I' * n})V", [RETURN]) for n, ref in enumerate(listed)]
+
+        named = sorted({ref[new] for refs in references.values() for ref in refs} - set(pairs) - set(pairs.values()))
+        own = [Spec(pairs[o] if new else o, methods=methods(o)) for o in pairs]
+        return [Spec(HOST, methods=methods(HOST)), *own, *(Spec(n) for n in named)]
+
+    cm = ClassMap(
+        classfile.read_jar(write_jar(tmp_path / "a.jar", side(False))),
+        classfile.read_jar(write_jar(tmp_path / "b.jar", side(True))),
+    )
+    for old, new in pairs.items():
+        assert cm.add(old, new, "propagation(votes=2/2)")
+    return cm
+
+
+def test_votes_for_another_new_class_keep_a_pair_open(tmp_path):
+    cm = voted(tmp_path, {"k": "p"}, {HOST: [*[("k", "p")] * 4, ("k", "o")]})
+    assert settled(cm, {"k"}) == {}
+
+
+@pytest.mark.parametrize(("own", "expected"), [(9, {"k": 18}), (8, {})])
+def test_a_tenth_of_the_new_class_votes_may_come_from_elsewhere(tmp_path, own, expected):
+    cm = voted(tmp_path, {"k": "p"}, {HOST: [*[("k", "p")] * own, ("z", "p")]})
+    assert settled(cm, {"k"}) == expected
+
+
+def test_a_pair_does_not_vote_for_itself(tmp_path):
+    cm = voted(tmp_path, {"k": "p"}, {"k": [("k", "p")] * 4})
+    assert settled(cm, {"k"}) == {}
+
+
+@pytest.mark.parametrize("ring", [("k", "j"), ("k", "j", "h")])
+def test_wrong_pairs_do_not_confirm_each_other(tmp_path, ring):
+    rotated = dict(zip(ring, [f"{n}2" for n in (*ring[1:], ring[0])], strict=True))
+    following = dict(zip(ring, (*ring[1:], ring[0]), strict=True))
+    cm = voted(tmp_path, rotated, {o: [(n, rotated[n])] * 4 for o, n in following.items()})
+    assert settled(cm, set(ring)) == {}
+
+
+def test_a_settled_class_votes_in_the_next_round(tmp_path):
+    cm = voted(tmp_path, {"k": "p", "j": "o"}, {HOST: [("k", "p")] * 2, "k": [("j", "o")] * 2})
+    assert settled(cm, {"k", "j"}) == {"k": 4, "j": 4}
+    assert settled(cm, {"j"}) == {}
+    assert settled(cm, {"j"}, {"k"}) == {"j": 4}

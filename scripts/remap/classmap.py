@@ -3,7 +3,7 @@
 import hashlib
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Set
 
 from .bytecode import Rename, class_refs, rename_desc, types_of
 from .classfile import ACC_STATIC, ClassFile, Member
@@ -105,6 +105,16 @@ class ClassMap:
         self.forward[old], self.backward[new], self.evidence[old] = new, old, evidence
         return True
 
+    def without(self, classes: Iterable[str]) -> "ClassMap":
+        """This map with the pairs of `classes` unknown again."""
+        out = ClassMap({}, {})
+        out.old, out.new = self.old, self.new
+        hidden = set(classes)
+        out.forward = {x: y for x, y in self.forward.items() if x not in hidden}
+        out.backward = {y: x for x, y in out.forward.items()}
+        out.evidence = {x: e for x, e in self.evidence.items() if x not in hidden}
+        return out
+
     def status(self, old: str) -> str:
         evidence = self.evidence.get(old, "")
         if evidence in ("stable-name", "fingerprint-L3", "fingerprint-L2"):
@@ -205,25 +215,33 @@ def transposed(votes: Votes) -> Votes:
     return received
 
 
-def settled(cm: ClassMap, classes: set[str]) -> dict[str, int]:
-    """The classes whose pair the other pairs of the finished map confirm, with the votes for it: at least
-    SETTLING_VOTES, >= 90% of the old class's votes, and at most one or 10% of the new class's votes from
-    elsewhere. A pair does not vote for itself."""
-    pairs = {x: cm.forward[x] for x in classes if x in cm.forward}
+def settled(cm: ClassMap, doubtful: set[str], sound: Set[str] = frozenset()) -> dict[str, int]:
+    """The doubtful classes whose pair independent evidence confirms, with the votes for it. Classes with exact status
+    and the `sound` ones vote first, then in rounds the classes settled so far. A doubtful class is unknown until it is
+    settled, so doubtful pairs cannot confirm each other."""
+    out: dict[str, int] = {}
+    open_pairs = {x: cm.forward[x] for x in doubtful if x in cm.forward}
+    while found := confirmed(cm.without(open_pairs), open_pairs, sound | out.keys()):
+        out |= found
+        open_pairs = {x: y for x, y in open_pairs.items() if x not in found}
+    return out
+
+
+def confirmed(known: ClassMap, pairs: dict[str, str], voters: Set[str]) -> dict[str, int]:
+    """The pairs with SETTLING_VOTES, 90% of the old class's votes, and at most one or 10% of the new class's votes
+    from elsewhere."""
     targets = set(pairs.values())
-
-    def from_others(voter: str) -> Callable[[str, str], bool]:
-        return lambda x, y: x != voter and (x in pairs or y in targets)
-
     votes: Votes = defaultdict(Counter)
-    for a, b in cm.forward.items():
-        neighbour_votes(cm, a, b, votes, from_others(a))
+    for a, b in known.forward.items():
+        if a in voters or known.status(a) == "exact":
+            neighbour_votes(known, a, b, votes, lambda x, y: x in pairs or y in targets)
     received = transposed(votes)
     return {
         x: votes[x][y]
         for x, y in pairs.items()
-        if votes[x][y] >= max(SETTLING_VOTES, AGREEMENT * votes[x].total())
-        and received[y].total() - votes[x][y] <= max(1, (1 - AGREEMENT) * received[y].total())
+        if votes[x][y] >= SETTLING_VOTES
+        and votes[x][y] * 10 >= votes[x].total() * 9
+        and (received[y].total() - votes[x][y]) * 10 <= max(10, received[y].total())
     }
 
 

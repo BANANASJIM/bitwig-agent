@@ -31,6 +31,7 @@ class Mapper:
     def __init__(self, cm: ClassMap, members: Members) -> None:
         self.cm, self.members = cm, members
         self.settled: dict[str, int] = {}
+        self.likenesses: dict[str, tuple[int, int, float]] = {}
 
     def resolve(self, s: Symbol) -> tuple[str | None, Key | None]:
         """The old declaring class and member a lookup of `s` reaches."""
@@ -51,7 +52,10 @@ class Mapper:
             if decl:
                 relevant |= {decl, *(c for c in self.members.old.supers(decl) if c in self.cm.old)}
         self.members.solve(relevant)
-        self.settled = settled(self.cm, {s.owner for s in inventory if s.kind == "TYPE"})
+        mapped = {s.owner for s in inventory if s.kind == "TYPE" and s.owner in self.cm.forward}
+        doubtful = {o for o in mapped if self.doubtful(o)}
+        sound = {o for o in mapped - doubtful if self.cm.status(o) == "confident"}
+        self.settled = settled(self.cm, doubtful, sound)
         out = {symbol_key(s): self.member(s, resolved.get(s)) for s in inventory if s.kind not in CLASS_KINDS}
         out |= {symbol_key(s): self.cls(s) for s in inventory if s.kind == "TYPE"}
         return out
@@ -62,16 +66,29 @@ class Mapper:
         evidence = cm.evidence.get(o, "no fingerprint/propagation match") if o in cm.old else "not in old jar"
         rec: Record = {"kind": "class", "new": java(cm.forward[o]) if o in cm.forward else None, "src": s.src}
         if o in cm.forward and status != "exact":
-            aligned, total = len(self.members.align(o).pairs), len(cm.old[o].methods) + len(cm.old[o].fields)
-            shape = self.shape_ratio(o)
+            aligned, total, shape = self.likeness(o)
             evidence += f"; {aligned}/{total} members align, declaration-shape ratio {shape:.2f}"
-            if (total and aligned / total < ALIGNED_MIN) or shape < SHAPE_MIN:
+            if self.doubtful(o):
                 evidence += " (<50% align or shape<0.9)"
-                if o in self.settled:
-                    evidence += f"; settled by {self.settled[o]} votes of the finished map"
+                if status == "confident" and o in self.settled:
+                    evidence += f"; settled by {self.settled[o]} independent votes"
                 else:
                     status = "uncertain"
         return rec | {"evidence": evidence, "status": status}
+
+    def likeness(self, a: str) -> tuple[int, int, float]:
+        """Aligned members, all members and the declaration-shape ratio of a mapped class."""
+        if a not in self.likenesses:
+            total = len(self.cm.old[a].methods) + len(self.cm.old[a].fields)
+            self.likenesses[a] = len(self.members.align(a).pairs), total, self.shape_ratio(a)
+        return self.likenesses[a]
+
+    def doubtful(self, a: str) -> bool:
+        """A pair without exact status whose two classes look too different to be accepted on their own."""
+        if a not in self.cm.forward or self.cm.status(a) == "exact":
+            return False
+        aligned, total, shape = self.likeness(a)
+        return bool(total and aligned / total < ALIGNED_MIN) or shape < SHAPE_MIN
 
     def shape_ratio(self, a: str) -> float:
         def shapes(members: list[Member], translate: Any) -> list[str]:
