@@ -603,8 +603,11 @@ public final class TestServices {
     }
 
     public ProjectModule projectModule(ProjectModule.SaveAsAccess access) {
-        return new ProjectModule(
-                scheduler, application, project, projectState, port(access, natives.saveAs()), holds, "t");
+        return projectModulePort(port(access, natives.saveAs()));
+    }
+
+    public ProjectModule projectModulePort(PortHandle<ProjectModule.SaveAsAccess> access) {
+        return new ProjectModule(scheduler, application, project, projectState, access, holds, "t");
     }
 
     public DiscoveryModule discoveryModule(

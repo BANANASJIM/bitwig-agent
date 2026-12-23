@@ -35,12 +35,16 @@ def _models_in(annotation: Any) -> list[type[BaseModel]]:
 
 
 _WRAPPER_RE = re.compile(r"function-(?:after|before|wrap|plain)\[[^,\[\]]+,\s*([^\[\]]+)\]")
+_TAGGED_UNION_RE = re.compile(r"tagged-union\[([^\[\]]+)\]")
 
 
 def _clean_text(text: str) -> str:
-    while (cleaned := _WRAPPER_RE.sub(r"\1", text)) != text:
+    while True:
+        cleaned = _WRAPPER_RE.sub(r"\1", text)
+        cleaned = _TAGGED_UNION_RE.sub(lambda match: "|".join(p.strip() for p in match.group(1).split(",")), cleaned)
+        if cleaned == text:
+            return text
         text = cleaned
-    return text
 
 
 def _clean_part(part: Any) -> Any:
@@ -51,11 +55,11 @@ def _clean_loc(loc: Sequence[Any]) -> tuple[Any, ...]:
     return tuple(_clean_part(part) for part in loc)
 
 
-def _branch_name(part: str) -> str:
+def _branch_names(part: str) -> set[str]:
     cleaned = _clean_text(part)
     if cleaned.startswith("list[") and cleaned.endswith("]"):
-        return cleaned[5:-1]
-    return cleaned
+        cleaned = cleaned[5:-1]
+    return set(cleaned.split("|"))
 
 
 def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
@@ -71,8 +75,8 @@ def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
                 for m in _models_in(model.model_fields[part].annotation)
             ]
         else:
-            branch = _branch_name(str(part))
-            models = [model for model in models if branch in {model.__name__, getattr(model, "TAG", None)}] or models
+            branches = _branch_names(str(part))
+            models = [model for model in models if {model.__name__, getattr(model, "TAG", None)} & branches] or models
     return models
 
 

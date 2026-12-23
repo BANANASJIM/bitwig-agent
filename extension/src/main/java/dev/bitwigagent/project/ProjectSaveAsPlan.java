@@ -115,17 +115,16 @@ public final class ProjectSaveAsPlan {
         return plan;
     }
 
-    /**
-     * The open project's file saved in place, as Bitwig's Collect and Save does without a dialog only when the project
-     * has a file that is not an auto-backups copy (6.1.7 Hvv.beI(aCG,Z,Z,dwF,Pv), qAF.BBg). A file outside any project
-     * folder would be moved into a new "Name" folder by the save job, so it is refused too.
-     */
     static ProjectSaveAsPlan current(Path file, Path projectsRoot, Path home, boolean collect) {
-        String saveAs = "Save it with project.saveAs {path} first, then call project.save {collect} again.";
+        String saveAs = collect
+                ? "Save it with project.saveAs {path} first, then call project.save {collect} again."
+                : "Save it with project.saveAs {path} first.";
         if (file == null)
             throw Errors.notApplied(
                     Reason.INVALID_TARGET,
-                    "The project is untitled: Bitwig would open its Save dialog to collect.",
+                    collect
+                            ? "The project is untitled: Bitwig would open its Save dialog to collect."
+                            : "The project is untitled: Bitwig would open its Save dialog.",
                     saveAs);
         Path root = projectsRoot == null ? null : projectsRoot.toAbsolutePath().normalize();
         Path folder = projectFolder(file.getParent(), root, home);

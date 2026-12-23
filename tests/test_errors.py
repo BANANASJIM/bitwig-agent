@@ -266,9 +266,11 @@ def test_union_validation_errors_strip_pydantic_wrappers_and_never_suggest_self(
     assert isinstance(bad_note_key, Error)
     message = bad_note_key.error["message"]
     assert "function-after[" not in message
+    assert "tagged-union[" not in message
     assert "did you mean start?" not in message
     assert "phrase.list[ClipNote][0].start" in message
     assert "phrase.list[ClipNote][0].beat" in message
+    assert "phrase.LauncherClipRef|ArrangerClipRef" in message
     accepted = message.split("Accepted at phrase.list[ClipNote][]: ")[1].split(";")[0]
     assert "beat" in accepted
     assert "start" not in accepted
@@ -280,8 +282,23 @@ def test_union_validation_errors_strip_pydantic_wrappers_and_never_suggest_self(
     assert isinstance(bad_note_value, Error)
     value_message = bad_note_value.error["message"]
     assert "function-after[" not in value_message
+    assert "tagged-union[" not in value_message
     assert "did you mean" not in value_message
     assert "phrase.list[ClipNote][0].beat" in value_message
+    assert "phrase.LauncherClipRef|ArrangerClipRef" in value_message
+
+    bad_phrase_clip = prepare(
+        "presets.audition",
+        {"items": [preset_item], "phrase": {"kind": "clip", "bad": 1}},
+    )
+    assert isinstance(bad_phrase_clip, Error)
+    clip_message = bad_phrase_clip.error["message"]
+    assert "function-after[" not in clip_message
+    assert "tagged-union[" not in clip_message
+    assert (
+        "Accepted at phrase.LauncherClipRef|ArrangerClipRef.clip:arranger: kind, track, lane, start, name"
+        in clip_message
+    )
 
     both_item = prepare(
         "presets.audition",

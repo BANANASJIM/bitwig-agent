@@ -641,51 +641,197 @@ public final class ProjectModuleTest {
     }
 
     @Test
-    void saveAndActivateReportOutcomes() throws IOException {
+    void saveAfterSaveAsWritesModifiedProjectThroughThePipeline() throws IOException {
         Sim sim = new Sim();
-        boolean[] works = {true};
-        int[] invocations = {0};
+        int[] saveActions = {0};
         sim.fixture.application.on("getAction", args -> {
             FakeHost action = new FakeHost("action");
             action.on("invoke", none -> {
-                invocations[0]++;
-                if (!works[0]) return null;
-                if (args[0].equals(ProjectModule.SAVE_ACTION))
-                    sim.fixture.project.child("isModified").emit(false);
-                else sim.fixture.application.child("hasActiveEngine").emit(true);
+                saveActions[0]++;
                 return null;
             });
             return action.proxy(com.bitwig.extension.controller.api.Action.class);
         });
         sim.fixture.project.child("isModified").emit(true);
-        assertTrue(
-                !assertOutcome("applied", sim.call("project.save", 5000))
-                                .get("projectModified")
-                                .getAsBoolean()
-                        && invocations[0] == 1,
-                "an observed save is applied");
-        assertTrue(
-                assertOutcome("applied", sim.call("project.activateEngine", 5000))
-                                .get("engineActive")
-                                .getAsBoolean()
-                        && invocations[0] == 2,
-                "an observed activation is applied");
-        assertOutcome("already_matched", sim.call("project.activateEngine", 5000));
-        works[0] = false;
+        HostOperation saveAsOp = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
+        sim.drain();
+        assertOutcome("applied", saveAsOp);
+
         sim.fixture.project.child("isModified").emit(true);
-        JsonObject unconfirmed = assertUnknown("not_observed", sim.call("project.save", 150));
+        JsonObject saved = assertOutcome("applied", sim.call("project.save", 5000));
+        assertEquals(0, saveActions[0]);
+        assertEquals(2, sim.dispatches);
+        assertEquals(sim.file, sim.dispatched);
+        assertFalse(sim.collected[0]);
+        assertFalse(sim.collected[1]);
+        assertEquals("file_readback", saved.get("verification").getAsString());
+        assertTrue(saved.get("fileWritten").getAsBoolean());
+        assertFalse(saved.get("projectModified").getAsBoolean());
+        assertEquals("Song", saved.get("projectName").getAsString());
+        assertFalse(saved.has("collect"));
+        assertFalse(saved.has("copied"));
+        assertEquals("applied", sim.job("saveAs:t:2").get("outcome").getAsString());
+
+        Sim unobserved = new Sim();
+        unobserved.openProject("Unobserved");
+        HostFixture fresh = new HostFixture();
+        ProjectModule unobservedModule = fresh.services.projectModule(new ProjectModule.SaveAsAccess() {
+            public void execute(Runnable work) {
+                work.run();
+            }
+
+            public void provenance(JsonObject out) {
+                out.addProperty("nativeVersion", "simulated");
+            }
+
+            public Path projectsRoot() {
+                return unobserved.root;
+            }
+
+            public Path projectFile(Object proxy) {
+                return unobserved.file;
+            }
+
+            public void save(
+                    Object proxy,
+                    Path path,
+                    boolean external,
+                    boolean packaged,
+                    Runnable beforeDispatch,
+                    ProjectModule.Completion done) {
+                beforeDispatch.run();
+                try {
+                    Files.write(path, new byte[] {42, 43, 44});
+                } catch (IOException error) {
+                    throw new AssertionError(error);
+                }
+                fresh.project.child("isModified").emit(false);
+                fresh.application.child("projectName").emit("Unobserved");
+                done.completed();
+            }
+
+            public void open(Path path, Runnable beforeDispatch, ProjectModule.Completion done) {
+                throw new AssertionError();
+            }
+        });
+        HostOperation op = fresh.submit(unobservedModule, "project.save", new JsonObject(), fresh.tasks.after(5000));
+        while (!op.result.isDone()) fresh.next();
+        JsonObject result = assertOutcome("applied", op);
+        assertEquals("file_readback", result.get("verification").getAsString());
+        assertTrue(result.get("fileWritten").getAsBoolean());
+    }
+
+    @Test
+    void modifiedSaveRefusesUntitledBackupOrLooseProjectBeforeDispatch() throws IOException {
+        Sim untitled = new Sim();
+        untitled.fixture.project.child("isModified").emit(true);
+        RpcException error = assertRpcError("invalid_target", untitled.call("project.save", 5000));
+        assertTrue(error.getMessage().contains("untitled"));
+        assertFalse(error.getMessage().contains("to collect"));
+        assertEquals("Save it with project.saveAs {path} first.", error.next);
+
+        Sim backup = new Sim();
+        Path folder = backup.openProject("Song");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song")).resolve("Song [1].bwproject"),
+                new byte[] {1});
+        backup.fixture.project.child("isModified").emit(true);
+        RpcException backupError = assertRpcError("invalid_target", backup.call("project.save", 5000));
+        assertTrue(backupError.getMessage().contains("auto-backups"));
+        assertEquals("Save it with project.saveAs {path} first.", backupError.next);
+
+        Sim loose = new Sim();
+        loose.file = Files.write(loose.home.resolve("Loose.bwproject"), new byte[] {1});
+        loose.fixture.project.child("isModified").emit(true);
+        RpcException looseError = assertRpcError("invalid_target", loose.call("project.save", 5000));
+        assertTrue(looseError.getMessage().contains("not inside a project folder"));
+        assertEquals("Save it with project.saveAs {path} first.", looseError.next);
+
+        assertEquals(0, untitled.dispatches + backup.dispatches + loose.dispatches);
+        assertTrue(untitled.holds().isEmpty()
+                && backup.holds().isEmpty()
+                && loose.holds().isEmpty());
+    }
+
+    @Test
+    void saveFallsBackToSaveActionWhenNativePipelineIsUnavailable() throws IOException {
+        HostFixture fixture = new HostFixture();
+        ProjectModule module = fixture.services.projectModulePort(op -> {
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "simulated native unavailable");
+        });
+        boolean[] hasAction = {false};
+        boolean[] works = {true};
+        int[] invocations = {0};
+        fixture.application.on("getAction", args -> {
+            if (!hasAction[0]) return null;
+            FakeHost action = new FakeHost("action");
+            action.on("invoke", none -> {
+                invocations[0]++;
+                if (!works[0]) return null;
+                if (args[0].equals(ProjectModule.SAVE_ACTION))
+                    fixture.project.child("isModified").emit(false);
+                else fixture.application.child("hasActiveEngine").emit(true);
+                return null;
+            });
+            return action.proxy(com.bitwig.extension.controller.api.Action.class);
+        });
+        fixture.project.child("isModified").emit(true);
+        HostOperation missing = fixture.submit(module, "project.save", new JsonObject(), fixture.tasks.after(5000));
+        fixture.next();
+        assertRpcError("unknown_name", missing);
+
+        hasAction[0] = true;
+        HostOperation saved = fixture.submit(module, "project.save", new JsonObject(), fixture.tasks.after(5000));
+        while (!saved.result.isDone()) fixture.next();
+        JsonObject applied = assertOutcome("applied", saved);
+        assertEquals("api_readback", applied.get("verification").getAsString());
+        assertFalse(applied.get("projectModified").getAsBoolean());
+        assertEquals(1, invocations[0]);
+
+        HostOperation unmarked = fixture.submit(module, "project.save", new JsonObject(), fixture.tasks.after(5000));
+        while (!unmarked.result.isDone()) fixture.next();
+        JsonObject warned = assertOutcome("already_matched", unmarked);
+        assertTrue(warned.get("warnings").toString().contains("simulated native unavailable"));
+        assertEquals(1, invocations[0]);
+
+        HostOperation activate =
+                fixture.submit(module, "project.activateEngine", new JsonObject(), fixture.tasks.after(5000));
+        while (!activate.result.isDone()) fixture.next();
+        assertTrue(assertOutcome("applied", activate).get("engineActive").getAsBoolean());
+        assertEquals(2, invocations[0]);
+
+        HostOperation alreadyActive =
+                fixture.submit(module, "project.activateEngine", new JsonObject(), fixture.tasks.after(5000));
+        while (!alreadyActive.result.isDone()) fixture.next();
+        assertOutcome("already_matched", alreadyActive);
+
+        works[0] = false;
+        fixture.project.child("isModified").emit(true);
+        HostOperation pendingSave = fixture.submit(module, "project.save", new JsonObject(), fixture.tasks.after(150));
+        while (!pendingSave.result.isDone()) fixture.next();
+        JsonObject unconfirmed = assertUnknown("not_observed", pendingSave);
         assertTrue(unconfirmed.get("projectModified").getAsBoolean());
         String next = unconfirmed.get("next").getAsString();
         assertTrue(next.contains("status") && next.contains("projectModified"));
         assertTrue(next.contains(".bwproject") && next.contains("Dashboard") && next.contains("dialogOpen"));
         assertFalse(unconfirmed.has("dialog"));
-        sim.fixture.application.child("hasActiveEngine").emit(false);
-        assertTrue(
-                !assertUnknown("not_observed", sim.call("project.activateEngine", 150))
-                        .get("engineActive")
-                        .getAsBoolean(),
-                "an activation not observed is unknown");
-        assertTrue(invocations[0] == 4, "each dispatched once");
+
+        fixture.application.child("hasActiveEngine").emit(false);
+        HostOperation pendingActivate =
+                fixture.submit(module, "project.activateEngine", new JsonObject(), fixture.tasks.after(150));
+        while (!pendingActivate.result.isDone()) fixture.next();
+        assertFalse(assertUnknown("not_observed", pendingActivate)
+                .get("engineActive")
+                .getAsBoolean());
+        assertEquals(4, invocations[0]);
+
+        ProjectModule failingPort = fixture.services.projectModulePort(op -> {
+            throw Errors.notApplied(Reason.NOT_READY, "simulated port failure");
+        });
+        HostOperation portFail =
+                fixture.submit(failingPort, "project.save", new JsonObject(), fixture.tasks.after(5000));
+        fixture.next();
+        assertRpcError("not_ready", portFail);
     }
 
     /** Simulated native side: Bitwig's observable effects of a save, or a refusal/failure callback. */
@@ -763,7 +909,7 @@ public final class ProjectModuleTest {
                                     .resolve(path.getFileName().toString().replace(".bwproject", ""));
                             Files.createDirectories(folder);
                             Files.createFile(folder.resolve(ProjectSaveAsPlan.MARKER));
-                            Files.write(folder.resolve(path.getFileName()), new byte[] {42});
+                            file = Files.write(folder.resolve(path.getFileName()), new byte[] {42});
                         }
                     } catch (IOException error) {
                         throw new AssertionError(error);
@@ -801,12 +947,10 @@ public final class ProjectModuleTest {
             jobs = new JobsModule(module);
         }
 
-        /**
-         * Collect and Save as observed natively: the file is rewritten where it is and each external sample is copied
-         * into the project folder's samples folder; the originals stay.
-         */
         void collectInPlace(Path path, boolean external) throws IOException {
-            Files.write(path, new byte[] {42, 43});
+            byte[] payload = new byte[dispatches + 1];
+            Arrays.fill(payload, (byte) 42);
+            Files.write(path, payload);
             if (!external) return;
             Path samples = Files.createDirectories(path.getParent().resolve("samples"));
             for (Path sample : externals) Files.copy(sample, samples.resolve(sample.getFileName()));
