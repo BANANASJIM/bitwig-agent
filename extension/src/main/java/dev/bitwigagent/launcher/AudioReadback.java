@@ -22,14 +22,25 @@ public final class AudioReadback {
     /** Two curve values within rounding of each other. */
     private static final double EPS = 1e-9;
 
+    /**
+     * Two sample positions within single precision of each other, per second from the first on: 6.2 Beta 3 computes the
+     * end of a 2 s event it reverses as 2.00000017.
+     */
+    private static final double POSITION_EPS = 1e-6;
+
     private AudioReadback() {}
 
-    /** Whether every event of {@code now} has the sample range of the same event of {@code before}, swapped. */
+    /** Whether every event of {@code now} has the sample range of the same event of {@code before}, swapped, within rounding. */
     public static boolean reversed(List<double[]> before, List<double[]> now) {
         if (before.size() != now.size()) return false;
         for (int i = 0; i < now.size(); i++)
-            if (now.get(i)[0] != before.get(i)[1] || now.get(i)[1] != before.get(i)[0]) return false;
+            if (!samePosition(now.get(i)[0], before.get(i)[1]) || !samePosition(now.get(i)[1], before.get(i)[0]))
+                return false;
         return true;
+    }
+
+    private static boolean samePosition(double a, double b) {
+        return Math.abs(a - b) <= POSITION_EPS * Math.max(1, Math.abs(b));
     }
 
     /** Every event's gain curve after the gain commands of {@code steps} dB each, applied in order. */
