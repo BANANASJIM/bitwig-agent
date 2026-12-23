@@ -827,7 +827,48 @@ public final class ParameterModuleTest {
             assertEquals("not_applied", result.get("outcome").getAsString(), target + result);
             assertEquals("display_not_reachable", result.get("failure").getAsString());
             assertEquals(original, f.freq.value, 1e-12, target);
+            JsonObject solved = result.getAsJsonObject("displayWrite");
+            assertEquals(
+                    target.startsWith("-") ? "0 %" : "100 %",
+                    solved.get("observedDisplay").getAsString(),
+                    target);
+            assertEquals(
+                    target.startsWith("-") ? 0.0 : 1.0, solved.get("normalized").getAsDouble(), 1e-12, target);
         }
+    }
+
+    @Test
+    void nativeDisplaySolverHitsSubTickTargetAndReportsNearestOutOfRangeEndpoint() {
+        Fixture fine = new Fixture();
+        fine.freq.display = v -> {
+            double hz = (v - 0.5) * 2000.0;
+            return Math.abs(hz) >= 1000.0
+                    ? String.format(java.util.Locale.ROOT, "%+.2f kHz", hz / 1000.0)
+                    : String.format(java.util.Locale.ROOT, "%+.2f Hz", hz);
+        };
+        fine.freq.value = 0.25;
+        JsonObject hit =
+                fine.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"+1.20 Hz\"}"));
+        assertEquals("applied", hit.get("outcome").getAsString(), hit.toString());
+        assertEquals("+1.20 Hz", solvedDisplay(hit));
+        assertEquals(0.5006, fine.freq.value, 2.5e-6);
+
+        Fixture range = new Fixture();
+        range.freq.display = v -> {
+            double ms = 31.6 * Math.pow(10.0, v);
+            return ms >= 100.0
+                    ? String.format(java.util.Locale.ROOT, "%.0f ms", ms)
+                    : String.format(java.util.Locale.ROOT, "%.1f ms", ms);
+        };
+        range.freq.value = 0.5;
+        JsonObject low =
+                range.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"22 ms\"}"));
+        assertEquals("not_applied", low.get("outcome").getAsString(), low.toString());
+        assertEquals("display_not_reachable", low.get("failure").getAsString());
+        JsonObject solved = low.getAsJsonObject("displayWrite");
+        assertEquals("31.6 ms", solved.get("observedDisplay").getAsString());
+        assertEquals(0.0, solved.get("normalized").getAsDouble(), 1e-12);
+        assertEquals(0.5, range.freq.value, 1e-12);
     }
 
     @Test
