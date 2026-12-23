@@ -13,7 +13,6 @@ from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
 from bitwig_agent.song import diff, diff_energy, view
-from bitwig_agent.song.chords import ChordError
 from bitwig_agent.song.constants import GRID_LEVEL, LEVELS, MIX_LEVEL, NOTES_LEVEL
 from bitwig_agent.song.findings import Reads, Scope
 
@@ -194,7 +193,7 @@ async def handle(client: HostClient, args: dict[str, Any], timeout_ms: int) -> d
         if wanted:
             lookups = await look_up(lookup_client, wanted, timeout_ms)
             done, _ = diff.diff(intent, seen, scope, replace(reads, lookups=lookups))
-    except ChordError as exc:
+    except ValueError as exc:
         raise bridge_error("invalid_params", str(exc)) from exc
     shown, cut = page(done["findings"], args.get("offset", 0), args.get("limit", DEFAULT_FINDINGS))
     return {

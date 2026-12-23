@@ -202,3 +202,49 @@ def test_energy_boundary_rounding_and_partial_overlap_isolation(tmp_path):
     assert res["findings"][0]["kind"] == "unknown"
     assert res["findings"][0]["reason"] == "not_rendered"
     assert diff_energy.BOUNDARY_EPSILON_SECONDS > 0
+
+
+def test_resolve_analyze_tree_run_handles_corrupt_tree_json_and_bool_floor(tmp_path):
+    cache_dir = tmp_path / "cache"
+    run_id = "20261223T000000000000Z-deadbeef"
+    run_dir = cache_dir / "proj" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "result.json").write_text("{}", encoding="utf-8")
+
+    for bad in (
+        b"{broken",
+        b"\xff\xfe",
+        b"[]",
+        b'{"nodes": []}',
+        b'{"nodes": [{"id": "mix", "file": "/x.wav"}]}',
+        b'{"nodes": [{"id": "mix", "file": "/x.wav"}], "span": 1}',
+    ):
+        (run_dir / "tree.json").write_bytes(bad)
+        with pytest.raises(BridgeError) as exc:
+            diff_energy.resolve_analyze_tree_run(run_id, str(cache_dir))
+        assert exc.value.error["reason"] == "invalid_file"
+
+    for floor_value, expected_floor in ((True, None), (0.25, 0.25)):
+        valid_tree = {
+            "nodes": [{"id": "mix", "file": "/x.wav", "thresholds": {"loudness.integratedLufs": floor_value}}],
+            "span": {"start": 8.0, "prerollBeats": 4.0},
+        }
+        (run_dir / "tree.json").write_text(json.dumps(valid_tree), encoding="utf-8")
+        assert diff_energy.resolve_analyze_tree_run(run_id, str(cache_dir)) == ("/x.wav", 4.0, expected_floor)
+
+
+def test_energy_unknown_findings_respect_bars_scope(tmp_path):
+    short_wav = write_sections_wav(tmp_path / "short.wav", [(6.4, -20.0)])
+    silent_wav = write_sections_wav(tmp_path / "silent.wav", [(6.4, -20.0), (6.4, None)])
+    spec = energy_doc(1.0, 3.0)
+
+    for wav, reason in (
+        (short_wav, "not_rendered"),
+        (silent_wav, "silent"),
+        (str(tmp_path / "missing.wav"), "invalid_params"),
+    ):
+        scoped_out = run(spec, audioPath=wav, offsetBeats=4, bars="1-4")
+        assert scoped_out["findings"] == []
+        scoped_in = run(spec, audioPath=wav, offsetBeats=4, bars="5-8")
+        found = only(scoped_in, "energy.pre-vs-verse")
+        assert (found["kind"], found["bar"], found["reason"]) == ("unknown", 5, reason)

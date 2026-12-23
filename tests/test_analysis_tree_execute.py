@@ -1050,6 +1050,61 @@ def test_two_renders_of_a_source_differ_by_their_null_residual(tmp_path):
     assert noise.worst_null_residual([str(a), str(a), str(a)])["exact"] is True
 
 
+def test_null_residual_guards_shape_empty_tiny_diffs_and_single_path(tmp_path):
+    x = tone(0.1, -10)
+    stereo = tmp_path / "stereo.wav"
+    mono = tmp_path / "mono.wav"
+    quad = tmp_path / "quad.wav"
+    short = tmp_path / "short.wav"
+    empty = tmp_path / "empty.wav"
+    dbl_a = tmp_path / "dbl_a.wav"
+    dbl_b = tmp_path / "dbl_b.wav"
+    sf.write(stereo, np.stack([x, x], axis=1), RATE, subtype="FLOAT")
+    sf.write(mono, x[:, None], RATE, subtype="FLOAT")
+    sf.write(quad, np.stack([x, x, x, x], axis=1), RATE, subtype="FLOAT")
+    sf.write(short, np.stack([x[:100], x[:100]], axis=1), RATE, subtype="FLOAT")
+    sf.write(empty, np.zeros((0, 2)), RATE, subtype="FLOAT")
+    zeros = np.zeros((128, 2), dtype=np.float64)
+    tiny = zeros.copy()
+    tiny[0, 0] = 1e-200
+    sf.write(dbl_a, zeros, RATE, subtype="DOUBLE")
+    sf.write(dbl_b, tiny, RATE, subtype="DOUBLE")
+
+    with pytest.raises(ValueError, match="channel count mismatch"):
+        noise.null_residual(str(mono), str(stereo))
+    with pytest.raises(ValueError, match="channel count mismatch"):
+        noise.null_residual(str(stereo), str(quad))
+    with pytest.raises(ValueError, match="empty audio"):
+        noise.null_residual(str(empty), str(stereo))
+    with pytest.raises(ValueError, match="empty audio"):
+        noise.null_residual(str(empty), str(empty))
+    with pytest.raises(ValueError, match="frame count mismatch"):
+        noise.null_residual(str(stereo), str(short))
+    with pytest.raises(ValueError, match="at least two"):
+        noise.worst_null_residual([])
+    with pytest.raises(ValueError, match="at least two"):
+        noise.worst_null_residual([str(stereo)])
+
+    subnormal = noise.null_residual(str(dbl_a), str(dbl_b))
+    assert subnormal["exact"] is False
+    assert subnormal["nullDb"] is None
+    assert subnormal["residualDb"] < -4000.0
+    subnormal_rev = noise.null_residual(str(dbl_b), str(dbl_a))
+    assert subnormal_rev["exact"] is False
+    assert subnormal_rev["nullDb"] == 0.0
+    assert subnormal_rev["residualDb"] < -4000.0
+
+
+def test_changed_fields_computes_over_noise_from_unrounded_delta():
+    done = {
+        "deltas": [{"field": "f", "before": 0.0, "after": 4e-7, "noise": 1e-7, "verdict": "moved"}],
+        "findings": [],
+    }
+    (row,) = findings.changed_fields("mix", done, {"f": "ratio"}, exact=False)
+    assert row["change"] == 0.0
+    assert row["overNoise"] == 4.0
+
+
 def test_a_zero_noise_ranks_first_on_an_exact_node_and_last_on_one_whose_pair_merely_agreed():
     row = lambda node, over, exact: {"id": f"{node}.f", "overNoise": over, "noiseExact": exact}  # noqa: E731
     ranked = findings.rank_changes(

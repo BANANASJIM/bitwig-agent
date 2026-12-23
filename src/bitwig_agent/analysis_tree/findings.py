@@ -67,8 +67,9 @@ def changed_fields(node: str, done: Mapping[str, Any], units: Mapping[str, str],
     ]
     rows = []
     for m in moved:
-        change = round(m["after"] - m["before"], 6)
-        over = round(abs(change) / m["noise"], 1) if m["noise"] else None
+        raw_change = m["after"] - m["before"]
+        change = round(raw_change, 6)
+        over = round(abs(raw_change) / m["noise"], 1) if m["noise"] else None
         rows.append(
             {
                 "id": f"{node}.{m['field']}",

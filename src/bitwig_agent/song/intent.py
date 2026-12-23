@@ -69,9 +69,9 @@ def export(view: dict[str, Any]) -> dict[str, Any]:
             if v is not None
         },
         "sections": [
-            {"name": s["name"], "bars": bar_key(round(s["startBar"]), round(s["startBar"] + s["bars"]) - 1)}
+            {"name": s["name"], "bars": bars}
             for s in view["sections"]
-            if s["marker"] is not None
+            if s["marker"] is not None and (bars := bar_range(s)) is not None
         ],
         "tracks": {
             t["name"]: {"kind": t["type"].lower(), **({"drums": t["drums"]} if "drums" in t else {})}
@@ -201,6 +201,26 @@ def send_ref(owner: dict[str, Any], sends: list[dict[str, Any]]) -> str | int:
     return int(owner["index"])
 
 
+def _device_parameter_intent(
+    lane: dict[str, Any],
+    target: dict[str, Any],
+    owner: dict[str, Any],
+    by_index: dict[int, dict[str, Any]],
+    chain: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    owner_index = owner.get("index")
+    if chain is None or not isinstance(owner_index, int):
+        return None
+    device = by_index.get(owner_index)
+    if device is None:
+        return None
+    if lane.get("name"):
+        return {"device": device_ref(device, chain), "name": lane["name"]}
+    if target.get("id"):
+        return {"device": device_ref(device, chain), "id": target["id"]}
+    return None
+
+
 def parameter_intent(
     lane: dict[str, Any],
     by_index: dict[int, dict[str, Any]],
@@ -211,13 +231,7 @@ def parameter_intent(
     owner = target.get("owner") or {}
     kind = owner.get("kind")
     if kind == "device" and "chain" not in owner:
-        if chain is None:
-            return None
-        owner_index = owner.get("index")
-        device = by_index.get(owner_index) if isinstance(owner_index, int) else None
-        if device is None:
-            return None
-        return {"device": device_ref(device, chain), "name": lane["name"] or target["id"]}
+        return _device_parameter_intent(lane, target, owner, by_index, chain)
     if kind == "track" and target.get("id"):
         return {"id": target["id"]}
     if kind == "send" and target.get("id") and "index" in owner:

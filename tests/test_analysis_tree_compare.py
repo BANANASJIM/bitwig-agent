@@ -826,3 +826,41 @@ def test_section_contrast_omits_series_bins_and_preserves_core_mix_metrics():
         "hits.pads[36].features.bandShares.2000-6000": 0.2,
     }
     assert contrast["nodes"] == {"mix": contrast["mix"]}
+
+
+@pytest.mark.anyio
+async def test_export_reference_validates_target_translates_errors_and_writes_atomically(
+    renders, tmp_path, monkeypatch
+):
+    missing_parent = tmp_path / "missing" / "ref.json"
+    bad_parent = await invoke("audio.exportReference", {"paths": [renders["loud"]], "outPath": str(missing_parent)})
+    assert isinstance(bad_parent, Error)
+    assert bad_parent.error["reason"] == "invalid_params"
+
+    dir_target = tmp_path / "dir.json"
+    dir_target.mkdir()
+    as_dir = await invoke(
+        "audio.exportReference", {"paths": [renders["loud"]], "outPath": str(dir_target), "overwrite": True}
+    )
+    assert isinstance(as_dir, Error)
+    assert as_dir.error["reason"] == "invalid_params"
+
+    empty_ref = tmp_path / "silent.json"
+    no_values = await invoke(
+        "audio.exportReference", {"paths": [renders["silent"]], "outPath": str(empty_ref), "modes": ["loudness"]}
+    )
+    assert isinstance(no_values, Error)
+    assert no_values.error["reason"] == "invalid_params"
+    assert not empty_ref.exists()
+
+    existing = tmp_path / "keep.json"
+    existing.write_text("original", encoding="utf-8")
+    before = sorted(p.name for p in tmp_path.iterdir())
+    monkeypatch.setattr(Path, "replace", lambda self, _target: (_ for _ in ()).throw(OSError("disk full")))
+    failed = await invoke(
+        "audio.exportReference", {"paths": [renders["loud"]], "outPath": str(existing), "overwrite": True}
+    )
+    assert isinstance(failed, Error)
+    assert failed.error["reason"] == "job_failed"
+    assert existing.read_text(encoding="utf-8") == "original"
+    assert sorted(p.name for p in tmp_path.iterdir()) == before

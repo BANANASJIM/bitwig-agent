@@ -255,7 +255,8 @@ def send_findings(c: Context, at: At, want: dict[str, Any] | list[dict[str, Any]
         return
     entries = [{"name": k, "level": v} for k, v in want.items()] if isinstance(want, dict) else list(want)
     for entry in entries:
-        key = str(entry.get("name") or entry.get("target"))
+        raw_key = entry["name"] if entry.get("name") is not None else entry.get("target")
+        key: str | int = raw_key if isinstance(raw_key, int) and not isinstance(raw_key, bool) else str(raw_key)
         id0 = f"L3.{at.name}.sends.{key}"
         matches = matching_sends(sends, key)
         if not matches:
@@ -568,7 +569,7 @@ def lane_of(record: dict[str, Any], device: dict[str, Any], parameter: dict[str,
     def named(lane: dict[str, Any]) -> bool:
         target = lane["target"] or {}
         return ("id" in parameter and target.get("id") == parameter["id"]) or (
-            "name" in parameter and parameter["name"] in (lane["name"], target.get("name"))
+            "name" in parameter and parameter["name"] in (lane["name"], target.get("name"), target.get("id"))
         )
 
     return next((lane for lane in record["automation"] if owned(lane) and named(lane)), None)

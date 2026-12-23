@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib
+import os
 import platform
 import plistlib
 import socket
@@ -20,6 +21,7 @@ from bitwig_agent.mac_processes import current_user_id
 
 MINIMUM = (14, 2)
 TIMEOUT = 5.0
+MAX_SOCKET_PATH = 104
 PERMISSION = (
     "Check System Settings > Privacy & Security > Screen & System Audio Recording for Bitwig Agent Audio. "
     "Allow system audio recording and check Bitwig's stereo output."
@@ -104,20 +106,31 @@ def _helper() -> Path:
     return helper
 
 
+def validate_socket_path(path: Path) -> Path:
+    if len(os.fsencode(path)) >= MAX_SOCKET_PATH:
+        raise bridge_error(
+            "not_ready",
+            f"Core Audio control socket path exceeds the {MAX_SOCKET_PATH - 1}-byte macOS limit: {path}",
+        )
+    return path
+
+
 @contextlib.contextmanager
 def locked(pid: int) -> Iterator[Path]:
     fcntl = importlib.import_module("fcntl")
 
     root = _private(Path.home() / "Library/Application Support/bitwig-agent/audio")
+    socket_path = validate_socket_path(root / f"{pid}.sock")
     with (root / f"{pid}.lock").open("a", encoding="ascii") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise bridge_error("busy", "Another Bitwig Agent audio operation is active on this host.") from exc
-        yield root / f"{pid}.sock"
+        yield socket_path
 
 
 def launch(pid: int, mode: str, path: Path, control: socket.socket) -> None:
+    validate_socket_path(path)
     helper = _helper()
     path.unlink(missing_ok=True)
     try:

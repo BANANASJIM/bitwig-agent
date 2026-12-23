@@ -7,6 +7,9 @@ reference is written.
 
 from __future__ import annotations
 
+import contextlib
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -87,13 +90,33 @@ async def export_reference(client: Any, args: dict[str, Any], timeout_ms: int) -
     modes = args.get("modes", ["loudness"])
     level = args.get("level", "mix")
     target = Path(args["outPath"])
+    if not target.parent.is_dir():
+        raise bridge_error("invalid_params", f"output directory does not exist: {target.parent}")
+    if target.is_dir():
+        raise bridge_error("invalid_params", f"outPath is a directory: {target}")
     if target.exists() and not args.get("overwrite"):
         raise bridge_error("target_exists", f"{target} exists; pass overwrite: true to replace it")
     analyze_args = {k: v for k, v in args.items() if k not in EXPORT_KEYS}
     runs = [await _measure(path, modes, analyze_args) for path in args["paths"]]
-    built = refs.emit([{level: run.values[None]} for run in runs], label=f"{len(runs)} file(s)")
-    target.write_text(refs.dump(built), encoding="utf-8")
-    written = refs.load(str(target))  # the file as the next audio.compare reads it
+    try:
+        built = refs.emit([{level: run.values[None]} for run in runs], label=f"{len(runs)} file(s)")
+    except ValueError as exc:
+        raise bridge_error("invalid_params", str(exc)) from exc
+    payload = refs.dump(built)
+    tmp_path: Path | None = None
+    try:
+        fd, raw_tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        tmp_path = Path(raw_tmp)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        tmp_path.replace(target)
+        tmp_path = None
+        written = refs.load(str(target))
+    except OSError as exc:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+        raise bridge_error("job_failed", f"cannot write reference {target}: {exc}") from exc
     return {
         "outcome": "applied",
         "verification": "file_readback",
