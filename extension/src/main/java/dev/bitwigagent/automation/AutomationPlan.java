@@ -234,12 +234,6 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
                 listed.beat, value, linear, curve, spread, listed.ordinal, values == AutomationLane.Values.CODED);
     }
 
-    /**
-     * A request's normalized value. A display is what the host's own parser reads on this parameter: text it cannot
-     * read, or a number in another unit than the parameter shows, is unsupported_unit; one past either end of the range
-     * is out_of_bounds. The parser ignores a unit it does not expect and reads text without a number as 0 (measured on
-     * 6.1.4 and 6.1.7), so the host's display of the result must read as the requested text.
-     */
     static double value(Observed lane, Request request) {
         if (request.display == null) return lane.snap.applyAsDouble(request.value);
         Parsed parsed = lane.parsed.get(request.display);
@@ -252,7 +246,18 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
                                 + "\".");
             return parsed.normalized;
         }
-        // The parser ignores a foreign unit, so such a number lands anywhere, often past the range: unit first.
+        DisplayScale.Quantity requested = DisplayScale.quantity(request.display);
+        if (requested != null && requested.value <= DisplayScale.MINUS_INF) {
+            String bottom = lane.display.apply(0);
+            if (DisplayScale.reads(request.display, bottom)) return 0;
+            String top = lane.display.apply(1);
+            if (DisplayScale.reads(request.display, top)) return 1;
+            if (DisplayScale.otherUnit(request.display, bottom) || DisplayScale.quantity(bottom) == null)
+                throw unsupported(lane, request);
+            throw Errors.notApplied(
+                    Reason.OUT_OF_BOUNDS,
+                    "{display: \"" + request.display + "\"} lies outside the parameter's range " + span(lane) + ".");
+        }
         if (!parsed.parsed || DisplayScale.otherUnit(request.display, parsed.shown)) throw unsupported(lane, request);
         if (outside(parsed.plain, parsed.restored))
             throw Errors.notApplied(

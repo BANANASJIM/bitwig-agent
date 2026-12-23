@@ -41,6 +41,7 @@ def measured_warnings(spec: Spec, existing: Collection[str]) -> list[str]:
 @dataclass
 class _Facts:
     name: str
+    device: str
     resolved: Resolved
     info: dict[str, Any]
     spec_params: dict[str, Any]
@@ -75,7 +76,7 @@ async def _keytrack(f: _Facts, rule: dict[str, Any] | None, is_poly: IsPoly) -> 
         return None
     value = f.value(rule["parameter"])
     if type(value) in (int, float) and value > 0 and await is_poly():
-        return str(rule["message"].format(value=value))
+        return str(rule["message"].format(value=value, device=f.device))
     return None
 
 
@@ -191,9 +192,14 @@ async def _module_warnings(f: _Facts, rules: dict[str, Any], is_poly: IsPoly) ->
     return [f"{f.name}: {m}" for m in messages if m]
 
 
+def _device_label(target: dict[str, Any]) -> str:
+    name = target.get("name")
+    return name.strip() if isinstance(name, str) and name.strip() else "this Grid"
+
+
 async def trap_warnings(spec: Spec, existing: Collection[str], graph: Graph, is_poly: IsPoly) -> list[str]:
-    """Measured traps (grid_notes rules): ignored phase cable, filter keytrack in a Poly Grid, dangling modules."""
     rules = measured_notes(spec.host).get("rules", {})
+    device = _device_label(spec.target)
     label = {r["instanceId"]: r["customName"] for r in graph.rows}
     ins = {(e.dst, e.dst_port) for e in spec.edges} | {
         (label.get(c["targetModuleId"]), c["targetPortKey"]) for c in graph.cables
@@ -208,6 +214,7 @@ async def trap_warnings(spec: Spec, existing: Collection[str], graph: Graph, is_
             continue
         facts = _Facts(
             name=name,
+            device=device,
             resolved=resolved,
             info=resolved.info,
             spec_params=spec.by_spec[name].get("params") or {},

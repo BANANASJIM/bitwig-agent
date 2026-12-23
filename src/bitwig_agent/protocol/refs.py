@@ -315,6 +315,22 @@ def _scope(what: str, **next: str) -> WrapValidator:
     return WrapValidator(check)
 
 
+def _root_owner_scope(what: str) -> WrapValidator:
+    def check(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        try:
+            return handler(value)
+        except ValidationError as error:
+            first = error.errors()[0]
+            if tag(value) != ChainDeviceRef.TAG or first["type"] != "union_tag_invalid" or first["loc"] != ():
+                raise
+            raise ReasonError(
+                "unsupported_scope",
+                f"{what} does not support a device inside a chain; add the modulator to the parent root device and map it to the chain device's parameter",
+            ) from error
+
+    return WrapValidator(check)
+
+
 _TRACK_DEVICE = Annotated[TrackDeviceRef, Tag(TrackDeviceRef.TAG)]
 _CHAIN_DEVICE = Annotated[ChainDeviceRef, Tag(ChainDeviceRef.TAG)]
 _CONTROLS = Annotated[TrackControlsRef, Tag(TrackControlsRef.TAG)]
@@ -331,7 +347,9 @@ _MIXER_PARAMETER = Annotated[MixerParameterRef, Tag(MixerParameterRef.TAG)]
 
 DeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE, Discriminator(tag)]
 OwnerDeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE | _CONTROLS, Discriminator(tag)]
-"""A device that owns modulators and Remote Controls pages: any device, or a track's Track Controls."""
+ModulatorInsertTargetRef = Annotated[
+    _TRACK_DEVICE | _CONTROLS, Discriminator(tag), _root_owner_scope("modulators.insert")
+]
 ClipRef = Annotated[_LAUNCHER_CLIP | _ARRANGER_CLIP, Discriminator(tag)]
 ParameterRef = Annotated[
     _DEVICE_PARAMETER

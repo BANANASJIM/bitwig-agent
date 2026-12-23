@@ -244,10 +244,19 @@ final class AutomationPlanTest {
                 0,
                 resolved("-inf dB", new AutomationLane.Parsed(inf, 0, inf, "-inf dB"), "-inf dB", "+6.0 dB"),
                 "minus infinity on a range whose floor is minus infinity");
+        for (String text : List.of("-Inf dB", "-inf dB", "-oo dB", "-∞ dB")) {
+            assertEquals(0, resolved(text, Parsed.UNPARSEABLE, "-Inf dB", "+6.0 dB"), text);
+            assertEquals(0, resolved(text, new Parsed(0, 0.7937, 0, "0.00 dB"), "-Inf dB", "+6.0 dB"), text);
+        }
+        assertEquals(1, resolved("-Inf dB", Parsed.UNPARSEABLE, "0.00 dB", "-Inf dB"));
         RpcException floor = assertThrows(
                 RpcException.class,
                 () -> resolved("-inf dB", new AutomationLane.Parsed(inf, 0, -60, "-60.0 dB"), "-60.0 dB", "+6.0 dB"));
         assertEquals("out_of_bounds", floor.reason.wire(), "minus infinity past a finite floor");
+        assertRpcError("out_of_bounds", () -> resolved("-Inf dB", Parsed.UNPARSEABLE, "-60.0 dB", "+6.0 dB"));
+        assertRpcError("unsupported_unit", () -> resolved("-Inf dB", Parsed.UNPARSEABLE, "20 Hz", "20.0 kHz"));
+        assertRpcError("unsupported_unit", () -> resolved("-Inf dB", Parsed.UNPARSEABLE, "Off", "+6.0 dB"));
+        assertRpcError("unsupported_unit", () -> resolved("-inf Hz", Parsed.UNPARSEABLE, "-Inf dB", "+6.0 dB"));
         assertTrue(AutomationPlan.outside(inf, -60)
                 && AutomationPlan.outside(-60, inf)
                 && !AutomationPlan.outside(inf, inf));

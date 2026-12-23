@@ -7,7 +7,8 @@ import pytest
 from fakes import execute_cli as execute
 
 from bitwig_agent import modulator_docs
-from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
+from bitwig_agent.core import views
+from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, export_bundle, invalid_params_reason, validate_call
 from bitwig_agent.protocol.annotations import REMOVE, resolve
 
 TRACK = "12345678-1234-1234-1234-123456789abc"
@@ -244,3 +245,20 @@ def test_insert_delete_and_get_schemas():
         for bad_target in (PARENT, {**SOURCE, "id": "nope"}, {"modulatorId": MOD}):
             with pytest.raises(ValueError, match=r"validation errors? for Modulators"):
                 validate_call(method, {"target": bad_target})
+
+
+def test_modulators_insert_schema_and_help_exclude_chain_devices():
+    to_schema = export_bundle()["methods"]["modulators.insert"]["inputSchema"]["properties"]["to"]
+    assert [branch["$ref"] for branch in to_schema["oneOf"]] == [
+        "#/$defs/TrackDeviceRef",
+        "#/$defs/TrackControlsRef",
+    ]
+    to_field = next(field for field in views.fields("modulators.insert") if field["name"] == "to")
+    assert to_field["type"] == "TrackDeviceRef | TrackControlsRef"
+    help_to = views.help("modulators.insert")["inputSchema"]["properties"]["to"]
+    assert "ChainDeviceRef" not in str(help_to)
+    chain = {"kind": "chain", "device": PARENT, "id": MOD, "name": "Mid"}
+    chain_device = {"kind": "device", "chain": chain, "index": 0, "name": "EQ-5"}
+    with pytest.raises(ValueError, match="parent root device") as rejected:
+        validate_call("modulators.insert", {"to": chain_device, "typeName": "Random"})
+    assert invalid_params_reason(rejected.value) == ("unsupported_scope", None)

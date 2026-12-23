@@ -33,7 +33,7 @@
   },
   "rules": {
     "devicePhase": {"parameter": "DEVICE_PHASE", "message": "has a cable on its phase input but DEVICE_PHASE is on, so the cable is ignored; set DEVICE_PHASE off"},
-    "keytrack": {"parameter": "KEYTRACK", "message": "has KEYTRACK {value} in a Poly Grid, so its cutoff follows the played note; set KEYTRACK 0 for a fixed cutoff"},
+    "keytrack": {"parameter": "KEYTRACK", "message": "has KEYTRACK {value} in {device}, so its cutoff follows the played note; set KEYTRACK 0 for a fixed cutoff"},
     "unconnected": {"skipTypes": ["Note In"], "message": "has no connections"},
     "rawNonLinear": {"scales": ["cbrt_gain", "cbrt_seconds", "log10_seconds"],
                      "message": "{parameter} raw {raw} is on a non-linear scale and displays {effective}; write {example} to set a display value"},
