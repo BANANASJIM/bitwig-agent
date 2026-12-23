@@ -1,9 +1,10 @@
-"""Whole-jar class map: stable names, obfuscation-invariant fingerprints and neighbour propagation."""
+"""Whole-jar class map: stable names, type numbers, obfuscation-invariant fingerprints and neighbour propagation."""
 
 import hashlib
 import re
 from collections import Counter, defaultdict
 
+from . import typenumbers
 from .bytecode import Rename, class_refs, rename_desc, types_of
 from .classfile import ACC_STATIC, ClassFile, Member
 
@@ -107,7 +108,7 @@ class ClassMap:
 
     def status(self, old: str) -> str:
         evidence = self.evidence.get(old, "")
-        if evidence in ("stable-name", "fingerprint-L3", "fingerprint-L2"):
+        if evidence in ("stable-name", "fingerprint-L3", "fingerprint-L2") or evidence.startswith("type-number"):
             return "exact"
         if evidence == "fingerprint-L1" or evidence.startswith("propagation"):
             return "confident"
@@ -222,6 +223,8 @@ def settle(cm: ClassMap) -> None:
 
 def build(old: Jar, new: Jar) -> ClassMap:
     cm = ClassMap(old, new)
+    for a, (b, number) in typenumbers.pairs(old, new).items():
+        cm.add(a, b, f"type-number({number})")
     fingerprint_round(cm, FINGERPRINT_LEVELS)
     settle(cm)
     fingerprint_round(cm, (LOOSE_LEVEL,))
