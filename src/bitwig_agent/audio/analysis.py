@@ -37,7 +37,7 @@ from bitwig_agent.analysis.sections import (
     tempo_from_args,
 )
 from bitwig_agent.audio import bandsplit, dynamics, hits, loudness, pump, spectrum, stereo
-from bitwig_agent.audio.source import Signal, Source, WavError, load
+from bitwig_agent.audio.source import Signal, Source, WavError, load, open_soundfile
 from bitwig_agent.audio.source import rms as _rms
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -785,13 +785,13 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
     return analyze_source(load(args["path"]), args)
 
 
-def capture_levels(path: str) -> dict[str, Any]:
+def capture_levels(path: str, *, allow_streamed: bool = False) -> dict[str, Any]:
     """Check a finalized Core Audio WAV in blocks, including long takes above the analysis file size limit."""
     peak = power = 0.0
     all_zero = True
     frames = 0
     try:
-        with sf.SoundFile(path) as take:
+        with open_soundfile(path) if allow_streamed else sf.SoundFile(path) as take:
             if take.format not in {"WAV", "WAVEX"} or take.subtype != "PCM_32":
                 raise WavError("Expected a 32-bit PCM WAV.")
             for block in take.blocks(blocksize=65536, dtype="float64", always_2d=True):

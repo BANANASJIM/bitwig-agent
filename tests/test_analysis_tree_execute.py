@@ -1412,3 +1412,17 @@ def test_section_contrast_excludes_ltas_bins_and_keeps_core_metrics(tmp_path):
         "stereo.bands[0-120].correlation",
     ):
         assert expected in contrast["mix"]
+
+
+def test_since_refuses_unfinished_run_with_invalid_params_and_follow_hint(tmp_path):
+    host = TreeHost(tmp_path)
+    cache_dir = tmp_path / "cache"
+    run_id = "20261204T000000000000Z-cafebabe"
+    unfinished = cache_dir / "project" / run_id
+    unfinished.mkdir(parents=True)
+    with pytest.raises(BridgeError) as exc:
+        run(tmp_path, host, since=run_id)
+    assert exc.value.code == "invalid_params"
+    assert exc.value.reason == "invalid_params"
+    assert exc.value.next == f"project.analyzeTree run={run_id} cacheDir={cache_dir}"
+    assert host.exports == []

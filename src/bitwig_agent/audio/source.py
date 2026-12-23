@@ -5,10 +5,11 @@ numpy and soundfile are the optional [audio] extra; the caller imports this modu
 
 from __future__ import annotations
 
-import io
+import contextlib
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import soundfile as sf
@@ -27,9 +28,7 @@ class WavError(ValueError):
     pass
 
 
-def _streamed_wav(path: str) -> io.BytesIO | None:
-    """pw-record/parec can leave data size 0 in a WAV header they never finalized. libsndfile reads such a file as
-    empty but reads 0xFFFFFFFF as "to the end of the file": for that file only, a copy with the second size."""
+def _streamed_data_offset(path: str) -> int | None:
     with open(path, "rb") as handle:
         head = handle.read(HEADER_BYTES)
         if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
@@ -38,14 +37,43 @@ def _streamed_wav(path: str) -> io.BytesIO | None:
         while pos + 8 <= len(head):
             size = int.from_bytes(head[pos + 4 : pos + 8], "little")
             if head[pos : pos + 4] == b"data":
-                if size:
-                    return None
-                handle.seek(0)
-                data = bytearray(handle.read())
-                data[pos + 4 : pos + 8] = STREAMED_SIZE
-                return io.BytesIO(data)
+                return None if size else pos + 4
             pos += 8 + size + (size & 1)
     return None
+
+
+class _StreamedWav:
+    def __init__(self, handle: Any, patch_offset: int) -> None:
+        self._handle = handle
+        self._offset = patch_offset
+
+    def read(self, size: int = -1) -> bytes:
+        start = self._handle.tell()
+        buf: bytes = self._handle.read(size)
+        lo = max(start, self._offset)
+        hi = min(start + len(buf), self._offset + len(STREAMED_SIZE))
+        if lo < hi:
+            patched = bytearray(buf)
+            patched[lo - start : hi - start] = STREAMED_SIZE[lo - self._offset : hi - self._offset]
+            return bytes(patched)
+        return buf
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return int(self._handle.seek(offset, whence))
+
+    def tell(self) -> int:
+        return int(self._handle.tell())
+
+
+@contextlib.contextmanager
+def open_soundfile(path: str) -> Iterator[sf.SoundFile]:
+    offset = _streamed_data_offset(path)
+    if offset is None:
+        with sf.SoundFile(path) as handle:
+            yield handle
+        return
+    with open(path, "rb") as raw, sf.SoundFile(_StreamedWav(raw, offset)) as handle:
+        yield handle
 
 
 def rms(x: Signal) -> float:
@@ -81,11 +109,11 @@ def load(path: str) -> Source:
     try:
         if os.path.getsize(path) > MAX_BYTES:
             raise WavError("Audio file exceeds 256 MiB")
-        stream = _streamed_wav(path) or path
+        with open_soundfile(path) as handle:
+            samples = handle.read(dtype="float64", always_2d=True)
+            rate = handle.samplerate
     except OSError as exc:
         raise WavError(f"Cannot read {path}: {exc.strerror}") from exc
-    try:
-        samples, rate = sf.read(stream, dtype="float64", always_2d=True)
     except sf.SoundFileError as exc:
         raise WavError(f"Cannot decode {path}: {exc}") from exc
     if not np.isfinite(samples).all():

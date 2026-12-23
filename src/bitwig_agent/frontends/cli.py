@@ -395,7 +395,9 @@ def respond(method: str, envelope: Envelope, view: Shape, pretty: bool) -> Outpu
     try:
         shaped = shaping.apply(method, envelope.result, view)
     except ValueError as exc:
-        return failure(invalid_params("", exc))
+        if views.read_only(method):
+            return failure(invalid_params("", exc))
+        raise
     stdout = shaped.text if shaped.text is not None else text_line(shaped.result, pretty)
     return Output(stdout=stdout, stderr=shaping.warning_lines(shaped), code=exit_code(envelope))
 
@@ -403,6 +405,7 @@ def respond(method: str, envelope: Envelope, view: Shape, pretty: bool) -> Outpu
 @dataclass
 class Progress:
     inflight: str | None = None
+    last_write: str | None = None
     running: dict[str, Any] | None = None
     completed: int = 0
     stdout: list[str] = field(default_factory=list)
@@ -418,9 +421,13 @@ class Progress:
 
 
 async def run(method: str, arguments: dict[str, Any], progress: Progress) -> Envelope:
-    progress.inflight = None if views.read_only(method) or progress.read_only else method
+    is_write = not (views.read_only(method) or progress.read_only)
+    progress.inflight = method if is_write else None
+    progress.last_write = method if is_write else None
     envelope = await invoke(method, arguments, read_only=progress.read_only)
     progress.inflight = None
+    if isinstance(envelope, Error):
+        progress.last_write = None
     progress.completed += 1
     return envelope
 
@@ -493,8 +500,11 @@ async def follow_running(method: str, arguments: dict[str, Any], envelope: Runni
 
 
 async def call(method: str, rest: list[str], inputs: Inputs, pretty: bool, progress: Progress) -> Output:
-    parsed = parse_options(method, rest, inputs)
-    shaping.check(method, parsed.view)
+    try:
+        parsed = parse_options(method, rest, inputs)
+        shaping.check(method, parsed.view)
+    except (ValueError, TypeError, RecursionError) as exc:
+        return failure(invalid_params("", exc))
     envelope = await run(method, parsed.arguments, progress)
     if progress.wait and isinstance(envelope, Running):
         envelope = await follow_running(method, parsed.arguments, envelope, progress)
@@ -549,7 +559,9 @@ class BatchRows:
     """The stopping call's envelope, else the last one: it sets the exit code."""
 
     def start(self, index: int) -> None:
-        self.progress.inflight = self.methods[index]
+        method = self.methods[index]
+        self.progress.inflight = method
+        self.progress.last_write = method
 
     def put(self, envelope: Envelope) -> None:
         index, self.seen = self.seen, self.seen + 1
@@ -625,11 +637,23 @@ def _batch_check(
     return Output(stdout=text_line({"valid": True, "calls": len(calls)}, pretty), code=EXIT_OK)
 
 
+async def _preflight_batch(batch_args: dict[str, Any], read_only: bool) -> Output | None:
+    if read_only:
+        refused_ro = await invoke("batch", batch_args, read_only=True)
+        if isinstance(refused_ro, Error):
+            return failure(refused_ro)
+    shape = check("batch", batch_args)
+    return failure(shape) if shape is not None else None
+
+
 async def batch(rest: list[str], inputs: Inputs, progress: Progress, *, pretty: bool = False) -> Output:
-    if progress.wait:
-        raise ValueError("--wait applies to single method calls, not batch")
-    source, check_only, expect_view_hash = parse_batch_options(rest)
-    numbered = parse_batch(inputs.text(source))
+    try:
+        if progress.wait:
+            raise ValueError("--wait applies to single method calls, not batch")
+        source, check_only, expect_view_hash = parse_batch_options(rest)
+        numbered = parse_batch(inputs.text(source))
+    except (ValueError, TypeError, RecursionError) as exc:
+        return failure(invalid_params("", exc))
     numbers = [number for number, _, _ in numbered]
     calls: list[dict[str, Any]] = [{"method": method, "params": params} for _, method, params in numbered]
     batch_args: dict[str, Any] = {"calls": calls}
@@ -637,13 +661,9 @@ async def batch(rest: list[str], inputs: Inputs, progress: Progress, *, pretty: 
         batch_args["expectViewHash"] = expect_view_hash
     if check_only:
         return _batch_check(calls, batch_args, numbers, pretty)
-    if progress.read_only:
-        refused_ro = await invoke("batch", batch_args, read_only=True)
-        if isinstance(refused_ro, Error):
-            return failure(refused_ro)
-    shape = check("batch", batch_args)
-    if shape is not None:
-        return failure(shape)
+    refused = await _preflight_batch(batch_args, progress.read_only)
+    if refused is not None:
+        return refused
     rows = BatchRows(numbers, [method for _, method, _ in numbered], progress)
     try:
         envelope = await core_batch.run(calls, emit=rows.put, start=rows.start, expect_view_hash=expect_view_hash)
@@ -802,14 +822,37 @@ def describe(path: str, schema: bool, pretty: bool) -> Output:
     return failure(unknown_method(path))
 
 
+def _internal_failure(progress: Progress, exc: Exception) -> Output:
+    method = progress.inflight or progress.last_write
+    detail = f"{type(exc).__name__}: {exc}"
+    if method:
+        message = (
+            f"{method} failed after dispatch ({detail}); the write may have taken effect, "
+            "so its outcome is unknown: inspect the real state and never resend"
+        )
+    else:
+        message = f"Internal CLI failure ({detail}); no write ran"
+    envelope = stopped(method, "internal", message)
+    return stop_output(envelope, exit_code(envelope), progress)
+
+
 async def execute(
     argv: list[str], stdin: Callable[[], str] | None = None, pretty: bool = False, progress: Progress | None = None
 ) -> Output:
     """Everything the process would print and its exit code; the only side effects are the host call and reading stdin."""
+    state = progress or Progress()
     try:
-        return await dispatch(argv, Inputs(stdin or sys.stdin.read), pretty, progress or Progress())
-    except (ValueError, TypeError, RecursionError) as exc:
-        return failure(invalid_params("", exc))
+        return await dispatch(argv, Inputs(stdin or sys.stdin.read), pretty, state)
+    except Exception as exc:  # noqa: BLE001
+        return _internal_failure(state, exc)
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding="utf-8", errors="replace")
 
 
 def write_stdout(text: str) -> None:
@@ -828,6 +871,7 @@ def write_final(text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     progress = Progress(emit=write_stdout)
     try:
         out = asyncio.run(

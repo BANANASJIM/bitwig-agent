@@ -668,14 +668,17 @@ def delta_from(track, timed):
         last = tick
 
 
-def write_wav(path, samples, rate=RATE, header_zero=False):
-    frames = b"".join(struct.pack("<hh", int(s * 32767), int(s * 32767)) for s in samples)
+def write_wav(path, samples, rate=RATE, header_zero=False, sampwidth=2):
+    if sampwidth == 4:
+        frames = b"".join(struct.pack("<ii", int(s * 2147483647), int(s * 2147483647)) for s in samples)
+    else:
+        frames = b"".join(struct.pack("<hh", int(s * 32767), int(s * 32767)) for s in samples)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(2)
-        w.setsampwidth(2)
+        w.setsampwidth(sampwidth)
         w.setframerate(rate)
         w.writeframes(frames)
-    if header_zero:  # streamed header as parec leaves it
+    if header_zero:
         raw = bytearray(path.read_bytes())
         raw[40:44] = b"\0\0\0\0"
         path.write_bytes(bytes(raw))
@@ -800,7 +803,7 @@ class FakeProc:
     def send_signal(self, sig):
         self.signals.append(sig)
 
-        write_wav(Path(self.path), notes([60, 62], total=0.6))
+        write_wav(Path(self.path), notes([60, 62], total=1.0), sampwidth=4)
         self.returncode = 0
 
     def wait(self, timeout=None):

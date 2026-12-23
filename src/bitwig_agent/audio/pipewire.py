@@ -22,7 +22,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from bitwig_agent.audio import checks, offline
+from bitwig_agent.audio import checks
 from bitwig_agent.core.fs import atomic_write_text
 from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
@@ -45,6 +45,10 @@ def capture_node() -> str:
 def is_capture_node(name: str) -> bool:
     """Whether a node name has the exact shape capture_node gives."""
     return re.fullmatch(rf"{CAPTURE_PREFIX}\d+-[0-9a-f]{{8}}", name) is not None
+
+
+def _is_capture_target(target: str) -> bool:
+    return is_capture_node(target.partition(":")[0])
 
 
 def run(args: list[str], timeout: float = RUN_TIMEOUT) -> tuple[int, str, str]:
@@ -112,7 +116,12 @@ def load_state() -> dict[str, list[str]]:
         raise bridge_error(
             "unsafe_state", f"Invalid saved PipeWire route. Inspect {state_path()} before changing links."
         )
-    return previous
+    cleaned: dict[str, list[str]] = {}
+    for out, targets in previous.items():
+        kept = [target for target in targets if not _is_capture_target(target)]
+        if kept:
+            cleaned[out] = kept
+    return cleaned
 
 
 def load_sink_module() -> int | None:
@@ -265,9 +274,10 @@ def link(args: list[str], what: str) -> None:
 
 
 def describe(links: list[tuple[str, str]]) -> dict[str, Any]:
+    routed = [b for _, b in links if not _is_capture_target(b)]
     return {
         "links": [{"from": a, "to": b} for a, b in links],
-        "silent": bool(links) and all(b.startswith(f"{SINK}:") for _, b in links),
+        "silent": bool(routed) and all(b.startswith(f"{SINK}:") for b in routed),
     }
 
 
@@ -288,24 +298,25 @@ def _read_back(confirmed: bool, moved: bool, mode: str) -> dict[str, Any]:
 def _route_silent(
     links: list[tuple[str, str]], saved: dict[str, list[str]], saved_module: int | None
 ) -> dict[str, Any]:
-    if not links and not saved:
+    managed = [(out, target) for out, target in links if not _is_capture_target(target)]
+    if not managed and not saved:
         raise bridge_error("not_ready", f"No '{NODE}' output links in PipeWire; is Bitwig running and playing out?")
-    if any(not _saved_target(target) for _, target in links if not target.startswith(f"{SINK}:")):
+    if any(not _saved_target(target) for _, target in managed if not target.startswith(f"{SINK}:")):
         raise bridge_error("unsafe_state", "Cannot safely restore a current PipeWire target. Inspect pw-link -l.")
     created, module = ensure_sink()
     previous = {k: list(v) for k, v in saved.items()}
-    for out, target in links:
+    for out, target in managed:
         if not target.startswith(f"{SINK}:") and target not in previous.setdefault(out, []):
             previous[out].append(target)
     # persist before touching any link so restore can always undo; keep the index of a sink silent created
     save_state(previous, module if created else saved_module)
     moved = created
-    for out, target in links:
+    for out, target in managed:
         if not target.startswith(f"{SINK}:"):
             link(["-d", out, target], "disconnect")
             moved = True
     for out, sink_port in OUT_PORTS.items():
-        if out in previous and (out, sink_port) not in links:
+        if out in previous and (out, sink_port) not in managed:
             link([out, sink_port], "connect")
             moved = True
     now = _verify_links(moved)
@@ -433,7 +444,13 @@ async def prepare(
     audible = args.get("allowAudible", False)
     await asyncio.to_thread(require_silent, audible)
     await checks.require_ready(bridge, timeout_ms)
-    yield Recorder(args["outPath"], await asyncio.to_thread(bitwig_outputs), audible)
+    sources = await asyncio.to_thread(bitwig_outputs)
+    with contextlib.ExitStack() as stack:
+        try:
+            directory = stack.enter_context(tempfile.TemporaryDirectory(dir=Path(args["outPath"]).parent))
+        except OSError as exc:
+            raise bridge_error("job_failed", f"Cannot prepare the PipeWire capture: {exc}") from exc
+        yield Recorder(str(Path(directory) / "take.wav"), sources, audible)
 
 
 def _read_stderr(proc: Any) -> str:
@@ -485,6 +502,7 @@ class Recorder:
     node: str = field(default_factory=capture_node)
     proc: Any = None
     created: list[tuple[str, str]] = field(default_factory=list)
+    early_exit: str | None = None
 
     @property
     def source(self) -> dict[str, Any]:
@@ -520,12 +538,19 @@ class Recorder:
             self.created.append((src, dst))
 
     async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]:
-        return await offline.analyze({"path": self.path, "mode": "level", "windowSeconds": 60, "channel": "left"})
+        if self.early_exit is not None:
+            raise bridge_error("job_failed", f"pw-record exited early: {self.early_exit}")
+        stats = await checks.readback_levels(self.path, analysis, allow_streamed=True)
+        stats.pop("allZero", None)
+        checks.publish_capture(self.path, args, stats, rate=RATE, label="PipeWire capture")
+        return stats
 
     async def stop(self) -> None:
         await _complete(self._stop)
 
     def _stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is not None:
+            self.early_exit = _read_stderr(self.proc) or str(self.proc.returncode)
         stop_recorder(self.proc)
         for src, dst in self.created:
             with contextlib.suppress(BridgeError):
