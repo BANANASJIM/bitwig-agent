@@ -215,6 +215,37 @@ public final class SchedulerTest {
     }
 
     @Test
+    void runNativeAndAfterNativeMapFailures() {
+        HostOperation mappedRun = new HostOperation(tasks.after(1000));
+        scheduler.runNative(
+                mappedRun,
+                Runnable::run,
+                () -> {
+                    throw new LinkageError("missing");
+                },
+                error -> Errors.nativeFailure("Grid operation", error));
+        drain();
+        assertRpcError("native_unavailable", mappedRun);
+
+        HostOperation plainRun = new HostOperation(tasks.after(1000));
+        List<String> log = new ArrayList<>();
+        scheduler.runNative(plainRun, Runnable::run, () -> log.add("ran"));
+        assertEquals(List.of("ran"), log);
+
+        HostOperation mappedAfter = new HostOperation(tasks.after(1000));
+        scheduler.afterNative(
+                mappedAfter,
+                Runnable::run,
+                () -> {
+                    throw new IllegalStateException("bad");
+                },
+                v -> fail("never succeeds"),
+                error -> Errors.nativeFailure("modulator read", error));
+        drain();
+        assertRpcError("native_unavailable", mappedAfter);
+    }
+
+    @Test
     void timeComparisonsHandleSignedLongWraparoundAndImmediateAwaitDeadline() {
         long[] clock = {Long.MAX_VALUE - 10};
         Scheduler wrapped = new Scheduler(host.proxy(ControllerHost.class), () -> clock[0]);

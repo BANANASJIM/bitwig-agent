@@ -39,7 +39,7 @@ final class LazyBinding<T> {
         try {
             value = bind.bind();
         } catch (RpcException error) {
-            if (error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH)) failure = error;
+            if (error.isBindingUnavailable()) failure = error;
             throw error;
         } catch (ReflectiveOperationException | LinkageError error) {
             failure = Errors.notApplied(Reason.NATIVE_UNAVAILABLE, unavailable + Errors.diagnostic(error));

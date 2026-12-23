@@ -2,7 +2,6 @@ package dev.bitwigagent.mix;
 
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
-import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.TrackWindow;
@@ -52,7 +51,7 @@ public final class TrackParents {
         try {
             native_ = access.get(op);
         } catch (RpcException unavailable) {
-            if (!unavailable.is(Reason.NATIVE_UNAVAILABLE) && !unavailable.is(Reason.HOST_MISMATCH)) throw unavailable;
+            if (!unavailable.isBindingUnavailable()) throw unavailable;
             then.run();
             return;
         }

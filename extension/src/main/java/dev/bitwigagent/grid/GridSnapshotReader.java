@@ -1070,8 +1070,7 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
             if (value == null) state.unsupported(reason + "_unavailable");
             return value;
         } catch (RpcException error) {
-            // Optional descriptive reads never suppress identity, ownership, cancellation or size failures.
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             state.unsupported(reason + "_read_failed");
             return null;
         }

@@ -3,7 +3,6 @@ package dev.bitwigagent.device;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
-import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.grid.GridRemotePageWriter;
 import dev.bitwigagent.host.DeviceSources;
@@ -50,9 +49,7 @@ public final class NativeRemoteValues implements RemoteModule.NativeValues {
     }
 
     static void unavailable(RuntimeException error, Consumer<Double> done, Consumer<RuntimeException> failed) {
-        if (error instanceof RpcException
-                && (((RpcException) error).is(Reason.NATIVE_UNAVAILABLE)
-                        || ((RpcException) error).is(Reason.HOST_MISMATCH))) done.accept(null);
+        if (error instanceof RpcException && ((RpcException) error).isBindingUnavailable()) done.accept(null);
         else failed.accept(error);
     }
 

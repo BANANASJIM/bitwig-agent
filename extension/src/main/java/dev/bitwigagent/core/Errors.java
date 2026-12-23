@@ -38,6 +38,21 @@ public final class Errors {
         return notApplied(Reason.INVALID_PARAMS, message);
     }
 
+    public static RpcException nativeFailure(String operation, Throwable error) {
+        if (error instanceof RpcException) return (RpcException) error;
+        if (error instanceof LinkageError)
+            return notApplied(
+                    Reason.NATIVE_UNAVAILABLE,
+                    "Native " + operation + " failed; inspect the loaded host binding and current state.");
+        return notApplied(
+                Reason.NATIVE_UNAVAILABLE,
+                Character.toUpperCase(operation.charAt(0))
+                        + operation.substring(1)
+                        + " failed: "
+                        + error.getClass().getSimpleName()
+                        + "; inspect the exact host binding.");
+    }
+
     /** A ref located nothing; next names the read that returns refs of its variant. */
     public static RpcException targetNotFound(JsonObject ref, String message) {
         return new RpcException(Reason.TARGET_NOT_FOUND, message, dev.bitwigagent.core.Refs.read(ref), false);

@@ -8,7 +8,6 @@ import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
-import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.Set;
@@ -60,51 +59,33 @@ public final class ModulatorModule implements HostModule {
         final UUID only = one ? UUID.fromString(modulatorRef.get("id").getAsString()) : null;
         final int offset = p.has("offset") ? p.get("offset").getAsInt() : 0;
         final int limit = p.has("limit") ? p.get("limit").getAsInt() : 64;
-        adapter.execute(() -> {
-            try {
-                // Never read Controller API getters or mutable observation fields on this queue.
-                Runnable check = () -> {
+        scheduler.afterNative(
+                op,
+                adapter::execute,
+                () -> {
+                    Runnable check = () -> {
+                        scheduler.check(op);
+                        target.check();
+                    };
+                    check.run();
+                    JsonObject value = editor.read(device, deviceRef, reached, offset, limit, only, check);
+                    addPanels(adapter, value, device, check);
+                    JsonObject result = one ? single(value) : value;
+                    check.run();
+                    String serialized = BoundedJson.serialize(
+                            result,
+                            MAX_RESPONSE_CHARS,
+                            Reason.OUT_OF_BOUNDS,
+                            "Modulator response exceeds bounded transport size; reduce limit. Values are never truncated.");
+                    check.run();
+                    return serialized;
+                },
+                serialized -> {
+                    sources.guard(target);
                     scheduler.check(op);
-                    target.check();
-                };
-                check.run();
-                JsonObject value = editor.read(device, deviceRef, reached, offset, limit, only, check);
-                addPanels(adapter, value, device, check);
-                JsonObject result = one ? single(value) : value;
-                check.run();
-                final String serialized = BoundedJson.serialize(
-                        result,
-                        MAX_RESPONSE_CHARS,
-                        Reason.OUT_OF_BOUNDS,
-                        "Modulator response exceeds bounded transport size; reduce limit. Values are never truncated.");
-                check.run();
-                scheduler.schedule(
-                        op,
-                        () -> {
-                            sources.guard(target);
-                            scheduler.check(op);
-                            op.result.complete(
-                                    JsonParser.parseString(serialized).getAsJsonObject());
-                        },
-                        0);
-            } catch (LinkageError error) {
-                scheduler.fail(
-                        op,
-                        Errors.notApplied(
-                                Reason.NATIVE_UNAVAILABLE,
-                                "Native modulator read failed; inspect the loaded host binding."));
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(
-                        op,
-                        error instanceof RpcException
-                                ? error
-                                : Errors.notApplied(
-                                        Reason.NATIVE_UNAVAILABLE,
-                                        "Modulator read failed: "
-                                                + error.getClass().getSimpleName()
-                                                + "; inspect the exact host binding."));
-            }
-        });
+                    op.result.complete(JsonParser.parseString(serialized).getAsJsonObject());
+                },
+                error -> Errors.nativeFailure("modulator read", error));
     }
 
     /** The one modulator as the whole result; a read never compares the name, it reports the current ref. */

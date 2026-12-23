@@ -900,7 +900,7 @@ public final class MixModule implements HostModule {
         try {
             return selected.get(op);
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             return null;
         }
     }
@@ -1163,48 +1163,32 @@ public final class MixModule implements HostModule {
         try {
             access = lanes.get(op);
         } catch (RpcException error) {
-            if (!unavailable(error)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             withoutMidiLanes(result, error);
             op.result.complete(result);
             return;
         }
         Track track = target.state.track;
         JsonObject ref = result.getAsJsonObject("ref");
-        access.execute(() -> {
-            JsonElement found;
-            RpcException skipped = null;
-            try {
-                JsonArray refs = new JsonArray();
-                for (String id : access.midiLanes(track, target.id, () -> scheduler.check(op)))
-                    refs.add(Refs.parameter(ref, id, null));
-                found = refs;
-            } catch (RpcException error) {
-                if (!unavailable(error)) {
-                    scheduler.fail(op, error);
-                    return;
-                }
-                found = null;
-                skipped = error;
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, error);
-                return;
-            }
-            JsonElement lanes = found;
-            RpcException unavailable = skipped;
-            scheduler.schedule(
-                    op,
-                    () -> {
-                        guard(op, target);
-                        if (lanes != null) result.add("midiLanes", lanes);
-                        else withoutMidiLanes(result, unavailable);
-                        op.result.complete(result);
-                    },
-                    0);
-        });
-    }
-
-    private static boolean unavailable(RpcException error) {
-        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH);
+        scheduler.<Runnable>afterNative(
+                op,
+                access::execute,
+                () -> {
+                    try {
+                        JsonArray refs = new JsonArray();
+                        for (String id : access.midiLanes(track, target.id, () -> scheduler.check(op)))
+                            refs.add(Refs.parameter(ref, id, null));
+                        return () -> result.add("midiLanes", refs);
+                    } catch (RpcException error) {
+                        if (!error.isBindingUnavailable()) throw error;
+                        return () -> withoutMidiLanes(result, error);
+                    }
+                },
+                apply -> {
+                    guard(op, target);
+                    apply.run();
+                    op.result.complete(result);
+                });
     }
 
     private static void withoutMidiLanes(JsonObject result, RpcException error) {
