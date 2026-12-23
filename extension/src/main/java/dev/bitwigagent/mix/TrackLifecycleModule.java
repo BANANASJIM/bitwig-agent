@@ -22,7 +22,6 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 
 /**
  * tracks.insert, tracks.group, tracks.duplicate and tracks.delete: structure changes of the track list, each attributed
@@ -32,8 +31,6 @@ import java.util.concurrent.TimeUnit;
 public final class TrackLifecycleModule implements HostModule {
     static final Set<String> METHODS = Set.of("tracks.insert", "tracks.group", "tracks.delete", "tracks.duplicate");
     private static final Set<String> CHANNEL_TYPES = Set.of("Audio", "Instrument", "Hybrid", "Effect");
-    /** How long the new group is awaited once the native call has returned. */
-    static final long GROUP_OBSERVE_NANOS = TimeUnit.MILLISECONDS.toNanos(3000);
     /** A completed/cancelled RPC does not cancel a void native factory. Never reuse its attribution window. */
     private static final String INSERTION = TrackFactories.INSERTION,
             GROUP = TrackFactories.GROUP,
@@ -278,7 +275,7 @@ public final class TrackLifecycleModule implements HostModule {
     private void group(HostOperation op, JsonObject p) {
         requireNoPending("grouping");
         selection.requireFree();
-        Creation before = capture();
+        Creation before = captureTree();
         if (!before.complete)
             throw Errors.notApplied(
                     Reason.NOT_READY,
@@ -351,12 +348,11 @@ public final class TrackLifecycleModule implements HostModule {
                     holds.place(GROUP, "A prior tracks.group operation remains unattributed.");
                 });
                 Map<String, String> reported = TrackTree.reportedParents(nativeInfo);
-                long until = Scheduler.earlier(scheduler.deadlineUntil(op), scheduler.now() + GROUP_OBSERVE_NANOS);
                 scheduler.schedule(
                         op,
                         () -> {
                             window.rememberGroupParents(reported);
-                            awaitGroup(op, p, before, ordered, parent, nativeInfo, until);
+                            awaitGroup(op, p, before, ordered, parent, nativeInfo);
                         },
                         0);
             } catch (RuntimeException | Error error) {
@@ -366,17 +362,11 @@ public final class TrackLifecycleModule implements HostModule {
     }
 
     private void awaitGroup(
-            HostOperation op,
-            JsonObject p,
-            Creation before,
-            List<String> ids,
-            String parent,
-            JsonObject nativeInfo,
-            long until) {
+            HostOperation op, JsonObject p, Creation before, List<String> ids, String parent, JsonObject nativeInfo) {
         String[] candidate = {null};
         scheduler.conclude(
                 op,
-                until,
+                scheduler.deadlineUntil(op),
                 () -> groupStep(op, p, before, ids, parent, nativeInfo, candidate),
                 () -> unknownGroup(op, p, Reason.NOT_OBSERVED, "group_membership_not_observed"));
     }
@@ -390,7 +380,7 @@ public final class TrackLifecycleModule implements HostModule {
             String parent,
             JsonObject nativeInfo,
             String[] candidate) {
-        Creation after = capture();
+        Creation after = captureTree();
         if (after.offset != before.offset || !after.ids.containsAll(before.ids))
             return () -> unknownGroup(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed");
         Set<String> added = new HashSet<>(after.ids);
@@ -554,7 +544,7 @@ public final class TrackLifecycleModule implements HostModule {
     private void duplicate(HostOperation op, JsonObject p, MixModule.Target target) {
         requireNoPending("track duplication");
         mix.guard(op, target);
-        Creation before = capture();
+        Creation before = captureTree();
         if (!before.complete || !before.tree.complete)
             throw Errors.notApplied(
                     Reason.NOT_READY,
@@ -588,7 +578,7 @@ public final class TrackLifecycleModule implements HostModule {
     /** The conclusion once the copy is attributed (seen on two polls in a row) or cannot be; null to keep polling. */
     private Runnable duplicateStep(
             HostOperation op, JsonObject p, Creation before, TrackTree.Node source, int devices, String[] candidate) {
-        Creation after = capture();
+        Creation after = captureTree();
         if (after.offset != before.offset || !after.ids.containsAll(before.ids))
             return () -> op.result.complete(
                     unattributed(p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed", DUPLICATE));
@@ -734,8 +724,15 @@ public final class TrackLifecycleModule implements HostModule {
         return out;
     }
 
-    private Creation capture() {
+    private Creation captureTree() {
         Creation out = captureIds();
+        out.tree = TrackTree.capture(window);
+        out.groups = out.tree.groups;
+        return out;
+    }
+
+    private Creation capture() {
+        Creation out = captureTree();
         boolean observed = true;
         for (int slot = 0; slot < HostLimits.TRACKS; slot++) {
             if (!window.at(slot).exists().get()) continue;
@@ -750,8 +747,6 @@ public final class TrackLifecycleModule implements HostModule {
             else if (!type.equals("Master")) out.main++;
         }
         out.complete &= observed;
-        out.tree = TrackTree.capture(window);
-        out.groups |= out.tree.groups;
         return out;
     }
 

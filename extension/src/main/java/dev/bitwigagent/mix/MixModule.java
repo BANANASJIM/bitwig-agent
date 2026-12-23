@@ -1388,12 +1388,14 @@ public final class MixModule implements HostModule {
             if ((established || meaningful(identity)) && !Objects.equals(identity, next)) invalidate();
             identity = next;
             established |= meaningful(identity) && Boolean.TRUE.equals(exists);
+            if (rebindPending && sourceMatches()) host.requestFlush();
         }
 
         void existence(boolean next) {
             if (established && exists != null && exists != next) invalidate();
             exists = next;
             established |= meaningful(identity) && next;
+            if (rebindPending && sourceMatches()) host.requestFlush();
         }
 
         private static boolean meaningful(String id) {
@@ -1403,7 +1405,6 @@ public final class MixModule implements HostModule {
         void invalidate() {
             generation++;
             rebindPending = true;
-            host.requestFlush();
         }
 
         void flush() {
