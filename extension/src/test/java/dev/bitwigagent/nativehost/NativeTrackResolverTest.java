@@ -104,6 +104,7 @@ public final class NativeTrackResolverTest {
         assertNotNull(
                 ((NativeArrangerCopyAccess) ports.arrangerCopies().get(op)).reversing(),
                 "the arranger clip reverse binds on first use");
+        assertNotNull(((NativeClipPitchAccess) ports.clipPitch().get(op)).bindings(), "audio pitch binds on first use");
         assertTrue(
                 automation.arranged() != null && automation.placing() != null,
                 "arranger automation clips and their creation bind on first use");

@@ -19,7 +19,7 @@ import java.util.List;
  * audio.event.stretchMode}, read for the result.
  */
 public final class NativeClipPitchAccess implements ClipPitch.Access {
-    private static final String LABEL = "Shift Pitch";
+    private static final String LABEL = "Shift Pitch", TRANSPOSE = "TRANSPOSE";
 
     private final NativeHost.Access a;
     private final NativeAudioClip clips;
@@ -35,26 +35,34 @@ public final class NativeClipPitchAccess implements ClipPitch.Access {
         a.execute(work);
     }
 
-    private final class Bindings {
+    Bindings bindings() {
+        return bindings.get(Bindings::new);
+    }
+
+    final class Bindings {
         final Class<?> curve;
-        final Object transpose;
+        final NativeExpressionKinds kinds = new NativeExpressionKinds(a, List.of(TRANSPOSE));
         final Method expressions, lane, points, value, setValue, ensure, stretchMode, begin, end;
 
-        @SuppressWarnings({"unchecked", "rawtypes"}) // the host enum class is only known by reflection
         Bindings() throws ReflectiveOperationException {
-            Class<?> kind = a.type("note.expression"), owner = a.type("note.expressionOwner");
+            Class<?> owner = a.type("note.expressionOwner");
             if (!owner.isAssignableFrom(a.type("audio.event")))
                 throw new NoSuchMethodException("The native audio event is not an expression owner.");
             curve = a.type("note.expressionCurve");
-            transpose = Enum.valueOf((Class) kind, "TRANSPOSE");
             clips.model();
             expressions = a.exactMethod("audio.event.expressions", a.type("audio.eventExpressions"), false);
-            lane = a.exactMethod("note.expressions.lane", a.type("note.expressionLane"), false, kind, boolean.class);
+            lane = a.exactMethod(
+                    "note.expressions.lane", a.type("note.expressionLane"), false, kinds.type, boolean.class);
             points = a.exactMethod("note.expressionCurve.points", List.class, false);
             value = a.exactMethod("note.expressionPoint.value", double.class, false);
             setValue = a.exactMethod("note.expressionPoint.setValue", void.class, false, double.class);
             ensure = a.exactMethod(
-                    "note.expressionEdits.ensurePoint", void.class, true, owner, kind, a.type("note.editorSelection"));
+                    "note.expressionEdits.ensurePoint",
+                    void.class,
+                    true,
+                    owner,
+                    kinds.type,
+                    a.type("note.editorSelection"));
             stretchMode = a.exactMethod("audio.event.stretchMode", a.type("audio.stretchMode"), false);
             begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
             end = a.exactMethod("project.end", void.class, false, boolean.class);
@@ -62,7 +70,7 @@ public final class NativeClipPitchAccess implements ClipPitch.Access {
 
         /** The points of the event's Pitch curve; none when it has no curve. */
         List<?> points(Object event) {
-            Object of = a.invoke(lane, a.invoke(expressions, event), transpose, false);
+            Object of = a.invoke(lane, a.invoke(expressions, event), kinds.of(TRANSPOSE), false);
             if (of == null) return List.of();
             if (!curve.isInstance(of))
                 throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "An audio event's Pitch is not a point curve.");
@@ -81,7 +89,7 @@ public final class NativeClipPitchAccess implements ClipPitch.Access {
         }
 
         void shift(Object event, double semitones) {
-            a.invoke(ensure, null, event, transpose, null);
+            a.invoke(ensure, null, event, kinds.of(TRANSPOSE), null);
             for (Object point : points(event)) a.invoke(setValue, point, (Double) a.invoke(value, point) + semitones);
         }
     }
@@ -89,7 +97,7 @@ public final class NativeClipPitchAccess implements ClipPitch.Access {
     @Override
     public ClipPitch.Shifted shift(
             AudioClipWrite.Clip target, double semitones, Runnable check, ClipPitch.Admit admit) {
-        Bindings b = bindings.get(Bindings::new);
+        Bindings b = bindings();
         NativeAudioClip.Located at = clips.locate(target, check);
         List<ClipPitch.Event> before = at.audio ? b.read(at.clip) : null;
         at.guard.run();

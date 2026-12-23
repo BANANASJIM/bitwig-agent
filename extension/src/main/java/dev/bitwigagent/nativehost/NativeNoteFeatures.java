@@ -8,9 +8,9 @@ import dev.bitwigagent.launcher.NoteFeatures;
 import dev.bitwigagent.launcher.NoteFeatures.Expression;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Exact bindings for a native note's operators and expressions, the calls the public {@code NoteStep} setters end in
@@ -192,17 +192,19 @@ final class NativeNoteFeatures {
         private final NativeHost.Access a;
         private final Class<?> curve, point, clipContent;
         private final Method expressions, lane, points, value, setExpression;
-        private final Map<Expression, Object> kinds = new EnumMap<>(Expression.class);
+        private final NativeExpressionKinds kinds;
 
-        @SuppressWarnings({"unchecked", "rawtypes"})
         Expressions(NativeHost.Access a) throws ReflectiveOperationException {
             this.a = a;
-            Class<?> kind = a.type("note.expression"), owner = a.type("note.expressionOwner");
+            kinds = new NativeExpressionKinds(
+                    a, Stream.of(Expression.values()).map(Expression::name).collect(Collectors.toList()));
+            Class<?> owner = a.type("note.expressionOwner");
             curve = a.type("note.expressionCurve");
             point = a.type("note.expressionPoint");
             clipContent = a.type("note.clipContent");
             expressions = a.exactMethod("note.expressions", a.type("note.expressions"), false);
-            lane = a.exactMethod("note.expressions.lane", a.type("note.expressionLane"), false, kind, boolean.class);
+            lane = a.exactMethod(
+                    "note.expressions.lane", a.type("note.expressionLane"), false, kinds.type, boolean.class);
             points = a.exactMethod("note.expressionCurve.points", List.class, false);
             value = a.exactMethod("note.expressionPoint.value", double.class, false);
             setExpression = a.exactMethod(
@@ -210,20 +212,18 @@ final class NativeNoteFeatures {
                     void.class,
                     false,
                     owner,
-                    kind,
+                    kinds.type,
                     double.class,
                     double.class,
                     a.type("note.editorSelection"));
             if (!owner.isAssignableFrom(a.type("note")))
                 throw new NoSuchMethodException("The native note is not an expression owner.");
-            // Kinds by constant name: Bitwig's enum keeps its names (PRESSURE, TIMBRE, ...) in both supported hosts.
-            for (Expression e : Expression.values()) kinds.put(e, Enum.valueOf((Class) kind, e.name()));
         }
 
         void read(Object note, NoteFeatures.Builder b) {
             Object set = a.invoke(expressions, note);
             for (Expression e : Expression.values()) {
-                Object curveOfKind = a.invoke(lane, set, kinds.get(e), false);
+                Object curveOfKind = a.invoke(lane, set, kinds.of(e.name()), false);
                 if (curveOfKind == null) continue;
                 if (!curve.isInstance(curveOfKind))
                     throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A note's " + e.wire + " is not a point curve.");
@@ -245,7 +245,7 @@ final class NativeNoteFeatures {
         void write(Object clip, Object note, NoteFeatures f) {
             for (Expression e : Expression.values())
                 if (f.expression(e) != e.neutral)
-                    a.invoke(setExpression, clip, note, kinds.get(e), 0.0, e.toStored(f.expression(e)), null);
+                    a.invoke(setExpression, clip, note, kinds.of(e.name()), 0.0, e.toStored(f.expression(e)), null);
         }
     }
 }
