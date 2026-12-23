@@ -649,4 +649,16 @@ public final class ArrangerModuleTest {
                 x.start("clips.copy", params("from", x.f.clip(3), "to", params("track", x.f.track(), "start", 8))));
         assertEquals(0, x.lane.calls);
     }
+
+    @Test
+    void playbackStartingAfterNativeReadbackDoesNotFailOrQuarantineWrite() {
+        Fixture x = new Fixture("Instrument");
+        HostOperation op = x.start("clips.insert", x.insert(0, 4));
+        x.f.next();
+        assertFalse(x.f.services.holds.held("arranger.quarantine"));
+        x.play(true);
+        x.drain(op);
+        assertEquals("applied", op.result.join().get("outcome").getAsString());
+        assertTrue(x.f.services.holds.list().isEmpty());
+    }
 }

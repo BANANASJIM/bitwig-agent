@@ -438,16 +438,125 @@ public final class RenderModuleTest {
         assertFalse(assertOutcome("applied", fine).has("warnings"), "an overlapping arranger clip is enough");
 
         RenderModule.LauncherContent only = slot -> true;
-        assertTrue(only.playing(0) == null && only.stopped(0) == null, "an unobserved state defaults to null");
-        for (Boolean content : new Boolean[] {false, null}) {
-            Sim quiet = new Sim();
-            quiet.launcherContent = content;
-            HostOperation none = quiet.start("export.audio", export(quiet.dir.toString(), "master", A), 5000);
-            quiet.drainUntil(none);
-            assertFalse(
-                    assertOutcome("applied", none).has("warnings"),
-                    "no launcher content, or none observed: no warning");
-        }
+        assertTrue(only.playing(0) == null && only.stopped(0) == null && only.scenesComplete());
+        Sim quiet = new Sim();
+        quiet.launcherContent = false;
+        HostOperation none = quiet.start("export.audio", export(quiet.dir.toString(), "master", A), 5000);
+        quiet.drainUntil(none);
+        assertFalse(assertOutcome("applied", none).has("warnings"));
+    }
+
+    @Test
+    void exportWarnsWhenLauncherStateIsIncompleteOrUnobserved() throws IOException {
+        Sim partial = new Sim();
+        partial.launcherScenesComplete = false;
+        HostOperation partialOp = partial.start("export.audio", export(partial.dir.toString(), "master", A), 5000);
+        partial.drainUntil(partialOp);
+        JsonObject partialResult = assertOutcome("applied", partialOp);
+        JsonArray partialWarnings = partialResult.getAsJsonArray("warnings");
+        assertEquals(1, partialWarnings.size());
+        assertTrue(partialWarnings.get(0).getAsString().contains("16-scene window"));
+        assertFalse(partialResult.has("next"));
+
+        Sim unobservedPlaying = new Sim();
+        unobservedPlaying.launcherPlaying = null;
+        HostOperation playingOp =
+                unobservedPlaying.start("export.audio", export(unobservedPlaying.dir.toString(), "master", A), 5000);
+        unobservedPlaying.drainUntil(playingOp);
+        JsonObject playingResult = assertOutcome("applied", playingOp);
+        assertEquals(1, playingResult.getAsJsonArray("warnings").size());
+        assertTrue(playingResult.getAsJsonArray("warnings").get(0).getAsString().contains("not fully observed"));
+        assertFalse(playingResult.has("next"));
+
+        Sim unobservedStopped = new Sim();
+        unobservedStopped.launcherStopped = null;
+        HostOperation stoppedOp =
+                unobservedStopped.start("export.audio", export(unobservedStopped.dir.toString(), "master", A), 5000);
+        unobservedStopped.drainUntil(stoppedOp);
+        JsonObject stoppedResult = assertOutcome("applied", stoppedOp);
+        assertEquals(1, stoppedResult.getAsJsonArray("warnings").size());
+        assertTrue(stoppedResult.getAsJsonArray("warnings").get(0).getAsString().contains("not fully observed"));
+        assertFalse(stoppedResult.has("next"));
+
+        Sim barePartial = new Sim();
+        barePartial.launcherContent = true;
+        barePartial.launcherScenesComplete = false;
+        HostOperation bareOp = barePartial.start("export.audio", export(barePartial.dir.toString(), "master", A), 5000);
+        barePartial.drainUntil(bareOp);
+        JsonObject bareResult = assertOutcome("applied", bareOp);
+        assertEquals(2, bareResult.getAsJsonArray("warnings").size());
+        assertTrue(bareResult.get("next").getAsString().contains("clips.copy"));
+
+        Sim stoppedBare = new Sim();
+        stoppedBare.launcherContent = true;
+        stoppedBare.launcherStopped = true;
+        HostOperation stoppedBareOp =
+                stoppedBare.start("export.audio", export(stoppedBare.dir.toString(), "master", A), 5000);
+        stoppedBare.drainUntil(stoppedBareOp);
+        JsonObject stoppedBareResult = assertOutcome("applied", stoppedBareOp);
+        assertEquals(1, stoppedBareResult.getAsJsonArray("warnings").size());
+        assertTrue(stoppedBareResult
+                .getAsJsonArray("warnings")
+                .get(0)
+                .getAsString()
+                .contains("clips.copy"));
+    }
+
+    @Test
+    void jobsGetSkipsPlayheadRestoreWhenUserMovedPlayhead() throws IOException {
+        Sim movedBeforePoll = new Sim();
+        movedBeforePoll.finish = false;
+        HostOperation op1 =
+                movedBeforePoll.start("export.audio", export(movedBeforePoll.dir.toString(), "master"), 200);
+        movedBeforePoll.drainUntil(op1);
+        assertRunning(op1);
+        movedBeforePoll.complete();
+        movedBeforePoll.head = 24.0;
+        JsonObject res1 = movedBeforePoll.job("render:t:1");
+        assertEquals("applied", res1.get("outcome").getAsString());
+        assertFalse(res1.get("positionRestored").getAsBoolean());
+        assertTrue(res1.get("positionReason").getAsString().contains("moved"));
+        assertEquals(24.0, movedBeforePoll.head);
+        assertEquals(0, movedBeforePoll.seeks);
+
+        Sim movedAfterDone = new Sim();
+        movedAfterDone.finish = false;
+        HostOperation op2 = movedAfterDone.start("export.audio", export(movedAfterDone.dir.toString(), "master"), 200);
+        movedAfterDone.drainUntil(op2);
+        assertRunning(op2);
+        movedAfterDone.complete();
+        assertEquals(1, movedAfterDone.holds().size());
+        movedAfterDone.head = 16.0;
+        JsonObject res2 = movedAfterDone.job("render:t:1");
+        assertEquals("applied", res2.get("outcome").getAsString());
+        assertFalse(res2.get("positionRestored").getAsBoolean());
+        assertEquals(16.0, movedAfterDone.head);
+        assertEquals(0, movedAfterDone.seeks);
+
+        Sim atEnd = new Sim();
+        atEnd.finish = false;
+        HostOperation op3 = atEnd.start("export.audio", export(atEnd.dir.toString(), "master"), 200);
+        atEnd.drainUntil(op3);
+        assertRunning(op3);
+        atEnd.complete();
+        atEnd.head = 16.0;
+        JsonObject res3 = atEnd.job("render:t:1");
+        assertEquals("applied", res3.get("outcome").getAsString());
+        assertTrue(res3.get("positionRestored").getAsBoolean());
+        assertEquals(8.0, atEnd.head);
+        assertEquals(1, atEnd.seeks);
+
+        Sim fastMoved = new Sim();
+        HostOperation op4 = fastMoved.start("export.audio", export(fastMoved.dir.toString(), "master"), 5000);
+        fastMoved.fixture.next();
+        fastMoved.document.removeFirst().run();
+        fastMoved.fixture.next();
+        fastMoved.head = 24.0;
+        fastMoved.drainUntil(op4);
+        JsonObject res4 = assertOutcome("applied", op4);
+        assertFalse(res4.get("positionRestored").getAsBoolean());
+        assertEquals(24.0, fastMoved.head);
+        assertEquals(0, fastMoved.seeks);
     }
 
     @Test
@@ -1427,10 +1536,9 @@ public final class RenderModuleTest {
 
         boolean finish = true, write = true, garbage, deleteOld, done, lost, codecs = true, probe;
         JsonObject dispatching;
-        /** What the launcher reports for every track: null = unobserved. */
-        Boolean launcherContent;
-        /** Launcher clip playing/queued and launcher-stopped, for every track: null = unobserved. */
-        Boolean launcherPlaying, launcherStopped;
+        Boolean launcherContent = false;
+        Boolean launcherPlaying = false, launcherStopped = false;
+        boolean launcherScenesComplete = true;
 
         /** The simulated play position: a render leaves it at the range start; seek moves it when it is honored. */
         Double head = 8.0;
@@ -1568,6 +1676,10 @@ public final class RenderModuleTest {
 
                         public Boolean stopped(int slot) {
                             return launcherStopped;
+                        }
+
+                        public boolean scenesComplete() {
+                            return launcherScenesComplete;
                         }
                     },
                     new RenderModule.Playhead() {

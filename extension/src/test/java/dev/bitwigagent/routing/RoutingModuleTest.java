@@ -462,4 +462,17 @@ public final class RoutingModuleTest {
         host.next();
         assertRpcError("host_mismatch", op);
     }
+
+    @Test
+    void playbackAndOtherTrackChangeAfterNativeReadbackDoNotFailOrQuarantineWrite() {
+        Fixture f = new Fixture();
+        HostOperation op = f.start("tracks.routing.set", outputTo(B));
+        f.adapter.tasks.removeFirst().run();
+        assertFalse(f.host.services.holds.held("routing.quarantine"));
+        f.host.transport.child("isPlaying").emit(true);
+        f.host.tracks[1].child("name").emit("Renamed");
+        f.drain();
+        assertEquals("applied", op.result.join().get("outcome").getAsString());
+        assertTrue(f.host.services.holds.list().isEmpty());
+    }
 }

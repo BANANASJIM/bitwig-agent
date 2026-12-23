@@ -137,13 +137,13 @@ public final class RoutingModule implements HostModule {
                     check.run();
                     JsonObject result = run(bridge, method, p, target, device, bank, choices, check, beforeWrite);
                     bridge.provenance().write(result);
+                    if (write && Results.outcomeOf(result).succeeded()) holds.release(QUARANTINE);
                     return result;
                 },
                 result -> {
-                    check.run();
+                    if (!write) check.run();
                     if (!sidechain && !window.trackMatches(id, window.at(slot)))
                         throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
-                    if (write && Results.outcomeOf(result).succeeded()) holds.release(QUARANTINE);
                     nameTracks(result, trackNames());
                     if (method.equals("devices.sidechain.get")) hintWhenEmpty(result);
                     if (!sidechain) result.add("ref", trackRefs.ref(slot));

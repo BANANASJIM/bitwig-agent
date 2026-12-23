@@ -1388,4 +1388,16 @@ public final class AutomationModuleTest {
         assertTrue(row.get("pointsHash").isJsonNull());
         assertTrue(row.get("pointsHashReason").getAsString().contains("more than " + AutomationLane.MAX_LANE));
     }
+
+    @Test
+    void playbackStartingAfterNativeReadbackDoesNotFailOrQuarantineWrite() {
+        Fixture f = new Fixture(false);
+        HostOperation op = f.start("automation.points.set", set(points(point(0, 0.5, "hold"))));
+        f.host.next();
+        assertFalse(f.host.services.holds.held("automation.quarantine"));
+        f.host.transport.child("isPlaying").emit(true);
+        f.drain();
+        assertEquals("applied", op.result.join().get("outcome").getAsString());
+        assertTrue(f.host.services.holds.list().isEmpty());
+    }
 }
