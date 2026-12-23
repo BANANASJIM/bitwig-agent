@@ -519,11 +519,6 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             }
         }
         Double positionBefore = export && playhead != null ? playhead.beats() : null;
-        if (previous != null
-                && !previous.bounce()
-                && previous.abandoned
-                && previous.done()
-                && previous.exported == null) previous.plan.discard();
         job = next;
         op.result.whenComplete((result, error) -> next.returned = true);
         try {
@@ -536,6 +531,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         op.markDispatched();
                         op.job = JobsModule.job(next.id, next.method, "unknown");
                         next.dispatched = true;
+                        if (previous != null
+                                && !previous.bounce()
+                                && previous.abandoned
+                                && previous.done()
+                                && previous.exported == null) previous.plan.discard();
                     };
                     if (export) {
                         for (int i = 0; i < ids.size(); i++)
