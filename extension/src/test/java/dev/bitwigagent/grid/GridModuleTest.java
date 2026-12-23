@@ -1223,6 +1223,132 @@ public final class GridModuleTest {
                 "a hold id naming no observed device on the track releases nothing");
     }
 
+    @Test
+    void ackClearsOrphanedHoldWhenDeviceOrTrackIsGoneAndWindowIsComplete() {
+        Fixture removedDevice = new Fixture();
+        quarantineSettlementMismatch(removedDevice);
+        removedDevice
+                .host
+                .tracks[0]
+                .child("createDeviceBank")
+                .child("itemCount")
+                .emit(0);
+        removedDevice.device.child("exists").emit(false);
+        AckModule ack = removedDevice.host.services.ack(removedDevice.module);
+        JsonObject id = new JsonObject();
+        id.addProperty("id", GridTopologyQuarantine.holdId(HostFixture.A + "/" + graphKey(removedDevice)));
+        HostOperation cleared = removedDevice.host.submit(ack, "ack", id);
+        removedDevice.host.next();
+        removedDevice.adapter.next();
+        removedDevice.host.next();
+        JsonObject result = cleared.result.join();
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals("orphaned", result.get("released").getAsString());
+        assertTrue(result.get("orphaned").getAsBoolean());
+        assertTrue(result.has("recorded"));
+        assertFalse(removedDevice.adapter.insertion.guard.quarantined());
+
+        Fixture removedTrack = new Fixture();
+        quarantineSettlementMismatch(removedTrack);
+        removedTrack.host.removeTrack(0, 1);
+        AckModule trackAck = removedTrack.host.services.ack(removedTrack.module);
+        JsonObject trackHold = new JsonObject();
+        trackHold.addProperty("id", GridTopologyQuarantine.holdId(HostFixture.A + "/" + graphKey(removedTrack)));
+        HostOperation trackCleared = removedTrack.host.submit(trackAck, "ack", trackHold);
+        removedTrack.host.next();
+        removedTrack.adapter.next();
+        removedTrack.host.next();
+        JsonObject trackResult = trackCleared.result.join();
+        assertEquals("applied", trackResult.get("outcome").getAsString());
+        assertEquals("orphaned", trackResult.get("released").getAsString());
+        assertFalse(removedTrack.adapter.insertion.guard.quarantined());
+
+        Fixture pending = new Fixture();
+        quarantineSettlementMismatch(pending);
+        pending.host.removeTrack(0, 1);
+        pending.adapter.insertion.guard.reserve(HostFixture.B + "/1");
+        AckModule pendingAck = pending.host.services.ack(pending.module);
+        JsonObject pendingHold = new JsonObject();
+        pendingHold.addProperty("id", GridTopologyQuarantine.holdId(HostFixture.A + "/" + graphKey(pending)));
+        HostOperation busy = pending.host.submit(pendingAck, "ack", pendingHold);
+        pending.host.next();
+        pending.adapter.next();
+        pending.host.next();
+        assertRpcError("busy", busy);
+        assertTrue(pending.adapter.insertion.guard.quarantined());
+
+        Fixture incompleteTrackWindow = new Fixture();
+        quarantineSettlementMismatch(incompleteTrackWindow);
+        incompleteTrackWindow.host.bank.child("scrollPosition").emit(1);
+        incompleteTrackWindow.host.removeTrack(0, 1);
+        AckModule scrolledAck = incompleteTrackWindow.host.services.ack(incompleteTrackWindow.module);
+        JsonObject scrolledHold = new JsonObject();
+        scrolledHold.addProperty(
+                "id", GridTopologyQuarantine.holdId(HostFixture.A + "/" + graphKey(incompleteTrackWindow)));
+        HostOperation outside = incompleteTrackWindow.host.submit(scrolledAck, "ack", scrolledHold);
+        incompleteTrackWindow.host.next();
+        assertRpcError("outside_window", outside);
+        assertTrue(incompleteTrackWindow.adapter.insertion.guard.quarantined());
+
+        Fixture incompleteDeviceWindow = new Fixture();
+        quarantineSettlementMismatch(incompleteDeviceWindow);
+        incompleteDeviceWindow
+                .host
+                .tracks[0]
+                .child("createDeviceBank")
+                .child("itemCount")
+                .emit(HostLimits.DEVICES + 1);
+        incompleteDeviceWindow.device.child("exists").emit(false);
+        AckModule deviceWindowAck = incompleteDeviceWindow.host.services.ack(incompleteDeviceWindow.module);
+        JsonObject deviceWindowHold = new JsonObject();
+        deviceWindowHold.addProperty(
+                "id", GridTopologyQuarantine.holdId(HostFixture.A + "/" + graphKey(incompleteDeviceWindow)));
+        HostOperation trapped = incompleteDeviceWindow.host.submit(deviceWindowAck, "ack", deviceWindowHold);
+        incompleteDeviceWindow.host.next();
+        incompleteDeviceWindow.adapter.next();
+        incompleteDeviceWindow.host.next();
+        assertRpcError("unknown_hold", trapped);
+        assertTrue(incompleteDeviceWindow.adapter.insertion.guard.quarantined());
+
+        Fixture oversizedWindow = new Fixture();
+        quarantineSettlementMismatch(oversizedWindow);
+        oversizedWindow.host.bank.child("itemCount").emit(HostLimits.TRACKS + 1);
+        assertFalse(oversizedWindow.host.services.sources.completeTrackWindow());
+        oversizedWindow.host.bank.child("itemCount").emit(2);
+        oversizedWindow.host.tracks[0].child("channelId").emit("not-a-uuid");
+        assertFalse(oversizedWindow.host.services.sources.completeTrackWindow());
+        assertFalse(oversizedWindow.host.services.sources.completeDeviceWindow(HostFixture.C, 0));
+
+        java.util.Properties malformed = new java.util.Properties();
+        String orphanKey = HostFixture.A + "/abc";
+        malformed.setProperty(GridTopologyQuarantine.DEVICE_PREFIX + orphanKey, "not-json");
+        GridTopologyQuarantine malformedGuard = new GridTopologyQuarantine(malformed);
+        JsonObject clearedMalformed = malformedGuard.ackOrphaned(orphanKey);
+        assertEquals("orphaned", clearedMalformed.get("released").getAsString());
+        assertFalse(clearedMalformed.has("recorded"));
+
+        java.util.Properties throwing = new java.util.Properties() {
+            @Override
+            public synchronized Object remove(Object key) {
+                throw new SecurityException("blocked");
+            }
+        };
+        throwing.setProperty(GridTopologyQuarantine.DEVICE_PREFIX + orphanKey, "{}");
+        GridTopologyQuarantine throwingGuard = new GridTopologyQuarantine(throwing);
+        assertRpcError("native_unavailable", () -> throwingGuard.ackOrphaned(orphanKey));
+    }
+
+    private static void quarantineSettlementMismatch(Fixture f) {
+        HostOperation op = f.host.submit(f.module, "grid.modules.insert", insertionTarget());
+        f.host.next();
+        f.adapter.next();
+        f.adapter.insertion.deliver();
+        f.adapter.insertion.incoming.put(GridSnapshotReader.Field.Y, 9);
+        f.adapter.next();
+        f.host.next();
+        assertTrue(f.adapter.insertion.guard.quarantined() && assertUnknown("readback_mismatch", op) != null);
+    }
+
     /** The device part of a Grid hold id: the identity of the fixture's native graph. */
     private static String graphKey(Fixture f) {
         String device = GridInsertionWriterTest.device(f.adapter.insertion);
@@ -1888,6 +2014,13 @@ public final class GridModuleTest {
         public JsonObject ackTopology(DeviceSources.Source source, String device, Runnable check) {
             String nativeDevice = GridInsertionWriterTest.TRACK + device.substring(device.indexOf('/'));
             return insertion.writer.ack(insertion.model.source, nativeDevice, check);
+        }
+
+        @Override
+        public JsonObject ackOrphanedTopology(String device, Runnable check) {
+            check.run();
+            String nativeDevice = GridInsertionWriterTest.TRACK + device.substring(device.indexOf('/'));
+            return insertion.guard.ackOrphaned(nativeDevice);
         }
 
         @Override

@@ -79,6 +79,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     private static final String PENDING = "project.saveAs";
 
     private volatile SaveJob job;
+    private volatile SaveJob pending;
     private final String session;
     private int sequence;
 
@@ -164,8 +165,13 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     @Override
     public void dispatch(HostOperation op, String method, JsonObject params) {
         scheduler.check(op);
-        SaveJob running = job;
-        if (holds.held(PENDING))
+        SaveJob running;
+        boolean held;
+        synchronized (holds) {
+            held = holds.held(PENDING);
+            running = pending;
+        }
+        if (held)
             throw Errors.notApplied(
                     Reason.BUSY,
                     "A " + running.method + " is still running natively (" + running.target
@@ -402,6 +408,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         volatile ProjectSaveAsPlan plan;
         volatile boolean dispatched, done, refused, returned, abandoned;
         volatile String failure;
+        volatile JsonObject verified;
 
         SaveJob(String method, String target, Collect collect) {
             this.method = method;
@@ -409,25 +416,36 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             this.collect = collect;
         }
 
+        void failWithoutRelease(String message) {
+            if (done) return;
+            failure = message;
+            done = true;
+        }
+
         @Override
         public void completed() {
-            if (done) return;
-            done = true;
+            if (!done) done = true;
             releaseIfCurrent();
         }
 
         @Override
         public void failed(String message, boolean refused) {
-            if (done) return;
-            failure = message;
-            this.refused = refused;
-            done = true;
+            if (!done) {
+                failure = message;
+                this.refused = refused;
+                done = true;
+            }
             releaseIfCurrent();
         }
 
         /** A late callback of an acked job must not release the hold of the save that replaced it. */
         private void releaseIfCurrent() {
-            if (job == this) holds.release(PENDING);
+            synchronized (holds) {
+                if (pending == this) {
+                    pending = null;
+                    holds.release(PENDING);
+                }
+            }
         }
     }
 
@@ -532,14 +550,17 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     private void startSave(
             HostOperation op, String method, String target, Collect collect, Function<SaveAsAccess, Plan> planner) {
         SaveAsAccess bridge = access.get(op);
-        SaveJob previous = job, next = new SaveJob(method, target, collect);
-        job = next;
+        SaveJob next = new SaveJob(method, target, collect);
         String held = "A " + next.method + " to " + next.target
                 + " has no native completion callback yet; follow it with jobs.get " + next.id + ".";
-        holds.job(PENDING, () -> held, () -> next.returned, () -> {
-            next.abandoned = true;
-            holds.release(PENDING);
-        });
+        synchronized (holds) {
+            pending = next;
+            holds.job(PENDING, () -> held, () -> next.returned, () -> {
+                next.abandoned = true;
+                if (pending == next) pending = null;
+                holds.release(PENDING);
+            });
+        }
         op.result.whenComplete((result, error) -> next.returned = true);
         try {
             bridge.execute(() -> {
@@ -547,7 +568,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                     scheduler.check(op);
                     Plan planned = planner.apply(bridge);
                     if (planned.save == null) {
-                        abandon(next, previous);
+                        abandon(next);
                         scheduler.schedule(op, () -> op.result.complete(planned.skipped), 0);
                         return;
                     }
@@ -562,39 +583,55 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                 op.markDispatched();
                                 op.job = JobsModule.job(next.id, next.method, "unknown");
                                 next.dispatched = true;
+                                job = next;
                             },
                             next);
                     op.pending = () -> running(next, next.done ? "verifying" : "saving");
                     scheduler.schedule(op, () -> awaitSaveAs(op, next, bridge), 0);
                 } catch (RuntimeException | Error error) {
                     if (!next.dispatched) {
-                        abandon(next, previous);
+                        abandon(next);
                         scheduler.fail(op, error);
                         return;
                     }
-                    next.failed(Errors.diagnostic(error), false);
+                    next.failWithoutRelease(Errors.diagnostic(error));
                     Runnable finish = () -> finishSaveAs(op, next, bridge);
                     if (!scheduler.post(finish, 0)) finish.run();
                 }
             });
         } catch (RuntimeException | Error error) {
-            abandon(next, previous);
+            abandon(next);
             throw error;
         }
     }
 
     /** A save that failed before dispatch gives the job slot back. */
-    private void abandon(SaveJob next, SaveJob previous) {
-        holds.release(PENDING);
-        if (job == next) job = previous;
+    private void abandon(SaveJob next) {
+        synchronized (holds) {
+            if (pending == next) {
+                pending = null;
+                holds.release(PENDING);
+            }
+        }
     }
 
     private void awaitSaveAs(HostOperation op, SaveJob current, SaveAsAccess bridge) {
         scheduler.poll(
                 op,
                 scheduler.deadlineUntil(op),
-                () -> current.done && (current.failure != null || saveObserved(current.plan)),
+                () -> current.done
+                        && (current.failure != null || current.verified != null || saveObserved(current.plan)),
                 done -> finishSaveAs(op, current, bridge));
+    }
+
+    private JsonObject verify(SaveJob current, SaveAsAccess bridge) {
+        JsonObject cached = current.verified;
+        if (cached != null) return cached.deepCopy();
+        if (!saveObserved(current.plan)) return null;
+        JsonObject result = Results.outcome(Outcome.APPLIED, Verification.FILE_READBACK);
+        evidence(result, current, bridge);
+        current.verified = result;
+        return result.deepCopy();
     }
 
     private boolean saveObserved(ProjectSaveAsPlan plan) {
@@ -622,11 +659,12 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                                 : ". Bitwig restores a previous file from its backup, but the open project may already carry the new name/path and the project folder may exist; inspect status and the folder.")));
             return;
         }
-        if (done && saveObserved(current.plan)) {
-            JsonObject result = Results.outcome(Outcome.APPLIED, Verification.FILE_READBACK);
-            evidence(result, current, bridge);
-            op.result.complete(result);
-            return;
+        if (done) {
+            JsonObject verified = verify(current, bridge);
+            if (verified != null) {
+                op.result.complete(verified);
+                return;
+            }
         }
         op.result.complete(running(current, done ? "verifying" : "saving"));
     }
@@ -688,16 +726,22 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             return;
         }
         SaveAsAccess bridge = access.get(op);
-        JsonObject row = new JsonObject();
         String failure = current.failure;
-        Outcome outcome = failure != null
-                ? current.refused ? Outcome.NOT_APPLIED : Outcome.UNKNOWN
-                : saveObserved(current.plan) ? Outcome.APPLIED : Outcome.UNKNOWN;
+        if (failure == null) {
+            JsonObject verified = verify(current, bridge);
+            if (verified != null) {
+                op.result.complete(
+                        JobsModule.ended(verified, current.id, current.method, "completed", current.abandoned));
+                return;
+            }
+        }
+        JsonObject row = new JsonObject();
+        Outcome outcome = failure != null ? current.refused ? Outcome.NOT_APPLIED : Outcome.UNKNOWN : Outcome.UNKNOWN;
         Results.stamp(row, outcome, Verification.FILE_READBACK);
         if (failure != null) {
             row.addProperty("reason", (current.refused ? Reason.HOST_REFUSED : Reason.JOB_FAILED).wire());
             row.addProperty("failure", failure);
-        } else if (outcome == Outcome.UNKNOWN) row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
+        } else row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
         evidence(row, current, bridge);
         op.result.complete(JobsModule.ended(row, current.id, current.method, "completed", current.abandoned));
     }

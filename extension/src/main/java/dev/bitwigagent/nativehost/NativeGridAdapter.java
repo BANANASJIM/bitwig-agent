@@ -828,6 +828,14 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
     }
 
     @Override
+    public JsonObject ackOrphanedTopology(String device, Runnable check) {
+        require(gateError, "gate");
+        bindings.documentThread();
+        check.run();
+        return TOPOLOGY_QUARANTINE.ackOrphaned(device);
+    }
+
+    @Override
     public boolean parametersAvailable() {
         return gateError == null && parameterError == null;
     }

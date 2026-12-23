@@ -107,6 +107,8 @@ public interface GridAdapter {
     /** Re-verifies a held device and releases its topology hold if consistent; null when the proxy is another device. */
     JsonObject ackTopology(DeviceSources.Source source, String device, Runnable check);
 
+    JsonObject ackOrphanedTopology(String device, Runnable check);
+
     void setConnection(
             DeviceSources.Source source,
             GridConnectionWriter.Request request,

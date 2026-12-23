@@ -514,4 +514,33 @@ final class ClipCommandsTest {
         assertEquals("not_reached", entry(out, 1).get("reason").getAsString());
         assertEquals(List.of("auto_fade"), f.actions);
     }
+
+    @Test
+    void selectionLeaseStaysHeldBetweenStepCompletionAndPutBack() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2, 3);
+        f.slots[2].name = "Other";
+        f.selected = 2;
+        HostOperation op = f.start("clips.gain", params("target", f.clip(3), "deltaDb", 1));
+        boolean checkedWindow = false;
+        while (!op.result.isDone()) {
+            f.tasks.take().run();
+            if (!op.result.isDone()) {
+                assertTrue(f.services.selection.held());
+                if (!checkedWindow && !f.actions.isEmpty() && !f.services.selection.ownedBy(op) && f.selected == 3) {
+                    HostOperation concurrent = new HostOperation(f.tasks.after(5000));
+                    assertRpcError(
+                            "busy",
+                            () -> f.clipModule.dispatch(
+                                    concurrent, "clips.gain", params("target", f.clip(2), "deltaDb", 1)));
+                    checkedWindow = true;
+                }
+            }
+        }
+        assertTrue(checkedWindow);
+        JsonObject out = op.result.join();
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals("restored", out.get("focusSideEffect").getAsString());
+        assertFalse(f.services.selection.held());
+    }
 }

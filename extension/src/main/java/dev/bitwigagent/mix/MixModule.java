@@ -354,14 +354,24 @@ public final class MixModule implements HostModule {
 
     /** A failed display write applied nothing else; it either put the original back (not applied) or leaves the outcome unknown. */
     private void solverFailure(HostOperation op, Target target, DisplaySolver.Result result, boolean earlierRestored) {
+        solverFailure(op, target, result, earlierRestored, () -> ref(target), true);
+    }
+
+    private void solverFailure(
+            HostOperation op,
+            Target target,
+            DisplaySolver.Result result,
+            boolean earlierRestored,
+            java.util.function.Supplier<JsonObject> targetRef,
+            boolean trackWrite) {
         boolean current = target.matches(window);
         JsonObject out = new JsonObject();
-        if (current) out.add("ref", ref(target));
+        if (current) out.add("ref", targetRef.get());
         boolean restored = (!result.dispatched || result.restored) && earlierRestored;
         if (restored && current) Results.notApplied(out);
         else Results.unknown(out);
         out.addProperty("reason", result.reason.wire());
-        out.addProperty("otherFieldsApplied", !earlierRestored);
+        if (trackWrite) out.addProperty("otherFieldsApplied", !earlierRestored);
         out.add("displayWrite", target.displayWrite);
         op.result.complete(out);
     }
@@ -716,7 +726,13 @@ public final class MixModule implements HostModule {
             new DisplaySolver(scheduler, op, port, solve.kind, solve.target, result -> {
                         target.displayWrite.add("value", result.json(solve.text, solve.target));
                         if (!result.ok) {
-                            solverFailure(op, target, result, true);
+                            solverFailure(
+                                    op,
+                                    target,
+                                    result,
+                                    true,
+                                    () -> Refs.send(trackRefs.ref(trackSlot), index, name),
+                                    false);
                             return;
                         }
                         requested.put("value", new JsonPrimitive(result.normalized));
@@ -823,26 +839,14 @@ public final class MixModule implements HostModule {
         return out;
     }
 
-    /** The effect (FX) track a send feeds: sends follow effect-track order. Null when that track is not in the observed window. */
-    private JsonObject effectTrack(int sendIndex) {
+    private List<Integer> effectSlots() {
+        List<Integer> slots = new ArrayList<>();
         for (int slot = 0; slot < states.length; slot++) {
-            Track track = states[slot].track;
-            if (!track.exists().get() || !"Effect".equals(track.trackType().get()) || ordinal(track) != sendIndex)
-                continue;
-            return trackRefs.ref(slot);
+            if (states[slot].readable()
+                    && "Effect".equals(states[slot].track.trackType().get())) slots.add(slot);
         }
-        return null;
-    }
-
-    private int ordinal(Track candidate) {
-        int ordinal = 0;
-        for (State state : states) {
-            Track track = state.track;
-            if (!track.exists().get() || track.trackType().get().equals("Master")) continue;
-            if (track.trackType().get().equals("Effect")
-                    && track.position().get() < candidate.position().get()) ordinal++;
-        }
-        return ordinal;
+        slots.sort(Comparator.comparingInt(slot -> states[slot].track.position().get()));
+        return slots;
     }
 
     /** The target's current guard: the same UUID on the same observed proxy, ready and not rebinding. */
@@ -1109,6 +1113,7 @@ public final class MixModule implements HostModule {
         JsonElement offset = state.meta("sendOffset"), count = state.meta("sendCount");
         boolean sendsComplete = !offset.isJsonNull() && !count.isJsonNull();
         JsonArray sends = new JsonArray();
+        List<Integer> effects = effectSlots();
         for (int i = 0; i < HostLimits.SENDS; i++) {
             String prefix = "send" + i + ".";
             JsonElement exists = state.meta(prefix + "exists");
@@ -1131,7 +1136,9 @@ public final class MixModule implements HostModule {
                     && !state.meta(prefix + "enabled").isJsonNull()
                     && !state.meta(prefix + "preFader").isJsonNull()
                     && !state.meta(prefix + "mode").isJsonNull();
-            JsonObject effect = offset.isJsonNull() ? null : effectTrack(offset.getAsInt() + i);
+            int sendIndex = offset.isJsonNull() ? -1 : offset.getAsInt() + i;
+            JsonObject effect =
+                    sendIndex >= 0 && sendIndex < effects.size() ? trackRefs.ref(effects.get(sendIndex)) : null;
             item.add("effectTrack", effect == null ? JsonNull.INSTANCE : effect);
             sends.add(item);
         }

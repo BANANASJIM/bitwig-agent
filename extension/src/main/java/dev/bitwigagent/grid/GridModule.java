@@ -439,7 +439,11 @@ public final class GridModule implements HostModule {
         scheduler.check(op);
         String trackId = device.substring(0, device.indexOf('/'));
         GridAdapter adapter = this.adapter.get(op);
-        java.util.List<DeviceSources.RootReadTicket> targets = sources.rootReads(trackId);
+        boolean complete = sources.completeTrackWindow();
+        boolean present = sources.hasTrack(trackId);
+        java.util.List<DeviceSources.RootReadTicket> targets =
+                !present && complete ? java.util.List.of() : sources.rootReads(trackId);
+        boolean canOrphan = complete && (!present || sources.completeDeviceWindow(trackId, targets.size()));
         adapter.execute(() -> {
             try {
                 for (DeviceSources.RootReadTicket target : targets) {
@@ -451,6 +455,14 @@ public final class GridModule implements HostModule {
                     JsonObject value = adapter.ackTopology(target.source, device, check);
                     if (value != null) {
                         deliver(op, target, () -> {}, true, check, value);
+                        return;
+                    }
+                }
+                if (canOrphan) {
+                    Runnable check = () -> scheduler.check(op);
+                    JsonObject value = adapter.ackOrphanedTopology(device, check);
+                    if (value != null) {
+                        deliver(op, null, () -> {}, false, check, value);
                         return;
                     }
                 }

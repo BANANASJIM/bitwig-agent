@@ -417,6 +417,32 @@ public final class DeviceSources {
         return out;
     }
 
+    public boolean hasTrack(String trackId) {
+        return window.observed() && window.find(trackId) >= 0;
+    }
+
+    public boolean completeTrackWindow() {
+        if (!window.observed() || trackOffset == null || trackOffset != 0 || window.offset() != 0) return false;
+        int total = window.total();
+        if (total < 0 || total > TRACKS) return false;
+        int ready = 0;
+        for (int t = 0; t < TRACKS; t++) {
+            Track proxy = window.at(t);
+            if (!proxy.exists().get()) continue;
+            TrackState state = tracks[t];
+            if (!state.ready() || !proxy.channelId().get().equals(state.id)) return false;
+            ready++;
+        }
+        return ready == total;
+    }
+
+    public boolean completeDeviceWindow(String trackId, int readCount) {
+        int slot = window.find(trackId);
+        if (slot < 0) return false;
+        TrackState track = tracks[slot];
+        return track.ready() && track.offset == 0 && track.count <= DEVICES && readCount == track.count;
+    }
+
     public void guardRootRead(RootReadTicket ticket) {
         ticket.check();
         Source source = ticket.source;
