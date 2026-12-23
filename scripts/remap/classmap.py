@@ -52,8 +52,10 @@ CLASS_FLAGS, FIELD_FLAGS, METHOD_FLAGS = 0x7631, 0x1F, 0x53F
 
 
 def is_obfuscated_class(name: str) -> bool:
-    outer = name.rsplit("/", 1)[-1].split("$", maxsplit=1)[0]
-    return len(outer) <= OBFUSCATED_LENGTH or bool(RESERVED_PADDED.fullmatch(outer))
+    return any(
+        len(seg) <= OBFUSCATED_LENGTH or seg[0].isdigit() or bool(RESERVED_PADDED.fullmatch(seg))
+        for seg in name.rsplit("/", 1)[-1].split("$")
+    )
 
 
 def is_obfuscated_member(name: str) -> bool:

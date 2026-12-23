@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from remap import classfile, inventory, table
+from remap import classfile, classmap, inventory, table
 from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
 from tooling import sha256_of
@@ -547,3 +547,62 @@ def test_inherited_member_applies_shape_gate_to_propagated_declaring_superclass(
     report_text = good_report.read_text(encoding="utf-8")
     assert "**confident** `com.acme.GoodSub.oK()V` -> `com.acme.GoodSub.yY()V`" in report_text
     assert "`com.acme.ExactSub.eX()V`" not in report_text
+
+
+def test_is_obfuscated_class_checks_inner_segments():
+    assert classmap.is_obfuscated_class("com/acme/Plain$1")
+    assert classmap.is_obfuscated_class("com/acme/Plain$30")
+    assert classmap.is_obfuscated_class("com/acme/Plain$1000")
+    assert classmap.is_obfuscated_class("com/acme/Plain$1Local")
+    assert classmap.is_obfuscated_class("com/acme/Plain$aB")
+    assert classmap.is_obfuscated_class("com/acme/Plain$auxx")
+    assert classmap.is_obfuscated_class("com/acme/Plain$Helper$1")
+    assert classmap.is_obfuscated_class("com/acme/Plain$")
+    assert classmap.is_obfuscated_class("com/acme/aB$Helper")
+    assert not classmap.is_obfuscated_class("com/acme/Plain")
+    assert not classmap.is_obfuscated_class("com/acme/Plain$Helper")
+    assert not classmap.is_obfuscated_class("com/acme/Plain$Helper$Listener")
+
+
+def test_inner_classes_do_not_pin_anonymous_or_obfuscated_names(tmp_path):
+    old_specs = [
+        Spec("com/acme/Plain"),
+        Spec("com/acme/Plain$1", methods=[(0x1, "run", "()V", [("ldc", "anon-first"), RETURN])]),
+        Spec("com/acme/Plain$2", methods=[(0x1, "run", "()V", [("ldc", "anon-second"), RETURN])]),
+        Spec("com/acme/Plain$1Local", methods=[(0x1, "run", "()V", [("ldc", "local-first"), RETURN])]),
+        Spec("com/acme/Plain$2Local", methods=[(0x1, "run", "()V", [("ldc", "local-second"), RETURN])]),
+        Spec("com/acme/Plain$aB", methods=[(0x1, "run", "()V", [("ldc", "obf-first"), RETURN])]),
+        Spec("com/acme/Plain$cD", methods=[(0x1, "run", "()V", [("ldc", "obf-second"), RETURN])]),
+        Spec("com/acme/Plain$Helper", methods=[(0x1, "run", "()V", [("ldc", "helper-v1"), RETURN])]),
+    ]
+    new_specs = [
+        Spec("com/acme/Plain"),
+        Spec("com/acme/Plain$1", methods=[(0x1, "run", "()V", [("ldc", "anon-second"), RETURN])]),
+        Spec("com/acme/Plain$2", methods=[(0x1, "run", "()V", [("ldc", "anon-first"), RETURN])]),
+        Spec("com/acme/Plain$1Local", methods=[(0x1, "run", "()V", [("ldc", "local-second"), RETURN])]),
+        Spec("com/acme/Plain$2Local", methods=[(0x1, "run", "()V", [("ldc", "local-first"), RETURN])]),
+        Spec("com/acme/Plain$aB", methods=[(0x1, "run", "()V", [("ldc", "obf-second"), RETURN])]),
+        Spec("com/acme/Plain$cD", methods=[(0x1, "run", "()V", [("ldc", "obf-first"), RETURN])]),
+        Spec("com/acme/Plain$Helper", methods=[(0x1, "run", "()V", [("ldc", "helper-v2"), RETURN])]),
+    ]
+    old_jar = classfile.read_jar(write_jar(tmp_path / "old.jar", old_specs))
+    new_jar = classfile.read_jar(write_jar(tmp_path / "new.jar", new_specs))
+    cm = classmap.build(old_jar, new_jar)
+
+    assert cm.forward["com/acme/Plain$1"] == "com/acme/Plain$2"
+    assert cm.forward["com/acme/Plain$2"] == "com/acme/Plain$1"
+    assert cm.evidence["com/acme/Plain$1"].startswith("fingerprint-")
+    assert cm.evidence["com/acme/Plain$2"].startswith("fingerprint-")
+
+    assert cm.forward["com/acme/Plain$1Local"] == "com/acme/Plain$2Local"
+    assert cm.forward["com/acme/Plain$2Local"] == "com/acme/Plain$1Local"
+    assert cm.evidence["com/acme/Plain$1Local"].startswith("fingerprint-")
+    assert cm.evidence["com/acme/Plain$2Local"].startswith("fingerprint-")
+
+    assert cm.forward["com/acme/Plain$aB"] == "com/acme/Plain$cD"
+    assert cm.forward["com/acme/Plain$cD"] == "com/acme/Plain$aB"
+    assert cm.evidence["com/acme/Plain$aB"].startswith("fingerprint-")
+    assert cm.evidence["com/acme/Plain$cD"].startswith("fingerprint-")
+
+    assert cm.forward["com/acme/Plain$Helper"] == "com/acme/Plain$Helper"
+    assert cm.evidence["com/acme/Plain$Helper"] == "stable-name"
