@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import java.util.ArrayList;
 import java.util.List;
@@ -306,13 +307,39 @@ public final class GridTopologyQuarantine {
             state(p);
             String now = record(p, device);
             if (now == null || !now.equals(verifiedRecord)) return false;
-            try {
-                p.remove(DEVICE_PREFIX + device);
-            } catch (RuntimeException error) {
-                inaccessible = true;
-                throw unavailable();
-            }
+            removeRecord(p, device);
             return true;
+        }
+    }
+
+    public JsonObject ackOrphaned(String device) {
+        Properties p = properties();
+        synchronized (p) {
+            String pending = pendingReason(p);
+            if (pending != null) throw Errors.notApplied(Reason.BUSY, pending);
+            String now = record(p, device);
+            if (now == null) return null;
+            removeRecord(p, device);
+            JsonObject result = Results.released();
+            result.addProperty("id", holdId(device));
+            result.addProperty("released", "orphaned");
+            result.addProperty("orphaned", true);
+            try {
+                result.add("recorded", JsonParser.parseString(now).getAsJsonObject());
+            } catch (RuntimeException ignored) {
+            }
+            result.addProperty(
+                    "next", "The held Grid device is no longer in the project; its orphaned hold was cleared.");
+            return result;
+        }
+    }
+
+    private void removeRecord(Properties p, String device) {
+        try {
+            p.remove(DEVICE_PREFIX + device);
+        } catch (RuntimeException error) {
+            inaccessible = true;
+            throw unavailable();
         }
     }
 

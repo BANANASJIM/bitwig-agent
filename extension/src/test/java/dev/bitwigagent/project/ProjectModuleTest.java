@@ -82,7 +82,7 @@ public final class ProjectModuleTest {
     }
 
     @Test
-    void aNativeSaveThatThrowsAfterDispatchEndsItsJob() throws IOException {
+    void aNativeSaveThatThrowsAfterDispatchKeepsHoldAckable() throws IOException {
         Sim sim = new Sim();
         sim.throwAfter = true;
         HostOperation op = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
@@ -92,14 +92,92 @@ public final class ProjectModuleTest {
                 "saveAs:t:1",
                 result.getAsJsonObject("job").get("id").getAsString(),
                 "the unknown result names its job");
-        assertTrue(sim.holds().isEmpty(), "the failed job holds nothing");
+        assertEquals(1, sim.holds().size());
+        assertTrue(sim.holds().get(0).ackable);
+        assertRpcError("busy", sim.call("project.save", 5000));
         JsonObject job = sim.job("saveAs:t:1");
         assertEquals("unknown", job.get("outcome").getAsString());
         assertEquals("job_failed", job.get("reason").getAsString());
+        sim.fixture.services.holds.ack("project.saveAs");
+        assertTrue(sim.holds().isEmpty());
         sim.throwAfter = false;
         sim.openProject("Other");
         HostOperation save = sim.call("project.save", 5000);
         assertFalse(save.result.isCompletedExceptionally(), "project.save is admitted again");
+
+        Sim lateCallback = new Sim();
+        lateCallback.throwAfter = true;
+        HostOperation failed = lateCallback.start(lateCallback.root.resolve("Late/Late.bwproject"), false);
+        lateCallback.drain();
+        assertUnknown("job_failed", failed);
+        assertEquals(1, lateCallback.holds().size());
+        lateCallback.late.completed();
+        assertTrue(lateCallback.holds().isEmpty());
+        assertEquals("job_failed", lateCallback.job("saveAs:t:1").get("reason").getAsString());
+        lateCallback.late.failed("late failure", false);
+        assertTrue(lateCallback.holds().isEmpty());
+    }
+
+    @Test
+    void completedSaveStaysAppliedAfterLaterProjectEdits() throws IOException {
+        Sim sim = new Sim();
+        sim.fixture.project.child("isModified").emit(true);
+        HostOperation op = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
+        sim.drain();
+        assertOutcome("applied", op);
+        sim.fixture.project.child("isModified").emit(true);
+        sim.fixture.application.child("projectName").emit("Other");
+        JsonObject job = sim.job("saveAs:t:1");
+        assertEquals("applied", job.get("outcome").getAsString());
+        assertEquals("file_readback", job.get("verification").getAsString());
+        assertEquals("Song", job.get("projectName").getAsString());
+        assertFalse(job.get("projectModified").getAsBoolean());
+
+        Sim late = new Sim();
+        late.silent = true;
+        HostOperation running = late.start(late.root.resolve("Late/Late.bwproject"), false, 150);
+        late.drainUntil(running);
+        assertRunning(running);
+        Path folder = Files.createDirectories(late.root.resolve("Late"));
+        Files.createFile(folder.resolve(ProjectSaveAsPlan.MARKER));
+        Files.write(folder.resolve("Late.bwproject"), new byte[] {42});
+        late.fixture.project.child("isModified").emit(false);
+        late.fixture.application.child("projectName").emit("Late");
+        late.late.completed();
+        assertEquals("applied", late.job("saveAs:t:1").get("outcome").getAsString());
+        late.fixture.project.child("isModified").emit(true);
+        assertEquals("applied", late.job("saveAs:t:1").get("outcome").getAsString());
+    }
+
+    @Test
+    void previousJobRemainsQueryableWhileNextSavePlans() throws IOException {
+        Sim sim = new Sim();
+        sim.fixture.project.child("isModified").emit(true);
+        HostOperation first = sim.start(sim.root.resolve("First/First.bwproject"), false);
+        sim.drain();
+        assertOutcome("applied", first);
+
+        HostOperation second = sim.start(sim.root.resolve("Second/Second.bwproject"), false);
+        sim.fixture.next();
+        assertEquals(1, sim.document.size());
+        assertEquals(1, sim.holds().size());
+        JsonObject firstId = new JsonObject();
+        firstId.addProperty("id", "saveAs:t:1");
+        HostOperation queryFirst = sim.fixture.submit(sim.jobs, "jobs.get", firstId);
+        sim.fixture.next();
+        assertEquals("applied", queryFirst.result.join().get("outcome").getAsString());
+        JsonObject secondId = new JsonObject();
+        secondId.addProperty("id", "saveAs:t:2");
+        HostOperation querySecond = sim.fixture.submit(sim.jobs, "jobs.get", secondId);
+        sim.fixture.next();
+        assertUnknown("not_observed", querySecond);
+        HostOperation concurrent = sim.start(sim.root.resolve("Third/Third.bwproject"), false);
+        sim.fixture.next();
+        assertRpcError("busy", concurrent);
+
+        sim.drain();
+        assertOutcome("applied", second);
+        assertEquals("applied", sim.job("saveAs:t:2").get("outcome").getAsString());
     }
 
     @Test
@@ -410,9 +488,9 @@ public final class ProjectModuleTest {
                 "written in place");
         assertTrue(Files.exists(sim.externals.get(0)), "the original stays");
         Path moved = Files.move(folder, folder.resolveSibling("Moved"));
-        assertTrue(
-                sim.job("saveAs:t:1").get("copied").isJsonNull(),
-                "a folder that cannot be listed reads null, not an error");
+        JsonObject latched = sim.job("saveAs:t:1");
+        assertEquals("applied", latched.get("outcome").getAsString());
+        assertEquals(expectedCopied, latched.get("copied").toString());
         Files.move(moved, folder);
         JsonObject job = sim.job("saveAs:t:1");
         assertTrue(
@@ -420,6 +498,16 @@ public final class ProjectModuleTest {
                         && job.get("outcome").getAsString().equals("applied")
                         && job.get("copied").getAsJsonArray().size() == 1,
                 "jobs.get follows a collect like a save-as");
+        Sim unreadable = new Sim();
+        Path unreadableFolder = unreadable.openProject("Unreadable");
+        unreadable.silent = true;
+        assertRunning(unreadable.collect("{\"external\":true}"));
+        Path movedUnreadable = Files.move(unreadableFolder, unreadableFolder.resolveSibling("MovedUnreadable"));
+        unreadable.late.completed();
+        assertTrue(
+                unreadable.job("saveAs:t:1").get("copied").isJsonNull(),
+                "a folder that cannot be listed reads null, not an error");
+        Files.move(movedUnreadable, unreadableFolder);
         Sim packagedOnly = new Sim();
         packagedOnly.openProject("Kit");
         JsonObject packaged = assertOutcome("applied", packagedOnly.collect("{\"packaged\":true}"));
@@ -889,7 +977,10 @@ public final class ProjectModuleTest {
                     collected = new boolean[] {external, packaged};
                     dispatches++;
                     dispatched = path;
-                    if (throwAfter) throw new IllegalStateException("simulated native save threw");
+                    if (throwAfter) {
+                        late = done;
+                        throw new IllegalStateException("simulated native save threw");
+                    }
                     if (refusal != null) {
                         done.failed(refusal, true);
                         return;

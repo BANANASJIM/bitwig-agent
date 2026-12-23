@@ -293,4 +293,53 @@ public final class DialogsTest {
         assertEquals("unknown", postedResult.get("outcome").getAsString());
         assertEquals(FakeDialogs.TEMPO.json(), postedResult.get("dialog"));
     }
+
+    @Test
+    void annotateFallbackDeliversUnknownOnceWhenDocumentThreadDropsRunnable() {
+        List<Runnable> dropped = new ArrayList<>();
+        Dialogs stalled = f.services.dialogs(new Dialogs.Access() {
+            @Override
+            public void execute(Runnable work) {
+                dropped.add(work);
+            }
+
+            @Override
+            public Dialogs.Dialog open() {
+                return FakeDialogs.TEMPO;
+            }
+        });
+        JsonObject unknown = new JsonObject();
+        int[] deliveries = {0};
+        long start = f.tasks.now();
+        stalled.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> deliveries[0]++);
+        assertEquals(1, dropped.size());
+        assertEquals(0, deliveries[0]);
+        assertEquals(1, f.tasks.size());
+        f.drain();
+        assertEquals(1, deliveries[0]);
+        assertEquals(
+                java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Dialogs.ANNOTATE_TIMEOUT_MS), f.tasks.now() - start);
+        assertEquals(new JsonObject(), unknown);
+        dropped.get(0).run();
+        f.drain();
+        assertEquals(1, deliveries[0]);
+        assertEquals(new JsonObject(), unknown);
+
+        HostFixture closedFixture = new HostFixture();
+        Dialogs closing = closedFixture.services.dialogs(new Dialogs.Access() {
+            @Override
+            public void execute(Runnable work) {
+                closedFixture.services.scheduler.close();
+            }
+
+            @Override
+            public Dialogs.Dialog open() {
+                return FakeDialogs.TEMPO;
+            }
+        });
+        int[] closedDeliveries = {0};
+        closing.annotate(
+                new HostOperation(closedFixture.tasks.after(5000)), new JsonObject(), () -> closedDeliveries[0]++);
+        assertEquals(1, closedDeliveries[0]);
+    }
 }

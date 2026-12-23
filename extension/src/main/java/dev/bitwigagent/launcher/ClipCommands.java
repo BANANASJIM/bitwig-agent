@@ -407,6 +407,7 @@ public final class ClipCommands {
             // Putting back runs under its own operation and deadline, so it never replaces the command's result: what
             // it could not confirm stays launcher / replaced.
             HostOperation back = new HostOperation(state.scheduler.now() + RESTORE_NANOS);
+            state.selection.handOff(back);
             back.result.whenComplete((r, e) -> {
                 state.selection.handOff(op);
                 if (!out.has("focusSideEffect")) out.addProperty("focusSideEffect", "launcher");
@@ -427,7 +428,6 @@ public final class ClipCommands {
 
     /** Puts focus and the cursor clip back under {@code back}, recording each in {@code out}; completes {@code back}. */
     private void putBack(HostOperation back, Access access, Restore restore, JsonObject out) {
-        state.selection.handOff(back);
         state.scheduler.afterNative(
                 back, access::execute, () -> refocus(access, restore, () -> state.scheduler.check(back)), refocused -> {
                     out.addProperty("focusSideEffect", refocused ? "restored" : "launcher");

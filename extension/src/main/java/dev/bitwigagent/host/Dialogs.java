@@ -65,6 +65,7 @@ public final class Dialogs {
         }
     }
 
+    static final long ANNOTATE_TIMEOUT_MS = 500;
     private static final Seen UNOBSERVED = new Seen(false, null);
 
     private final Scheduler scheduler;
@@ -110,11 +111,12 @@ public final class Dialogs {
             port.execute(() -> {
                 Seen seen = seen(port);
                 Runnable finish = () -> {
+                    if (!delivered.compareAndSet(false, true)) return;
                     try {
                         if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
                     } catch (RuntimeException | Error ignored) {
                     } finally {
-                        once.run();
+                        deliver.run();
                     }
                 };
                 try {
@@ -123,6 +125,7 @@ public final class Dialogs {
                     finish.run();
                 }
             });
+            if (!delivered.get() && !scheduler.post(once, ANNOTATE_TIMEOUT_MS)) once.run();
         } catch (RuntimeException | Error notScheduled) {
             once.run();
         }

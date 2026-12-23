@@ -1063,6 +1063,79 @@ public final class MixModuleTest {
     }
 
     @Test
+    void sendDisplaySolverFailureReturnsSendRefWithoutOtherFieldsApplied() {
+        HostFixture f = new HostFixture();
+        FakeHost send = f.tracks[0].child("sendBank").item(0);
+        FakeHost value = send.child("value");
+        FakeHost display = send.child("displayedValue");
+        value.afterWrite = () -> {
+            double v = ((Number) value.data).doubleValue();
+            display.emit(v <= 0 ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v)));
+        };
+        MixModule module = f.services.mix();
+        JsonObject sendRef = Refs.send(HostFixture.track(HostFixture.A), 0, "Reverb");
+        JsonObject request = HostFixture.json("{\"value\":{\"display\":\"20 dB\"}}");
+        request.add("target", sendRef);
+        HostOperation op = f.submit(module, "tracks.sends.set", request, f.tasks.after(5000));
+        while (!op.result.isDone()) f.next();
+        JsonObject result = op.result.join();
+        assertEquals("not_applied", result.get("outcome").getAsString());
+        assertEquals("readback_mismatch", result.get("reason").getAsString());
+        assertEquals(
+                "display_not_reachable",
+                result.getAsJsonObject("displayWrite")
+                        .getAsJsonObject("value")
+                        .get("failure")
+                        .getAsString());
+        assertEquals(sendRef, result.getAsJsonObject("ref"));
+        assertFalse(result.has("otherFieldsApplied"));
+    }
+
+    @Test
+    void tracksGetMapsSendsToReadableEffectTracksInPositionOrder() {
+        HostFixture f = new HostFixture();
+        MixModule module = f.services.mix();
+        String d = "00000000-0000-0000-0000-000000000004";
+        String e = "00000000-0000-0000-0000-000000000005";
+        f.addTrack(2, HostFixture.C, "Effect");
+        f.tracks[2].child("name").emit("Delay");
+        f.tracks[2].child("position").emit(5);
+        f.addTrack(3, d, "Effect");
+        f.tracks[3].child("name").emit("Reverb");
+        f.tracks[3].child("position").emit(2);
+        f.tracks[4].child("channelId").emit(e);
+        f.tracks[4].child("exists").emit(true);
+        f.tracks[4].child("trackType").emit("Effect");
+        f.tracks[4].child("name").emit("Chorus");
+        f.tracks[4].child("position").emit(6);
+        f.tracks[4].child("channelId").emit("00000000-0000-0000-0000-000000000006");
+        f.tracks[0].child("sendBank").child("itemCount").emit(3);
+        for (int s = 1; s <= 2; s++) {
+            FakeHost send = f.tracks[0].child("sendBank").item(s);
+            send.child("exists").emit(true);
+            send.child("name").emit("Send " + s);
+            send.child("value").emit(0.5);
+            send.child("displayedValue").emit("-12 dB");
+            send.child("isEnabled").emit(true);
+            send.child("isPreFader").emit(false);
+            send.child("sendMode").emit("AUTO");
+        }
+        JsonArray sends = f.call(module, "tracks.get", HostFixture.targeting(HostFixture.A))
+                .getAsJsonArray("sends");
+        assertEquals(Refs.track(d, "Reverb"), sends.get(0).getAsJsonObject().get("effectTrack"));
+        assertEquals(
+                Refs.track(HostFixture.C, "Delay"),
+                sends.get(1).getAsJsonObject().get("effectTrack"));
+        assertTrue(sends.get(2).getAsJsonObject().get("effectTrack").isJsonNull());
+        module.flush();
+        JsonArray afterFlush = f.call(module, "tracks.get", HostFixture.targeting(HostFixture.A))
+                .getAsJsonArray("sends");
+        assertEquals(
+                Refs.track("00000000-0000-0000-0000-000000000006", "Chorus"),
+                afterFlush.get(2).getAsJsonObject().get("effectTrack"));
+    }
+
+    @Test
     void unknownMethodsAreNotRegistered() {
         assertFalse(MixModule.METHODS.contains("tracks.create"));
         assertFalse(MixModule.METHODS.contains("tracks.meters"));
