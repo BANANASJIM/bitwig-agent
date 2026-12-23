@@ -22,6 +22,10 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.BiPredicate;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * tracks.insert, tracks.group, tracks.duplicate and tracks.delete: structure changes of the track list, each attributed
@@ -175,7 +179,16 @@ public final class TrackLifecycleModule implements HostModule {
                 default:
                     application.createEffectTrack(position);
             }
-        awaitInsertion(op, p, before, place, type);
+        attributeTrack(
+                op,
+                p,
+                before,
+                INSERTION,
+                "unique_added_track_not_observed",
+                this::capture,
+                after -> !before.groups && after.groups ? "group_appeared_during_insertion" : null,
+                (after, id) -> insertionMatches(p, before, after, id, place, type),
+                id -> insertionAttributed(op, p, before, id, type, place));
     }
 
     /**
@@ -352,7 +365,15 @@ public final class TrackLifecycleModule implements HostModule {
                         op,
                         () -> {
                             window.rememberGroupParents(reported);
-                            awaitGroup(op, p, before, ordered, parent, nativeInfo);
+                            attributeTrack(
+                                    op,
+                                    p,
+                                    before,
+                                    GROUP,
+                                    "group_membership_not_observed",
+                                    this::captureTree,
+                                    (after, id) -> groupMatches(before, after, id, ordered, parent),
+                                    found -> groupAttributed(op, p, ordered, parent, nativeInfo, found));
                         },
                         0);
             } catch (RuntimeException | Error error) {
@@ -361,52 +382,18 @@ public final class TrackLifecycleModule implements HostModule {
         });
     }
 
-    private void awaitGroup(
-            HostOperation op, JsonObject p, Creation before, List<String> ids, String parent, JsonObject nativeInfo) {
-        String[] candidate = {null};
-        scheduler.conclude(
-                op,
-                scheduler.deadlineUntil(op),
-                () -> groupStep(op, p, before, ids, parent, nativeInfo, candidate),
-                () -> unknownGroup(op, p, Reason.NOT_OBSERVED, "group_membership_not_observed"));
-    }
-
-    /** The conclusion once the group is attributed (seen on two polls in a row) or cannot be; null to keep polling. */
-    private Runnable groupStep(
-            HostOperation op,
-            JsonObject p,
-            Creation before,
-            List<String> ids,
-            String parent,
-            JsonObject nativeInfo,
-            String[] candidate) {
-        Creation after = captureTree();
-        if (after.offset != before.offset || !after.ids.containsAll(before.ids))
-            return () -> unknownGroup(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed");
-        Set<String> added = new HashSet<>(after.ids);
-        added.removeAll(before.ids);
-        if (added.size() > 1 || after.total > before.total + 1)
-            return () -> unknownGroup(op, p, Reason.SIDE_EFFECT, "ambiguous_added_tracks");
-        String found = null;
-        if (after.complete && after.tree.complete && added.size() == 1 && after.total == before.total + 1) {
-            String id = added.iterator().next();
-            TrackTree.Node group = after.tree.byId.get(id);
-            boolean ok = group != null && group.group() && Objects.equals(group.parentId, parent);
-            for (TrackTree.Node node : before.tree.nodes) {
-                if (node.master()) continue;
-                TrackTree.Node now = after.tree.byId.get(node.id);
-                ok &= now != null && Objects.equals(now.parentId, ids.contains(node.id) ? id : node.parentId);
-            }
-            for (int i = 1; ok && i < ids.size(); i++)
-                ok = after.tree.byId.get(ids.get(i - 1)).position < after.tree.byId.get(ids.get(i)).position;
-            if (ok) found = id;
+    private static boolean groupMatches(Creation before, Creation after, String id, List<String> ids, String parent) {
+        if (!after.tree.complete) return false;
+        TrackTree.Node group = after.tree.byId.get(id);
+        boolean ok = group != null && group.group() && Objects.equals(group.parentId, parent);
+        for (TrackTree.Node node : before.tree.nodes) {
+            if (node.master()) continue;
+            TrackTree.Node now = after.tree.byId.get(node.id);
+            ok &= now != null && Objects.equals(now.parentId, ids.contains(node.id) ? id : node.parentId);
         }
-        if (found != null && found.equals(candidate[0])) {
-            String group = found;
-            return () -> groupAttributed(op, p, ids, parent, nativeInfo, group);
-        }
-        candidate[0] = found;
-        return null;
+        for (int i = 1; ok && i < ids.size(); i++)
+            ok = after.tree.byId.get(ids.get(i - 1)).position < after.tree.byId.get(ids.get(i)).position;
+        return ok;
     }
 
     private void groupAttributed(
@@ -456,8 +443,57 @@ public final class TrackLifecycleModule implements HostModule {
                 });
     }
 
-    private void unknownGroup(HostOperation op, JsonObject p, Reason reason, String detail) {
-        op.result.complete(unattributed(p, reason, detail, GROUP));
+    private Runnable unknown(HostOperation op, JsonObject p, Reason reason, String detail, String hold) {
+        return () -> op.result.complete(unattributed(p, reason, detail, hold));
+    }
+
+    private void attributeTrack(
+            HostOperation op,
+            JsonObject p,
+            Creation before,
+            String hold,
+            String notObservedDetail,
+            Supplier<Creation> snapshot,
+            BiPredicate<Creation, String> matches,
+            Consumer<String> onAttributed) {
+        attributeTrack(op, p, before, hold, notObservedDetail, snapshot, null, matches, onAttributed);
+    }
+
+    private void attributeTrack(
+            HostOperation op,
+            JsonObject p,
+            Creation before,
+            String hold,
+            String notObservedDetail,
+            Supplier<Creation> snapshot,
+            Function<Creation, String> sideEffect,
+            BiPredicate<Creation, String> matches,
+            Consumer<String> onAttributed) {
+        String[] candidate = {null};
+        scheduler.conclude(
+                op,
+                scheduler.deadlineUntil(op),
+                () -> {
+                    Creation after = snapshot.get();
+                    if (after.offset != before.offset || !after.ids.containsAll(before.ids))
+                        return unknown(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed", hold);
+                    if (after.ids.size() > before.ids.size() + 1 || after.total > before.total + 1)
+                        return unknown(op, p, Reason.SIDE_EFFECT, "ambiguous_added_tracks", hold);
+                    String id = TrackFactories.added(before.ids, after.ids);
+                    String found = null;
+                    if (after.complete && after.total == before.total + 1 && id != null) {
+                        String detail = sideEffect == null ? null : sideEffect.apply(after);
+                        if (detail != null) return unknown(op, p, Reason.SIDE_EFFECT, detail, hold);
+                        if (matches.test(after, id)) found = id;
+                    }
+                    if (found != null && found.equals(candidate[0])) {
+                        String confirmed = found;
+                        return () -> onAttributed.accept(confirmed);
+                    }
+                    candidate[0] = found;
+                    return null;
+                },
+                unknown(op, p, Reason.NOT_OBSERVED, notObservedDetail, hold));
     }
 
     private JsonObject unattributed(JsonObject p, Reason reason, String detail, String hold) {
@@ -567,115 +603,67 @@ public final class TrackLifecycleModule implements HostModule {
         op.markDispatched();
         holds.place(DUPLICATE, "A prior tracks.duplicate copy remains unattributed.");
         window.at(source.slot).duplicate();
-        String[] candidate = {null};
-        scheduler.conclude(
+        attributeTrack(
                 op,
-                scheduler.deadlineUntil(op),
-                () -> duplicateStep(op, p, before, source, devices, candidate),
-                () -> op.result.complete(unattributed(p, Reason.NOT_OBSERVED, "unique_copy_not_observed", DUPLICATE)));
+                p,
+                before,
+                DUPLICATE,
+                "unique_copy_not_observed",
+                this::captureTree,
+                (after, id) -> duplicateMatches(after, id, source, devices),
+                copy -> duplicateAttributed(op, source, devices, copy));
     }
 
-    /** The conclusion once the copy is attributed (seen on two polls in a row) or cannot be; null to keep polling. */
-    private Runnable duplicateStep(
-            HostOperation op, JsonObject p, Creation before, TrackTree.Node source, int devices, String[] candidate) {
-        Creation after = captureTree();
-        if (after.offset != before.offset || !after.ids.containsAll(before.ids))
-            return () -> op.result.complete(
-                    unattributed(p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed", DUPLICATE));
-        Set<String> added = new HashSet<>(after.ids);
-        added.removeAll(before.ids);
-        if (added.size() > 1 || after.total > before.total + 1)
-            return () -> op.result.complete(unattributed(p, Reason.SIDE_EFFECT, "ambiguous_added_tracks", DUPLICATE));
-        String found = null;
-        if (after.complete && after.tree.complete && added.size() == 1) {
-            String id = added.iterator().next();
-            TrackTree.Node copy = after.tree.byId.get(id), now = after.tree.byId.get(source.id);
-            if (copy != null
-                    && now != null
-                    && source.type.equals(copy.type)
-                    && Objects.equals(source.parentId, copy.parentId)
-                    && copy.position == now.position + 1
-                    && window.devices(copy.slot).itemCount().get() == devices) found = id;
+    private boolean duplicateMatches(Creation after, String id, TrackTree.Node source, int devices) {
+        if (!after.tree.complete) return false;
+        TrackTree.Node copy = after.tree.byId.get(id), now = after.tree.byId.get(source.id);
+        return copy != null
+                && now != null
+                && source.type.equals(copy.type)
+                && Objects.equals(source.parentId, copy.parentId)
+                && copy.position == now.position + 1
+                && window.devices(copy.slot).itemCount().get() == devices;
+    }
+
+    private void duplicateAttributed(HostOperation op, TrackTree.Node source, int devices, String copy) {
+        holds.release(DUPLICATE);
+        JsonObject result = Results.outcome(Outcome.APPLIED, Verification.API_READBACK);
+        result.add("ref", trackRefs.ref(window.trackSlot(copy)));
+        result.add("source", trackRefs.ref(window.trackSlot(source.id)));
+        result.addProperty("deviceCount", devices);
+        op.result.complete(result);
+    }
+
+    private boolean insertionMatches(
+            JsonObject p, Creation before, Creation after, String id, Place place, String type) {
+        Track track = window.at(window.trackSlot(id));
+        boolean effect = type.equals("effect");
+        int oldSize;
+        Integer observed;
+        if (place.parent != null) {
+            TrackTree.Node node = after.tree.complete ? after.tree.byId.get(id) : null;
+            oldSize = before.tree.children(place.parent).size();
+            observed = node != null && place.parent.equals(node.parentId)
+                    ? after.tree.children(place.parent).indexOf(node)
+                    : null;
+        } else if (before.groups) {
+            TrackTree.Node node = after.tree.complete ? after.tree.byId.get(id) : null;
+            oldSize = before.tree.topLevelCount(effect);
+            observed = node != null && node.topLevel ? after.tree.topLevelOrdinal(node) : null;
+        } else {
+            oldSize = effect ? before.effects : before.main;
+            observed = ordinal(track, effect);
         }
-        if (found != null && found.equals(candidate[0])) {
-            String copy = found;
-            return () -> {
-                holds.release(DUPLICATE);
-                JsonObject result = Results.outcome(Outcome.APPLIED, Verification.API_READBACK);
-                result.add("ref", trackRefs.ref(window.trackSlot(copy)));
-                result.add("source", trackRefs.ref(window.trackSlot(source.id)));
-                result.addProperty("deviceCount", devices);
-                op.result.complete(result);
-            };
-        }
-        candidate[0] = found;
-        return null;
-    }
-
-    private void awaitInsertion(HostOperation op, JsonObject p, Creation before, Place place, String type) {
-        String[] candidate = {null};
-        // The whole request deadline: in a large project with the engine running, Bitwig adds the track only after
-        // about 1.5 s (6.1.10), well past one observation window. Attribution still concludes on two equal polls.
-        scheduler.conclude(
-                op,
-                scheduler.deadlineUntil(op),
-                () -> insertionStep(op, p, before, place, type, candidate),
-                () -> unknownInsertion(op, p, Reason.NOT_OBSERVED, "unique_added_track_not_observed"));
-    }
-
-    /**
-     * The conclusion once the new track is attributed (seen on two polls in a row) or cannot be; null to keep polling.
-     * A track made from a file must also carry the file's name, the evidence that the file made it.
-     */
-    private Runnable insertionStep(
-            HostOperation op, JsonObject p, Creation before, Place place, String type, String[] candidate) {
-        Creation after = capture();
-        if (after.offset != before.offset || !after.ids.containsAll(before.ids))
-            return () -> unknownInsertion(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed");
-        Set<String> added = new HashSet<>(after.ids);
-        added.removeAll(before.ids);
-        if (added.size() > 1 || after.total > before.total + 1)
-            return () -> unknownInsertion(op, p, Reason.SIDE_EFFECT, "ambiguous_added_tracks");
-        if (after.complete && after.total == before.total + 1 && added.size() == 1) {
-            String id = added.iterator().next();
-            Track track = window.at(window.trackSlot(id));
-            boolean effect = type.equals("effect");
-            if (!before.groups && after.groups)
-                return () -> unknownInsertion(op, p, Reason.SIDE_EFFECT, "group_appeared_during_insertion");
-            // Application inserts into the root group's main or effect list: in a grouped project the index counts
-            // only top-level tracks, so attribution needs the observed parent of the new track. Inside a group the
-            // index counts that group's tracks.
-            int oldSize;
-            Integer observed;
-            if (place.parent != null) {
-                TrackTree.Node node = after.tree.complete ? after.tree.byId.get(id) : null;
-                oldSize = before.tree.children(place.parent).size();
-                observed = node != null && place.parent.equals(node.parentId)
-                        ? after.tree.children(place.parent).indexOf(node)
-                        : null;
-            } else if (before.groups) {
-                TrackTree.Node node = after.tree.complete ? after.tree.byId.get(id) : null;
-                oldSize = before.tree.topLevelCount(effect);
-                observed = node != null && node.topLevel ? after.tree.topLevelOrdinal(node) : null;
-            } else {
-                oldSize = effect ? before.effects : before.main;
-                observed = ordinal(track, effect);
-            }
-            int expected = place.index == -1 ? oldSize : Math.min(place.index, oldSize);
-            boolean named = !p.has("file")
-                    || Params.stem(p.get("file").getAsString())
-                            .equals(track.name().get());
-            if (track.trackType().get().equalsIgnoreCase(type) && named && observed != null && observed == expected) {
-                if (id.equals(candidate[0])) return () -> insertionAttributed(op, p, before, id, track, type, place);
-                candidate[0] = id;
-            } else candidate[0] = null;
-        } else candidate[0] = null;
-        return null;
+        int expected = place.index == -1 ? oldSize : Math.min(place.index, oldSize);
+        boolean named = !p.has("file")
+                || Params.stem(p.get("file").getAsString()).equals(track.name().get());
+        return track.trackType().get().equalsIgnoreCase(type) && named && observed != null && observed == expected;
     }
 
     private void insertionAttributed(
-            HostOperation op, JsonObject p, Creation before, String id, Track track, String type, Place place) {
+            HostOperation op, JsonObject p, Creation before, String id, String type, Place place) {
         holds.release(INSERTION);
+        Track track = window.at(window.trackSlot(id));
         JsonObject info = new JsonObject();
         info.addProperty("identityScope", "observed_addition_not_factory_return_identity");
         info.addProperty("requestedPosition", place.index);
@@ -748,10 +736,6 @@ public final class TrackLifecycleModule implements HostModule {
         }
         out.complete &= observed;
         return out;
-    }
-
-    private void unknownInsertion(HostOperation op, JsonObject p, Reason reason, String detail) {
-        op.result.complete(unattributed(p, reason, detail, INSERTION));
     }
 
     private static final class Creation {
