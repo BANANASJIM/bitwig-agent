@@ -12,14 +12,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from remap import classfile, classmap, inventory, table
+from remap import classfile, classmap, inventory, table, typenumbers
 from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
 from tooling import sha256_of
 
 OBJECT = "java/lang/Object"
 RETURN, ALOAD_0, ILOAD_1, IRETURN, ICONST_1, ICONST_2, IADD = 0xB1, 0x2A, 0x1B, 0xAC, 0x04, 0x05, 0x60
-OPCODES = {"getfield": 0xB4, "invokevirtual": 0xB6, "invokespecial": 0xB7, "invokestatic": 0xB8}
+OPCODES = {"getstatic": 0xB2, "getfield": 0xB4, "invokevirtual": 0xB6, "invokespecial": 0xB7, "invokestatic": 0xB8}
 # tableswitch 0..1, lookupswitch {7}, wide iinc, wide iload, ifeq, goto_w: switches start at offset 0, so 3 pad bytes
 SWITCHES = (
     bytes([0xAA, 0, 0, 0])
@@ -79,6 +79,8 @@ def assemble(code: list, pool: Pool, cls, member) -> bytes:
             out += ins
         elif ins[0] == "ldc":
             out += bytes([0x12, pool.string(ins[1])])
+        elif ins[0] == "ldc_class":
+            out += bytes([0x12, pool.cls(cls(ins[1]))])
         elif ins[0] == "ldc2":
             out += bytes([0x14]) + struct.pack(">H", pool.add(("J", ins[1]), bytes([5]) + struct.pack(">q", ins[1]), 2))
         elif ins[0] == "invokeinterface":
@@ -86,7 +88,7 @@ def assemble(code: list, pool: Pool, cls, member) -> bytes:
             out += bytes([0xB9]) + struct.pack(">H", pool.ref(11, cls(owner), member(owner, name), desc)) + b"\x01\x00"
         else:
             op, owner, name, desc = ins
-            tag = 9 if op == "getfield" else 10
+            tag = 9 if op in ("getfield", "getstatic") else 10
             desc = desc if owner == OBJECT else rename_desc(desc, cls)
             out += bytes([OPCODES[op]]) + struct.pack(">H", pool.ref(tag, cls(owner), member(owner, name), desc))
     return bytes(out)
@@ -606,3 +608,96 @@ def test_inner_classes_do_not_pin_anonymous_or_obfuscated_names(tmp_path):
 
     assert cm.forward["com/acme/Plain$Helper"] == "com/acme/Plain$Helper"
     assert cm.evidence["com/acme/Plain$Helper"] == "stable-name"
+
+
+ARETURN = 0xB0
+NAMED = "(Ljava/lang/String;I)V"
+
+
+def sipush(value: int) -> bytes:
+    return bytes([0x11]) + struct.pack(">h", value)
+
+
+def described_type(descriptor: str, base: str, model: str, plain: str, number: int) -> list[Spec]:
+    """A type as 6.1.10 numbers it: the descriptor names itself and its model class, the base returns the descriptor."""
+    return [
+        Spec(
+            descriptor,
+            super="type",
+            methods=[
+                (
+                    0x1,
+                    "<init>",
+                    "()V",
+                    [ALOAD_0, ("ldc", plain), sipush(number), ("invokespecial", "type", "<init>", NAMED), RETURN],
+                ),
+                (0x1, "cl", "()Ljava/lang/Class;", [("ldc_class", model), ARETURN]),
+            ],
+            fields=[(0x19, "it", f"L{descriptor};")],
+        ),
+        Spec(
+            base,
+            methods=[(0x1, "de", f"()L{descriptor};", [("getstatic", descriptor, "it", f"L{descriptor};"), ARETURN])],
+        ),
+        Spec(model, super=base),
+    ]
+
+
+def factory(types: dict[int, tuple[str, str]]) -> list[Spec]:
+    """The same types as 6.2 numbers them: a factory switches over the numbers and asks the base for the model class."""
+    pairs = sorted(types.items())
+    size = 11 + 8 * len(pairs)  # opcode, two pad bytes, default, count and pairs, after iload_1
+    table = [struct.pack(">ii", number, size + 4 * k) for k, (number, _) in enumerate(pairs)]
+    code: list = [ILOAD_1, bytes([0xAB, 0, 0]) + struct.pack(">ii", size, len(pairs)) + b"".join(table)]
+    for _, (base, _) in pairs:
+        code += [("invokestatic", base, "cl", "()Ljava/lang/Class;"), ARETURN]
+    specs = [Spec("fa", methods=[(0x1, "by", "(I)Ljava/lang/Class;", code)])]
+    for base, model in dict.fromkeys(types.values()):
+        specs.append(Spec(base, methods=[(0x9, "cl", "()Ljava/lang/Class;", [("ldc_class", model), ARETURN])]))
+        specs.append(Spec(model, super=base))
+    return specs
+
+
+def type_jars(tmp_path, new_types: dict[int, tuple[str, str]]) -> tuple[classmap.Jar, classmap.Jar]:
+    old = [
+        Spec("type", methods=[(0x1, "<init>", NAMED, [RETURN])]),
+        *described_type("d1", "b1", "m1", "send_module", 636),
+        *described_type("d2", "b2", "m2", "note_clip_lane", 3832),
+    ]
+    jars = write_jar(tmp_path / "old.jar", old), write_jar(tmp_path / "new.jar", factory(new_types))
+    return classfile.read_jar(jars[0]), classfile.read_jar(jars[1])
+
+
+def test_type_numbers_pair_the_base_and_model_classes_of_both_forms(tmp_path):
+    old, new = type_jars(tmp_path, {636: ("x2", "y2"), 3832: ("x1", "y1"), 7: ("x3", "y3")})
+    assert typenumbers.type_numbers(old) == {636: ("b1", "m1"), 3832: ("b2", "m2")}
+    assert typenumbers.pairs(old, new) == {
+        "b1": ("x2", 636),
+        "m1": ("y2", 636),
+        "b2": ("x1", 3832),
+        "m2": ("y1", 3832),
+    }
+    cm = classmap.build(old, new)
+    assert (cm.forward["m1"], cm.evidence["m1"], cm.status("m1")) == ("y2", "type-number(636)", "exact")
+
+
+def test_a_number_or_class_that_is_not_unique_pairs_nothing(tmp_path):
+    old, new = type_jars(tmp_path, {636: ("x1", "y1"), 3832: ("x1", "y1")})
+    assert typenumbers.pairs(old, new) == {}
+    twice = {
+        **old,
+        **classfile.read_jar(write_jar(tmp_path / "more.jar", described_type("d3", "b3", "m3", "other", 636))),
+    }
+    assert set(typenumbers.type_numbers(twice)) == {3832}
+
+
+def test_int_pushes_and_switches_read_as_numbers():
+    assert [typenumbers.number(t) for t in ("02", "03", "08", "107f", "11ff00", "12 N:00013880", "2a")] == [
+        None,
+        0,
+        5,
+        127,
+        -256,
+        80000,
+        None,
+    ]

@@ -6,7 +6,7 @@
       --map map.json --report report.md [--classes classmap.json] [--notes notes.md] [--no-order]
 
 Offline: parses class files as data, never loads or runs host code. Steps: (1) whole-jar class map from stable
-names, obfuscation-invariant fingerprints and neighbour propagation; (2) bound members aligned inside their mapped
+names, type numbers, obfuscation-invariant fingerprints and neighbour propagation; (2) bound members aligned inside their mapped
 declaring class; (3) body comparison in the old name space; (4) structural checks. `--no-order` disables
 declaration-order anchoring for a control run. The bound symbols are either a name table bound on OLD.jar (its
 members carry descriptors; writes the table for NEW.jar, failing on any key not mapped exact or confident; see
