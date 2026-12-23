@@ -1419,6 +1419,50 @@ def test_dangling_modules_are_flagged_but_note_in_is_not():
     assert messages(result, "o: has connected inputs but none of its outputs")
 
 
+def test_partial_apply_on_wired_unnamed_module_has_no_unconnected_warning():
+    host = FakeGrid()
+    osc = host.add("Union", "", -5, -2)
+    env = host.add("ADSR", "", 1, -1)
+    out = host.add("Audio Out", "", 4, -1)
+    host.conns[(env, "IN")] = (osc, "OUT")
+    host.conns[(out, "IN")] = (env, "OUT")
+    spec = {"target": DEVICE, "modules": [{"name": "_Union_-5_-2", "params": {"SAW": 0.5}}]}
+    dry = apply_grid(host, spec, dryRun=True)
+    assert not messages(dry, "has no connections")
+    applied = apply_grid(host, spec)
+    assert applied["outcome"] == "applied"
+    assert not messages(applied, "has no connections")
+
+
+def test_wired_unnamed_module_triggers_cable_dependent_warnings():
+    host = FakeGrid()
+    ph = host.add("Phasor", "", 0, 0)
+    st = host.add("Steps", "", 8, 0)
+    host.conns[(st, "PHASE_IN")] = (ph, "OUT")
+    note_in = host.add("Note In", "", 0, 8)
+    osc = host.add("Sine", "", 8, 8)
+    host.conns[(osc, "GATE_IN")] = (note_in, "GATE_OUT")
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "_Steps_8_0", "params": {"DEVICE_PHASE": True}},
+            {"name": "_Sine_8_8", "params": {"RETRIGGER": False}},
+        ],
+    }
+    result = apply_grid(host, spec, dryRun=True)
+    assert [w.split(":")[0] for w in messages(result, "DEVICE_PHASE")] == ["_Steps_8_0"]
+    assert [w.split(":")[0] for w in messages(result, "RETRIGGER is off")] == ["_Sine_8_8"]
+    assert not messages(result, "has no connections")
+
+
+def test_unconnected_unnamed_module_still_warns():
+    host = FakeGrid()
+    host.add("Union", "", -5, -2)
+    spec = {"target": DEVICE, "modules": [{"name": "_Union_-5_-2", "params": {"SAW": 0.5}}]}
+    result = apply_grid(host, spec, dryRun=True)
+    assert messages(result, "_Union_-5_-2: has no connections")
+
+
 def one(module_type, params, extra=None, spec=None, **kw):
     mods = [{"name": "X", "type": module_type, "x": 0, "y": 0, "params": params}] + (extra or [])
     return apply_grid(FakeGrid(), {"target": DEVICE, "modules": mods, **(spec or {})}, **kw)

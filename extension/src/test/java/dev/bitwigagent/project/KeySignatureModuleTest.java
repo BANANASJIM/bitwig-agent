@@ -99,8 +99,48 @@ final class KeySignatureModuleTest {
     @Test
     void aChoiceOutsideBitwigsListIsRefusedBeforeWriting() {
         assertRpcError("invalid_params", run("project.key.set", "{\"root\":\"H\"}"));
+        assertRpcError("invalid_params", run("project.key.set", "{\"root\":\"H#\"}"));
+        assertRpcError("invalid_params", run("project.key.set", "{\"root\":\"\"}"));
+        assertRpcError("invalid_params", run("project.key.set", "{\"root\":\"   \"}"));
+        assertRpcError("invalid_params", run("project.key.set", "{\"root\":\"/\"}"));
         assertRpcError("invalid_params", run("project.key.set", "{\"scale\":1}"));
+        assertRpcError("invalid_params", run("project.key.set", "{\"scale\":\"Dorian\"}"));
         assertTrue(key.writes.isEmpty());
+    }
+
+    @Test
+    void setResolvesAsciiUnicodeAndEnharmonicRootNames() {
+        JsonObject fSharp = assertOutcome("applied", run("project.key.set", "{\"root\":\"F#\"}"));
+        assertEquals(6, key.root);
+        JsonObject rootField = fSharp.getAsJsonObject("fields").getAsJsonObject("root");
+        assertEquals("F#", rootField.get("requested").getAsString());
+        assertEquals("F♯/G♭", rootField.get("observed").getAsString());
+
+        assertOutcome("already_matched", run("project.key.set", "{\"root\":\"Gb\"}"));
+        assertOutcome("already_matched", run("project.key.set", "{\"root\":\"F♯\"}"));
+        assertOutcome("already_matched", run("project.key.set", "{\"root\":\"G♭\"}"));
+        assertOutcome("already_matched", run("project.key.set", "{\"root\":\"F# / Gb\"}"));
+        assertOutcome("already_matched", run("project.key.set", "{\"root\":\"f# / gb\"}"));
+        assertOutcome("already_matched", run("project.key.set", "{\"root\":\"F♯ / G♭\"}"));
+
+        assertOutcome("applied", run("project.key.set", "{\"root\":\"Bb\"}"));
+        assertEquals(10, key.root);
+        assertOutcome("applied", run("project.key.set", "{\"root\":\"C#\"}"));
+        assertEquals(1, key.root);
+        assertOutcome("applied", run("project.key.set", "{\"root\":\"f#\"}"));
+        assertEquals(6, key.root);
+
+        KeySignatureModule.Parameter spaced = new KeySignatureModule.Parameter(
+                0, List.of(new KeySignatureModule.Option(0, "C"), new KeySignatureModule.Option(6, "F♯ / G♭")));
+        for (String input : List.of("F#", "Gb", "F♯", "G♭", "f# / gb", "F♯ / G♭", "F♯/G♭")) {
+            assertEquals(6, KeySignatureModule.raw("root", spaced, new com.google.gson.JsonPrimitive(input)));
+        }
+        assertEquals(0, KeySignatureModule.raw("root", spaced, new com.google.gson.JsonPrimitive("C")));
+        assertRpcError(
+                "invalid_params",
+                () -> KeySignatureModule.raw("root", spaced, new com.google.gson.JsonPrimitive("H#")));
+        assertRpcError(
+                "invalid_params", () -> KeySignatureModule.raw("root", spaced, new com.google.gson.JsonPrimitive("")));
     }
 
     @Test

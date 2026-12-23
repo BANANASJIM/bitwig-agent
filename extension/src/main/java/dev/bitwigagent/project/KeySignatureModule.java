@@ -225,10 +225,29 @@ public final class KeySignatureModule implements HostModule {
             if (value.isString()
                     ? option.label.equalsIgnoreCase(value.getAsString())
                     : option.value == value.getAsInt()) return option.value;
+        if (value.isString() && field.equals("root")) {
+            String wanted = normalizeRoot(value.getAsString());
+            if (!wanted.isEmpty())
+                for (Option option : parameter.options) if (matchesRoot(option.label, wanted)) return option.value;
+        }
         throw Errors.notApplied(
                 Reason.INVALID_PARAMS,
                 field + " " + requested + " is not one of Bitwig's options; nothing was written.",
                 "Read the options with project.key.get.");
+    }
+
+    private static boolean matchesRoot(String optionLabel, String wanted) {
+        String normalized = normalizeRoot(optionLabel);
+        if (normalized.equals(wanted)) return true;
+        for (String part : normalized.split("/")) if (part.equals(wanted)) return true;
+        return false;
+    }
+
+    private static String normalizeRoot(String text) {
+        return text.replace('\u266F', '#')
+                .replace('\u266D', 'b')
+                .replaceAll("\\s+", "")
+                .toLowerCase(Locale.ROOT);
     }
 
     static JsonObject snapshot(State state) {
