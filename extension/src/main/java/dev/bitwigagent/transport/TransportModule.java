@@ -86,7 +86,9 @@ public final class TransportModule implements HostModule {
             "Global Record is recording into the armed tracks in armedTracks: each records what it plays and an empty"
                     + " clip wherever it plays nothing. Disarm a track that should not record with tracks.set arm=false.";
 
-    private static final ValueMatch BEATS_AND_TEMPO = ValueMatch.raw(1e-6);
+    private static final double POSITION_TOLERANCE = 1e-6;
+    private static final double POSITION_ADVANCE_SLACK_SECONDS = 0.5;
+    private static final ValueMatch BEATS_AND_TEMPO = ValueMatch.raw(POSITION_TOLERANCE);
     private static final Set<String> BEATS_AND_TEMPO_KEYS = Set.of("tempo", "position", "loopStart", "loopLength");
     /** Fields every host reports at startup; a newer field that is not (yet) observed reads null instead of blocking the rest. */
     private static final Set<String> BASE = Set.of(
@@ -287,55 +289,59 @@ public final class TransportModule implements HostModule {
         Request request = new Request(
                 op,
                 p,
+                scheduler.now(),
                 scheduler.observeUntil(op),
                 p.has("playing") && p.get("playing").getAsBoolean() && !projectState.engineActive());
         for (String key : RECORDING_FIELDS) request.before.put(key, values.get(key).value);
         request.before.put(LAUNCHER_AUTOMATION_WRITE, values.get(LAUNCHER_AUTOMATION_WRITE).value);
         boolean stopping = p.has("playing") && !p.get("playing").getAsBoolean();
+        boolean seekingBeforePlay = !stopping
+                && p.has("position")
+                && p.has("playing")
+                && p.get("playing").getAsBoolean()
+                && !Boolean.TRUE.equals(bool("playing"));
+        String staged = stopping ? "playing" : seekingBeforePlay ? "position" : null;
         try {
-            if (stopping) write(request, "playing");
+            if (staged != null) write(request, staged);
         } catch (RpcException error) {
             if (!op.dispatched()) throw error;
             finish(request, error.reason);
             return;
         }
-        if (stopping && p.size() > 1) awaitStop(request);
+        if (staged != null && p.size() > 1) awaitStage(request, staged);
         else writeRemaining(request);
     }
 
-    /** One transport.set: what was asked, what was dispatched, and whether it started playback on a silent engine. */
     private static final class Request {
         final HostOperation op;
         final JsonObject p;
         final Map<String, Long> writes = new LinkedHashMap<>();
         final Map<String, JsonElement> before = new LinkedHashMap<>();
+        final long startedAt;
         final long until;
         final boolean silentEngine;
 
-        Request(HostOperation op, JsonObject p, long until, boolean silentEngine) {
+        Request(HostOperation op, JsonObject p, long startedAt, long until, boolean silentEngine) {
             this.op = op;
             this.p = p;
+            this.startedAt = startedAt;
             this.until = until;
             this.silentEngine = silentEngine;
         }
     }
 
-    private void awaitStop(Request request) {
-        // Stop is asynchronous: dispatch order alone cannot protect a following seek.
+    private void awaitStage(Request request, String key) {
         scheduler.poll(
                 request.op,
                 request.until,
-                () -> !scheduler.expired(request.until)
-                        && verified("playing", request.p.get("playing"), request.writes.get("playing")),
+                () -> !scheduler.expired(request.until) && verified(request, key),
                 () -> writeRemaining(request),
                 () -> finish(request, null));
     }
 
     private void writeRemaining(Request request) {
         try {
-            for (String key : ORDER)
-                if (request.p.has(key)
-                        && !(key.equals("playing") && !request.p.get(key).getAsBoolean())) write(request, key);
+            for (String key : ORDER) if (request.p.has(key) && !request.writes.containsKey(key)) write(request, key);
         } catch (RpcException error) {
             if (!request.op.dispatched()) throw error;
             finish(request, error.reason);
@@ -439,18 +445,34 @@ public final class TransportModule implements HostModule {
                 request.until,
                 () -> {
                     boolean done = true;
-                    for (String key : request.p.keySet())
-                        done &= verified(key, request.p.get(key), request.writes.get(key));
+                    for (String key : request.p.keySet()) done &= verified(request, key);
                     return done;
                 },
                 done -> finish(request, null));
     }
 
-    private boolean verified(String key, JsonElement expected, Long before) {
+    private boolean verified(Request request, String key) {
+        Long before = request.writes.get(key);
         Sample actual = values.get(sampleKey(key));
         return before != null
                 && (before == -1 || actual.sequence > before)
-                && matches(key, actual.value, expectedValue(key, expected));
+                && matchesReadback(request, key, actual.value, expectedValue(key, request.p.get(key)));
+    }
+
+    private boolean matchesReadback(Request request, String key, JsonElement observed, JsonElement requested) {
+        if (matches(key, observed, requested)) return true;
+        if (!"position".equals(key) || !Boolean.TRUE.equals(bool("playing")) || !observed.isJsonPrimitive())
+            return false;
+        double actual = observed.getAsDouble();
+        double target = requested.getAsDouble();
+        return actual >= target - POSITION_TOLERANCE && actual <= target + maxPositionAdvance(request);
+    }
+
+    private double maxPositionAdvance(Request request) {
+        double bpm = values.get("tempo").value.getAsDouble();
+        if (request.p.has("tempo")) bpm = Math.max(bpm, request.p.get("tempo").getAsDouble());
+        double elapsed = Math.max(0.0, (scheduler.now() - request.startedAt) / 1e9);
+        return (bpm / 60.0) * (elapsed + POSITION_ADVANCE_SLACK_SECONDS);
     }
 
     private static String sampleKey(String key) {
@@ -486,7 +508,7 @@ public final class TransportModule implements HostModule {
             else if (actual.sequence <= before) {
                 outcome = Outcome.UNKNOWN;
                 why = Reason.NOT_OBSERVED;
-            } else if (verified(key, p.get(key), before)) outcome = Outcome.APPLIED;
+            } else if (verified(request, key)) outcome = Outcome.APPLIED;
             else {
                 outcome = Outcome.UNKNOWN;
                 why = Reason.READBACK_MISMATCH;

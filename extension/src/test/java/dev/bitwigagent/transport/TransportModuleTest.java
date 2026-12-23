@@ -903,4 +903,109 @@ public final class TransportModuleTest {
         unobserved.next();
         assertRpcError("not_ready", notReady);
     }
+
+    @Test
+    void seekIsObservedBeforeStartingPlaybackAndToleratesForwardAdvance() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        f.transport.on("setPosition", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.tasks.add(() -> f.transport.child("playPosition").emit(args[0]));
+            return null;
+        });
+        f.transport.on("play", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.transport.child("isPlaying").emit(true);
+            f.transport.child("playPosition").emit(160.125);
+            return null;
+        });
+        HostOperation op = f.submit(module, "transport.set", HostFixture.json("{\"position\":160.0,\"playing\":true}"));
+        f.next();
+        assertFalse((Boolean) f.transport.child("isPlaying").data);
+        assertEquals(1, f.transport.actions);
+        assertFalse(op.result.isDone());
+        while (!op.result.isDone()) f.next();
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("api_readback", result.get("verification").getAsString());
+        assertTrue(result.get("playing").getAsBoolean());
+        assertEquals(160.125, result.get("position").getAsDouble());
+        JsonObject fields = result.getAsJsonObject("fields");
+        assertEquals(
+                "applied", fields.getAsJsonObject("position").get("outcome").getAsString());
+        assertEquals("applied", fields.getAsJsonObject("playing").get("outcome").getAsString());
+        assertEquals(2, f.transport.actions);
+    }
+
+    @Test
+    void seekFailureBeforePlaybackDoesNotStartPlayback() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        f.transport.on("setPosition", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.transport.child("playPosition").emit(50.0);
+            return null;
+        });
+        HostOperation op = f.submit(
+                module, "transport.set", HostFixture.json("{\"position\":160.0,\"playing\":true}"), f.tasks.after(300));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) f.next();
+        JsonObject result = assertUnknown("readback_mismatch", op);
+        JsonObject fields = result.getAsJsonObject("fields");
+        assertEquals(
+                "readback_mismatch",
+                fields.getAsJsonObject("position").get("reason").getAsString());
+        assertEquals(
+                "not_reached", fields.getAsJsonObject("playing").get("reason").getAsString());
+        assertFalse((Boolean) f.transport.child("isPlaying").data);
+        assertEquals(1, f.transport.actions);
+    }
+
+    @Test
+    void seekingWhileAlreadyPlayingAcceptsForwardAdvanceAndRejectsWrongPosition() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        f.transport.child("isPlaying").emit(true);
+        f.transport.child("playPosition").emit(12.0);
+        f.transport.on("setPosition", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.transport.child("playPosition").emit(((Number) args[0]).doubleValue() + 0.25);
+            return null;
+        });
+        JsonObject applied = f.call(
+                module, "transport.set", HostFixture.json("{\"position\":160.0,\"tempo\":180.0,\"playing\":true}"));
+        assertEquals("applied", applied.get("outcome").getAsString(), applied.toString());
+        assertEquals(160.25, applied.get("position").getAsDouble());
+        JsonObject fields = applied.getAsJsonObject("fields");
+        assertEquals(
+                "applied", fields.getAsJsonObject("position").get("outcome").getAsString());
+        assertEquals(
+                "already_matched",
+                fields.getAsJsonObject("playing").get("outcome").getAsString());
+
+        f.transport.on("setPosition", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.transport.child("playPosition").emit(159.0);
+            return null;
+        });
+        HostOperation behind = f.submit(
+                module, "transport.set", HostFixture.json("{\"position\":160.0,\"playing\":true}"), f.tasks.after(300));
+        while (!behind.result.isDone() && !f.tasks.isEmpty()) f.next();
+        assertUnknown("readback_mismatch", behind);
+
+        f.transport.on("setPosition", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.transport.child("playPosition").emit(200.0);
+            return null;
+        });
+        HostOperation farAhead = f.submit(
+                module, "transport.set", HostFixture.json("{\"position\":160.0,\"playing\":true}"), f.tasks.after(300));
+        while (!farAhead.result.isDone() && !f.tasks.isEmpty()) f.next();
+        assertUnknown("readback_mismatch", farAhead);
+    }
 }

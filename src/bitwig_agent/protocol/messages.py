@@ -34,8 +34,31 @@ def _models_in(annotation: Any) -> list[type[BaseModel]]:
     return [m for arg in typing.get_args(annotation) for m in _models_in(arg)]
 
 
+_WRAPPER_RE = re.compile(r"function-(?:after|before|wrap|plain)\[[^,\[\]]+,\s*([^\[\]]+)\]")
+
+
+def _clean_text(text: str) -> str:
+    while (cleaned := _WRAPPER_RE.sub(r"\1", text)) != text:
+        text = cleaned
+    return text
+
+
+def _clean_part(part: Any) -> Any:
+    return _clean_text(part) if isinstance(part, str) else part
+
+
+def _clean_loc(loc: Sequence[Any]) -> tuple[Any, ...]:
+    return tuple(_clean_part(part) for part in loc)
+
+
+def _branch_name(part: str) -> str:
+    cleaned = _clean_text(part)
+    if cleaned.startswith("list[") and cleaned.endswith("]"):
+        return cleaned[5:-1]
+    return cleaned
+
+
 def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
-    """The model(s) found by walking `parent` (a pydantic loc minus its last key) from the tool's args."""
     models = [TOOLS[method].model]
     for part in parent:
         if isinstance(part, int):
@@ -47,24 +70,27 @@ def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
                 if part in model.model_fields
                 for m in _models_in(model.model_fields[part].annotation)
             ]
-        else:  # a union member appears in the loc by its class name
-            models = [model for model in models if model.__name__ == part] or models
+        else:
+            branch = _branch_name(str(part))
+            models = [model for model in models if branch in {model.__name__, getattr(model, "TAG", None)}] or models
     return models
 
 
 def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
-    """Accepted field names of the model(s) found by walking `parent` from the tool's args."""
     models = _models_at(method, parent)
     return list(dict.fromkeys(name for model in models for name in model.model_fields if name != "timeoutMs"))
 
 
 def _path(loc: tuple[Any, ...]) -> str:
-    return "".join(f"[{p}]" if isinstance(p, int) else (f".{p}" if i else str(p)) for i, p in enumerate(loc))
+    return "".join(
+        f"[{p}]" if isinstance(p, int) else (f".{p}" if i else str(p)) for i, p in enumerate(_clean_loc(loc))
+    )
 
 
 def _suggest(key: str, fields: list[str]) -> list[str]:
-    close = difflib.get_close_matches(key, fields, n=1, cutoff=0.5)
-    return close or [name for name in fields if key.lower() in name.lower()][:1]
+    candidates = [name for name in fields if name != key]
+    close = difflib.get_close_matches(key, candidates, n=1, cutoff=0.5)
+    return close or [name for name in candidates if key.lower() in name.lower()][:1]
 
 
 def unknown_arguments_message(method: str, keys: Sequence[str | tuple[Any, ...]]) -> str:
@@ -95,8 +121,7 @@ def unknown_arguments_message(method: str, keys: Sequence[str | tuple[Any, ...]]
 
 
 def _problem(method: str, error: Any) -> str:
-    """One validation error; a validator's message that names its own field (range.end ...) stands alone."""
-    loc, text = tuple(error["loc"]), str(error["msg"]).removeprefix("Value error, ")
+    loc, text = _clean_loc(error["loc"]), str(error["msg"]).removeprefix("Value error, ")
     if error.get("type") == "value_error" and loc and text.startswith(f"{loc[0]}."):
         return text
     return f"{_path(loc) or method}: {error['msg']}"

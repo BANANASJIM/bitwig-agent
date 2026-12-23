@@ -254,3 +254,61 @@ def test_launcher_clip_methods_give_a_clear_hint_for_an_arranger_clip_ref(method
     assert isinstance(refused_start, Error)
     assert all(part in refused_start.error["message"] for part in expected)
     assert "did you mean" not in refused_start.error["message"]
+
+
+def test_union_validation_errors_strip_pydantic_wrappers_and_never_suggest_self():
+    preset_item = {"insert": {"kind": "file", "path": "/presets/Pad.bwpreset"}}
+
+    bad_note_key = prepare(
+        "presets.audition",
+        {"items": [preset_item], "phrase": [{"start": 0, "pitch": 60, "velocity": 100, "duration": 1}]},
+    )
+    assert isinstance(bad_note_key, Error)
+    message = bad_note_key.error["message"]
+    assert "function-after[" not in message
+    assert "did you mean start?" not in message
+    assert "phrase.list[ClipNote][0].start" in message
+    assert "phrase.list[ClipNote][0].beat" in message
+    accepted = message.split("Accepted at phrase.list[ClipNote][]: ")[1].split(";")[0]
+    assert "beat" in accepted
+    assert "start" not in accepted
+
+    bad_note_value = prepare(
+        "presets.audition",
+        {"items": [preset_item], "phrase": [{"beat": -1, "pitch": 60, "velocity": 100, "duration": 1}]},
+    )
+    assert isinstance(bad_note_value, Error)
+    value_message = bad_note_value.error["message"]
+    assert "function-after[" not in value_message
+    assert "did you mean" not in value_message
+    assert "phrase.list[ClipNote][0].beat" in value_message
+
+    both_item = prepare(
+        "presets.audition",
+        {
+            "items": [
+                {
+                    **preset_item,
+                    "track": {"kind": "track", "id": "11111111-1111-1111-1111-111111111111", "name": "Bass"},
+                }
+            ]
+        },
+    )
+    assert isinstance(both_item, Error)
+    both_message = both_item.error["message"]
+    assert "function-after[" not in both_message
+    assert "did you mean insert?" not in both_message
+    assert "items[0].AuditionItem" in both_message
+    assert "items[0].AuditionTrackItem.insert" in both_message
+
+    track_param = {
+        "kind": "parameter",
+        "owner": {"kind": "track", "id": "11111111-1111-1111-1111-111111111111", "name": "Bass"},
+        "id": "volume",
+        "name": "Volume",
+    }
+    extra_param_name = prepare("automation.points.set", {"target": track_param, "points": []})
+    assert isinstance(extra_param_name, Error)
+    param_message = extra_param_name.error["message"]
+    assert "did you mean name?" not in param_message
+    assert "Accepted at target.parameter:track: kind, owner, id" in param_message
