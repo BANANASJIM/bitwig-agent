@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import json
 import keyword
 import weakref
 from collections.abc import Callable, Coroutine, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-from bitwig_agent.core import jobs, views
+from bitwig_agent.core import jobs, text_views, views
 from bitwig_agent.core.invoke import (
     BridgeClient,
     BridgeError,
@@ -200,6 +201,10 @@ def ref_of(
     if not isinstance(ref, Mapping):
         raise LookupError(f"Row named {name!r} carries no ref.")
     return dict(ref)
+
+
+def song_intent(view: Mapping[str, Any]) -> dict[str, Any]:
+    return cast(dict[str, Any], json.loads(text_views.render("song.view", "intent", dict(view))))
 
 
 Dispatch = Callable[[str, Mapping[str, Any] | None, dict[str, Any]], Any]
@@ -514,5 +519,6 @@ __all__ = [
     "connect",
     "find_one",
     "ref_of",
+    "song_intent",
     "validate_batch",
 ]

@@ -65,7 +65,12 @@ class _OutcomeError(Exception):
 
     def __init__(self, result: dict[str, Any]):
         self.result = result
-        super().__init__(str(result.get("message") or result.get("reason") or self._default_message))
+        super().__init__(self._format_message())
+
+    def _format_message(self) -> str:
+        reason, message = self.reason, self.message
+        text = f"{reason}: {message}" if reason and message else (message or reason or self._default_message)
+        return f"{text} (next: {self.next})" if self.next else text
 
     @property
     def reason(self) -> str | None:

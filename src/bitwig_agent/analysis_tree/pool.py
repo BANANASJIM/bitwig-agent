@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import multiprocessing
 import os
+import sys
 from collections.abc import AsyncGenerator, Callable, Mapping
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 NICE = 10
@@ -30,6 +32,16 @@ def _consume(task: asyncio.Task[Any]) -> None:
         task.exception()
 
 
+def can_spawn(start_method: str = "spawn") -> bool:
+    if start_method not in ("spawn", "forkserver"):
+        return True
+    main = sys.modules.get("__main__")
+    main_file = getattr(main, "__file__", None)
+    if not isinstance(main_file, str) or not main_file or main_file.startswith("<"):
+        return False
+    return Path(main_file).is_file()
+
+
 async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]) -> AsyncGenerator[tuple[str, Any]]:
     """(key, fn(*args)) of each task as it finishes; one task or one usable CPU runs in this process."""
     workers = min(len(tasks), usable_cpus())
@@ -38,8 +50,11 @@ async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]
             yield key, await asyncio.to_thread(fn, *args)
         return
     loop = asyncio.get_running_loop()
-    pool = ProcessPoolExecutor(
-        max_workers=workers, mp_context=multiprocessing.get_context("spawn"), initializer=initialize_worker
+    ctx = multiprocessing.get_context("spawn")
+    pool: ProcessPoolExecutor | ThreadPoolExecutor = (
+        ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=initialize_worker)
+        if can_spawn(ctx.get_start_method())
+        else ThreadPoolExecutor(max_workers=workers)
     )
 
     async def run(key: str, args: tuple[Any, ...]) -> tuple[str, Any]:

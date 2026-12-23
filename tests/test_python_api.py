@@ -23,6 +23,7 @@ from bitwig_agent import (
     connect,
     find_one,
     ref_of,
+    song_intent,
     validate_batch,
 )
 from bitwig_agent.client import BridgeClient
@@ -83,20 +84,33 @@ def _attr(obj: Any, name: str) -> Any:
     return getattr(obj, name)
 
 
-def test_top_level_exports_and_unknown_attr():
-    for name in (
+def test_top_level_exports_and_unknown_attr(monkeypatch):
+    expected_exports = (
         "AsyncBitwig",
         "Bitwig",
         "BridgeError",
         "NotApplied",
         "RunningJob",
         "UnknownOutcome",
+        "__version__",
         "connect",
         "find_one",
         "ref_of",
+        "song_intent",
         "validate_batch",
-    ):
+    )
+    listed = dir(bitwig_agent)
+    for name in expected_exports:
         assert hasattr(bitwig_agent, name)
+        assert name in listed
+    assert isinstance(bitwig_agent.__version__, str)
+    assert bitwig_agent.__version__
+    monkeypatch.setattr(
+        bitwig_agent.metadata,
+        "version",
+        lambda _: (_ for _ in ()).throw(bitwig_agent.metadata.PackageNotFoundError("bitwig-agent")),
+    )
+    assert bitwig_agent.__version__ == "unknown"
     with pytest.raises(AttributeError):
         _attr(bitwig_agent, "not_a_real_export")
 
@@ -131,17 +145,51 @@ def test_error_properties_and_disjoint_outcome_exceptions():
     assert na.message == "Held"
     assert na.next == "status"
     assert na.entries == []
+    assert str(na) == "busy: Held (next: status)"
     assert not isinstance(na, BridgeError)
     assert not isinstance(na, UnknownOutcome)
-    assert pickle.loads(pickle.dumps(na)).result == na.result
+    restored_na = pickle.loads(pickle.dumps(na))
+    assert restored_na.result == na.result
+    assert str(restored_na) == str(na)
 
     unk = UnknownOutcome({"outcome": "unknown", "reason": "deadline", "message": "Late", "next": "transport.get"})
     assert unk.reason == "deadline"
     assert unk.message == "Late"
     assert unk.next == "transport.get"
+    assert str(unk) == "deadline: Late (next: transport.get)"
     assert not isinstance(unk, BridgeError)
     assert not isinstance(unk, NotApplied)
-    assert pickle.loads(pickle.dumps(unk)).result == unk.result
+    restored_unk = pickle.loads(pickle.dumps(unk))
+    assert restored_unk.result == unk.result
+    assert str(restored_unk) == str(unk)
+
+    assert str(UnknownOutcome({"outcome": "unknown", "reason": "not_observed", "next": "tracks.get"})) == (
+        "not_observed (next: tracks.get)"
+    )
+    assert str(NotApplied({"outcome": "not_applied", "reason": "busy", "message": "Busy"})) == "busy: Busy"
+    assert str(UnknownOutcome({"outcome": "unknown", "message": "Only message"})) == "Only message"
+    assert str(UnknownOutcome({"outcome": "unknown"})) == "unknown"
+    assert str(NotApplied({"outcome": "not_applied"})) == "not_applied"
+
+
+def test_song_intent_helper_exports_valid_intent():
+    sample_view = {
+        "level": 0,
+        "song": {
+            "bpm": 128.0,
+            "timeSignature": "4/4",
+            "originBeat": 0.0,
+            "bars": 8.0,
+            "key": {"declared": {"root": "A♯ / B♭", "scale": "Major", "spec": "Bb:ionian"}},
+        },
+        "sections": [{"name": "verse", "startBar": 1, "bars": 4, "marker": {"kind": "marker", "index": 0}}],
+        "tracks": [{"name": "Lead", "type": "Instrument", "ref": EXAMPLE_TRACK}],
+    }
+    doc = song_intent(sample_view)
+    assert doc["intent"] == 1
+    assert doc["song"] == {"bpm": 128.0, "timeSignature": "4/4", "key": "Bb:ionian", "bars": 8}
+    assert doc["sections"] == [{"name": "verse", "bars": "1-4"}]
+    assert doc["tracks"] == {"Lead": {"kind": "instrument"}}
 
 
 def test_running_job_properties():

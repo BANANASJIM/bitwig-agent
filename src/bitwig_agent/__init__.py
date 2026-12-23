@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from importlib import metadata
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -14,8 +15,11 @@ if TYPE_CHECKING:
         connect,
         find_one,
         ref_of,
+        song_intent,
         validate_batch,
     )
+
+    __version__: str
 
 __all__ = [
     "AsyncBitwig",
@@ -24,9 +28,11 @@ __all__ = [
     "NotApplied",
     "RunningJob",
     "UnknownOutcome",
+    "__version__",
     "connect",
     "find_one",
     "ref_of",
+    "song_intent",
     "validate_batch",
 ]
 
@@ -40,12 +46,26 @@ _EXPORTS = {
     "connect": "bitwig_agent.frontends.python",
     "find_one": "bitwig_agent.frontends.python",
     "ref_of": "bitwig_agent.frontends.python",
+    "song_intent": "bitwig_agent.frontends.python",
     "validate_batch": "bitwig_agent.frontends.python",
 }
 
 
+def _package_version() -> str:
+    try:
+        return metadata.version("bitwig-agent")
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
 def __getattr__(name: str) -> Any:
+    if name == "__version__":
+        return _package_version()
     module_name = _EXPORTS.get(name)
     if module_name is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(importlib.import_module(module_name), name)
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

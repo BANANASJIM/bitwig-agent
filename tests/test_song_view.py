@@ -431,3 +431,28 @@ def test_l1_grid_line_disambiguates_multi_word_tracks_and_quotes_delimiters():
     assert quoted_pair == '9 | outro | C-major triad (I) | "\\"A", "B\\"" | 1.50'
     assert single_comma == '9 | outro | C-major triad (I) | "A, B" | 1.50'
     assert quoted_pair != single_comma
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        ("C♯ / D♭", "Db", 1),
+        ("D♯ / E♭", "Eb", 3),
+        ("F♯ / G♭", "Gb", 6),
+        ("G♯ / A♭", "Ab", 8),
+        ("A♯ / B♭", "Bb", 10),
+    ],
+)
+@pytest.mark.parametrize("scale_info", [("Major", "major", "ionian"), ("Minor", "minor", "aeolian")])
+def test_declared_key_normalizes_bitwig_unicode_black_key_labels(root, scale_info):
+    label, canonical, pc = root
+    scale, scale_name, mode = scale_info
+    host = SongHost()
+    host.key = {"root": {"value": pc, "label": label}, "scale": {"label": scale}, "scaleName": scale_name}
+    _, out = run(host, level=0)
+    assert out["song"]["key"]["declared"] == {
+        "root": label,
+        "scale": scale,
+        "scaleName": scale_name,
+        "spec": f"{canonical}:{mode}",
+    }

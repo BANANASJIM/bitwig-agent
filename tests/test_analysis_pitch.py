@@ -40,3 +40,31 @@ def test_a_project_key_spec_is_an_audio_key(pcs, expected):
     assert row["spec"] == expected
     assert "-" not in row["tonic"] + row["name"] + "".join(row["candidates"])
     assert parse_key(row["spec"]) == pitch.parse_key(expected)
+
+
+BLACK_KEY_LABELS = [
+    ("C♯ / D♭", "Db", 1),
+    ("D♯ / E♭", "Eb", 3),
+    ("F♯ / G♭", "Gb", 6),
+    ("G♯ / A♭", "Ab", 8),
+    ("A♯ / B♭", "Bb", 10),
+]
+
+
+@pytest.mark.parametrize(("label", "canonical", "pc"), BLACK_KEY_LABELS)
+def test_unicode_enharmonic_labels_normalize_and_parse(label, canonical, pc):
+    assert pitch.normalize(label) == canonical
+    assert pitch.pitch_class(label) == pc
+    assert pitch.key_spec(label, "Major") == f"{canonical}:ionian"
+    assert pitch.key_spec(label, "Minor") == f"{canonical}:aeolian"
+    assert pitch.key_spec(label, "Harmonic Minor") == f"{canonical}:harmonic_minor"
+    assert pitch.parse_key(f"{label}:Major") == (pc, "ionian")
+    assert pitch.parse_key(f"{label}:Minor") == (pc, "aeolian")
+
+
+def test_single_unicode_accidentals_and_invalid_slash_pairs():
+    assert [pitch.normalize(n) for n in ("A♯", "B♭", "f♯", "g♭")] == ["A#", "Bb", "F#", "Gb"]
+    assert pitch.pitch_class("A♯") == pitch.pitch_class("B♭") == 10
+    for bad in ("C♯ / D", "A♯ / B♭ / C", "H♯ / I♭"):
+        with pytest.raises(ValueError, match="not a pitch name"):
+            pitch.pitch_class(bad)

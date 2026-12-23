@@ -4,8 +4,10 @@ import asyncio
 import gc
 import os
 import pickle
+import subprocess
 import sys
 import time
+import types
 
 import numpy as np
 import pytest
@@ -151,3 +153,60 @@ def test_usable_cpus_falls_back_to_the_cpu_count_where_there_is_no_affinity(monk
     monkeypatch.delattr(os, "sched_getaffinity", raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 6)
     assert pool.usable_cpus() == 6
+
+
+@pytest.mark.parametrize("main_file", [None, "", "<stdin>", "<string>", "/nonexistent/script.py"])
+@pytest.mark.parametrize("start_method", ["spawn", "forkserver"])
+def test_can_spawn_rejects_missing_or_non_file_main_under_spawn_and_forkserver(monkeypatch, main_file, start_method):
+    fake_main = types.ModuleType("__main__")
+    if main_file is not None:
+        fake_main.__file__ = main_file
+    monkeypatch.setitem(sys.modules, "__main__", fake_main)
+    assert pool.can_spawn(start_method) is False
+    assert pool.can_spawn("fork") is True
+
+
+def test_can_spawn_allows_existing_script_file(monkeypatch, tmp_path):
+    script = tmp_path / "run.py"
+    script.write_text("", encoding="utf-8")
+    fake_main = types.ModuleType("__main__")
+    fake_main.__file__ = str(script)
+    monkeypatch.setitem(sys.modules, "__main__", fake_main)
+    assert pool.can_spawn("spawn") is True
+
+
+@pytest.mark.usefixtures("two_cpus")
+@pytest.mark.parametrize("main_file", [None, "<stdin>", "<string>"])
+def test_spawn_without_file_falls_back_to_thread_pool_without_spawning(monkeypatch, main_file):
+    fake_main = types.ModuleType("__main__")
+    if main_file is not None:
+        fake_main.__file__ = main_file
+    monkeypatch.setitem(sys.modules, "__main__", fake_main)
+    monkeypatch.setattr(
+        pool,
+        "ProcessPoolExecutor",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("ProcessPoolExecutor must not be called")),
+    )
+    assert asyncio.run(collect(os.getpid, {"a": (), "b": ()})) == {"a": os.getpid(), "b": os.getpid()}
+
+
+@pytest.mark.parametrize("mode", ["stdin", "dash_c"])
+def test_completed_runs_from_stdin_and_dash_c_without_broken_process_pool(mode):
+    snippet = (
+        "import asyncio, os\n"
+        "from bitwig_agent.analysis_tree import pool\n"
+        "pool.usable_cpus = lambda: 2\n"
+        "async def run():\n"
+        "    return {k: v async for k, v in pool.completed(os.getpid, {'a': (), 'b': ()})}\n"
+        "res = asyncio.run(run())\n"
+        "assert res == {'a': os.getpid(), 'b': os.getpid()}, res\n"
+    )
+    cmd = [sys.executable, "-"] if mode == "stdin" else [sys.executable, "-c", snippet]
+    proc = subprocess.run(
+        cmd,
+        input=snippet if mode == "stdin" else None,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

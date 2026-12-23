@@ -181,7 +181,8 @@ def test_a_duplicate_that_ends_unknown_is_a_leftover_never_retried_and_stops_the
     assert result["outcome"] == "unknown"
     assert [r["outcome"] for r in result["items"]] == ["not_applied", "unknown", "not_applied"]
     assert result["cleanup"]["leftovers"] == [
-        {"item": 1, "step": "tracks.duplicate", "reason": "not_observed", "next": "tracks.list"}
+        {"item": 1, "step": "tracks.duplicate", "reason": "not_observed", "next": "tracks.list"},
+        {"track": result["tracks"][0], "reason": "not_observed", "next": "tracks.list"},
     ]
     assert host.exports == []
     assert host.methods().count("tracks.duplicate") == 1

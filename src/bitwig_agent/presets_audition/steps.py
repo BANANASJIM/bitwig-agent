@@ -126,10 +126,15 @@ def answered(
         row.update(not_applied(reason_of(result), message_of(result), step=method))
         return Rejected(method, reason_of(result), message_of(result))
     row.update(outcome=Outcome.UNKNOWN.value, reason=reason_of(result), message=message_of(result))
-    if "track" not in row:
-        cleanup_state(manifest)["leftovers"].append(
-            {"item": row["index"], "step": method, "reason": "not_observed", "next": "tracks.list"}
-        )
+    entry: dict[str, Any] = {
+        "item": row["index"],
+        "step": method,
+        "reason": reason_of(result),
+        "next": "tracks.list",
+    }
+    if "track" in row:
+        entry["track"] = row["track"]
+    cleanup_state(manifest)["leftovers"].append(entry)
     return Unfinished(method, result)
 
 
@@ -387,6 +392,16 @@ def unresolved(manifest: Manifest) -> list[dict[str, Any]]:
     return [*state["unknown"], *state["refused"], *state["leftovers"]]
 
 
+def record_leftovers(manifest: Manifest, reason: str) -> None:
+    state = cleanup_state(manifest)
+    known = {r["id"] for r in state["deleted"]} | {e["track"]["id"] for e in unresolved(manifest) if "track" in e}
+    for row in manifest.rows:
+        track = row.get("track")
+        if track is not None and track["id"] not in known:
+            state["leftovers"].append({"track": track, "reason": reason, "next": "tracks.list"})
+            known.add(track["id"])
+
+
 def settle_pending(manifest: Manifest) -> bool:
     """A stored run's writes whose outcome was never seen (the client died between dispatch and answer): each is
     unknown, listed as a leftover to inspect, and never done again. True when there was one."""
@@ -395,9 +410,15 @@ def settle_pending(manifest: Manifest) -> bool:
     for row in manifest.rows:
         if "pending" in row:
             found = True
-            state["leftovers"].append(
-                {"item": row["index"], "step": row.pop("pending"), "reason": "not_observed", "next": "tracks.list"}
-            )
+            entry: dict[str, Any] = {
+                "item": row["index"],
+                "step": row.pop("pending"),
+                "reason": "not_observed",
+                "next": "tracks.list",
+            }
+            if "track" in row:
+                entry["track"] = row["track"]
+            state["leftovers"].append(entry)
             row.update(
                 outcome="unknown", reason="not_observed", message="The write was dispatched; its result was never seen."
             )
