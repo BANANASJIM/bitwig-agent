@@ -16,7 +16,7 @@ public final class DisplaySolverTest {
 
     private static final double TICK_COUNT = HostLimits.RESOLUTION - 1;
 
-    private static final class MockPort implements DisplaySolver.Port {
+    private static class MockPort implements DisplaySolver.Port {
         private final boolean nativePort;
         private final DoubleFunction<String> formatter;
         double value;
@@ -161,7 +161,8 @@ public final class DisplaySolverTest {
             assertFalse(result.ok);
             assertEquals("display_not_reachable", result.failure);
             assertEquals(Reason.READBACK_MISMATCH, result.reason);
-            assertEquals(0.0, result.normalized, 1e-12);
+            if (nativePort) assertEquals(0.0, result.normalized, 1e-12);
+            else assertTrue(result.normalized >= 0.0 && result.normalized < 0.001);
             assertEquals("31.6 ms", result.observedDisplay);
             assertTrue(result.restored);
             assertEquals(nativePort ? 0.5 : Math.round(0.5 * TICK_COUNT) / TICK_COUNT, port.value, 1e-12);
@@ -260,5 +261,43 @@ public final class DisplaySolverTest {
         assertEquals("50.0 %", drifted.observedDisplay);
         assertEquals(0.5, drifted.normalized, 1e-12);
         assertTrue(drifted.restored);
+    }
+
+    @Test
+    void offRegionBudgetExhaustionReportsNearestFiniteProbe() {
+        double boundary = 0.123456789;
+        DoubleFunction<String> withOff = v -> v < boundary ? "Off" : msRange((v - boundary) / (1.0 - boundary));
+        MockPort port = new MockPort(true, 0.5, withOff);
+        DisplaySolver.Result result = solveQuantity(port, "22 ms");
+        assertFalse(result.ok);
+        assertEquals("display_not_reachable", result.failure);
+        assertEquals("31.6 ms", result.observedDisplay);
+        assertTrue(result.normalized >= boundary);
+        assertTrue(result.restored);
+    }
+
+    @Test
+    void staleDisplayOnEndpointDoesNotOverwriteConfirmedNearestProbe() {
+        DoubleFunction<String> withOff = v -> v < 0.05 ? "Off" : msRange((v - 0.05) / 0.95);
+        MockPort port = new MockPort(false, 0.5, withOff) {
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = Math.round(normalized * TICK_COUNT) / TICK_COUNT;
+                valueSeq++;
+                if (value == 0.0) return;
+                String next = withOff.apply(value);
+                if (!next.equals(shown)) {
+                    shown = next;
+                    displaySeq++;
+                }
+            }
+        };
+        DisplaySolver.Result result = solveQuantity(port, "22 ms");
+        assertFalse(result.ok);
+        assertEquals("display_not_reachable", result.failure);
+        assertEquals("31.6 ms", result.observedDisplay);
+        assertTrue(result.normalized >= 0.05);
+        assertTrue(result.restored);
     }
 }

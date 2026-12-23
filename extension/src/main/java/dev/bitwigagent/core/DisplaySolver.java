@@ -298,7 +298,7 @@ public final class DisplaySolver {
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);
-        if (!Double.isNaN(number)) {
+        if (fresh && !Double.isNaN(number)) {
             double diff = Math.abs(number - target);
             if (diff < bestDiff || (diff == bestDiff && atEnd(result.normalized) && !atEnd(bestNormalized))) {
                 bestDiff = diff;
@@ -342,7 +342,7 @@ public final class DisplaySolver {
         }
         if (Double.isNaN(number)) {
             // An end of the scale may read "Off": that is out of range, not a failure, while the target itself parses.
-            if (bottom || quantity == null || seen.isEmpty() || result.probes >= MAX_PROBES) {
+            if (bottom || quantity == null || seen.isEmpty()) {
                 fail("display_unparseable", Reason.READBACK_MISMATCH);
                 return;
             }
