@@ -124,6 +124,8 @@ public final class DisplaySolver {
 
     private double matchedAt;
     private double candidate = Double.NaN, candidateDiff = Double.MAX_VALUE;
+    private double bestNormalized = Double.NaN, bestDiff = Double.POSITIVE_INFINITY;
+    private String bestDisplay;
 
     public DisplaySolver(
             Scheduler scheduler,
@@ -296,6 +298,14 @@ public final class DisplaySolver {
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);
+        if (fresh && !Double.isNaN(number)) {
+            double diff = Math.abs(number - target);
+            if (diff < bestDiff || (diff == bestDiff && atEnd(result.normalized) && !atEnd(bestNormalized))) {
+                bestDiff = diff;
+                bestNormalized = result.normalized;
+                bestDisplay = result.observedDisplay;
+            }
+        }
         if (checkingEnd) {
             checkingEnd = false;
             if (fresh && matches(number, tol, result.normalized)) {
@@ -308,7 +318,7 @@ public final class DisplaySolver {
         }
         if (returning) {
             if (fresh && matches(number, tol, result.normalized)) accept(number, tol);
-            else fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            else notReachable();
             return;
         }
         if (endsTried) {
@@ -327,20 +337,19 @@ public final class DisplaySolver {
             else if (!Double.isNaN(candidate) && !confirming) {
                 confirming = true;
                 probe(candidate);
-            } else fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            } else notReachable();
             return;
         }
         if (Double.isNaN(number)) {
             // An end of the scale may read "Off": that is out of range, not a failure, while the target itself parses.
-            if (bottom || quantity == null || seen.isEmpty() || result.probes >= MAX_PROBES) {
+            if (bottom || quantity == null || seen.isEmpty()) {
                 fail("display_unparseable", Reason.READBACK_MISMATCH);
                 return;
             }
             if (x < 0.5) floor = Math.max(floor, x);
             else ceiling = Math.min(ceiling, x);
             narrow();
-            if (hi - lo < 2e-5) unreachable();
-            else probe((lo + hi) / 2);
+            step();
             return;
         }
         if (fresh && matches(number, tol, result.normalized)) {
@@ -355,17 +364,20 @@ public final class DisplaySolver {
             return;
         }
         if (bottom) {
-            fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            notReachable();
             return;
         }
         if (!atEnd(result.normalized)) interior = Double.isNaN(interior) ? tol : Math.min(interior, tol);
         seen.add(new double[] {x, number});
         narrow();
-        if (result.probes >= MAX_PROBES || hi - lo < 2e-5) {
+        step();
+    }
+
+    private void step() {
+        double mid = (lo + hi) / 2;
+        if (result.probes >= MAX_PROBES || hi <= lo || port.at(lo, hi) || port.at(mid, lo) || port.at(mid, hi))
             unreachable();
-            return;
-        }
-        probe((lo + hi) / 2);
+        else probe(mid);
     }
 
     /**
@@ -374,11 +386,19 @@ public final class DisplaySolver {
      */
     private void unreachable() {
         if (quantity == null) {
-            fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            notReachable();
             return;
         }
         endsTried = true;
         probe(ends.poll());
+    }
+
+    private void notReachable() {
+        if (bestDisplay != null) {
+            result.normalized = bestNormalized;
+            result.observedDisplay = bestDisplay;
+        }
+        fail("display_not_reachable", Reason.READBACK_MISMATCH);
     }
 
     /**
