@@ -1027,6 +1027,42 @@ public final class MixModuleTest {
     }
 
     @Test
+    void pendingRebindWhileAbsentRequestsFlushWhenSourceBecomesReady() {
+        HostFixture f = new HostFixture();
+        MixModule module = f.services.mix();
+        String d = "00000000-0000-0000-0000-000000000004";
+        f.tracks[2].child("channelId").emit(HostFixture.C);
+        f.tracks[2].child("channelId").emit(d);
+        module.flush();
+        int flushesBeforeExists = f.flushRequests;
+        f.tracks[2].child("exists").emit(true);
+        assertEquals(flushesBeforeExists + 1, f.flushRequests);
+        JsonObject pending = f.call(module, "tracks.get", params(Refs.track(d, "Track 2")));
+        assertTrue(pending.get("name").isJsonNull() && pending.get("index").isJsonNull());
+        module.flush();
+        JsonObject ready = f.call(module, "tracks.get", params(Refs.track(d, "Track 2")));
+        assertEquals("Track 2", ready.get("name").getAsString());
+        assertEquals("Audio", ready.get("type").getAsString());
+        assertEquals(2, ready.get("index").getAsInt());
+
+        String e = "00000000-0000-0000-0000-000000000005";
+        f.tracks[3].child("channelId").emit(HostFixture.C);
+        f.tracks[3].child("channelId").emit("");
+        module.flush();
+        f.tracks[3].child("exists").emit(true);
+        int flushesBeforeId = f.flushRequests;
+        f.tracks[3].child("channelId").emit(e);
+        assertEquals(flushesBeforeId + 1, f.flushRequests);
+        JsonObject pendingId = f.call(module, "tracks.get", params(Refs.track(e, "Track 3")));
+        assertTrue(pendingId.get("name").isJsonNull() && pendingId.get("index").isJsonNull());
+        module.flush();
+        JsonObject readyId = f.call(module, "tracks.get", params(Refs.track(e, "Track 3")));
+        assertEquals("Track 3", readyId.get("name").getAsString());
+        assertEquals("Audio", readyId.get("type").getAsString());
+        assertEquals(3, readyId.get("index").getAsInt());
+    }
+
+    @Test
     void unknownMethodsAreNotRegistered() {
         assertFalse(MixModule.METHODS.contains("tracks.create"));
         assertFalse(MixModule.METHODS.contains("tracks.meters"));

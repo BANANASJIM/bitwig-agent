@@ -1373,9 +1373,7 @@ public final class TrackLifecycleModuleTest {
         assertTrue(after.complete && WRAP.equals(after.byId.get(D).parentId) && after.byId.get(KEYS).depth == 2);
     }
 
-    @Test
-    void groupObservedWhenTheGroupParentProxyNamesItself() {
-        HostFixture f = new HostFixture();
+    private static HostOperation submitShiftedGroup(HostFixture f) {
         FakeGroup access = new FakeGroup();
         TrackLifecycleModule module = lifecycle(f, access);
         f.tracks[0].child("trackType").emit("Instrument");
@@ -1384,8 +1382,6 @@ public final class TrackLifecycleModuleTest {
         f.addTrack(4, FX, "Effect");
         f.addTrack(5, MASTER, "Master");
         access.effect = () -> {
-            // Native shape: the group takes the first child's slot, the children shift down, Master moves out of slot
-            // 5.
             group(f, 2, G, 2);
             parent(f, 2, G);
             f.addTrack(3, D, "Audio");
@@ -1402,7 +1398,13 @@ public final class TrackLifecycleModuleTest {
         access.rename = name -> f.tracks[2].child("name").emit(name);
         JsonObject p = groupRequest(f, D, E);
         p.addProperty("name", "T: Grp");
-        HostOperation op = f.submit(module, "tracks.group", p);
+        return f.submit(module, "tracks.group", p);
+    }
+
+    @Test
+    void groupObservedWhenTheGroupParentProxyNamesItself() {
+        HostFixture f = new HostFixture();
+        HostOperation op = submitShiftedGroup(f);
         while (!op.result.isDone() && !f.tasks.isEmpty()) {
             mix(f).flush();
             f.next();
@@ -1620,6 +1622,67 @@ public final class TrackLifecycleModuleTest {
         HostOperation again = f.submit(module, "tracks.group", groupRequest(f, HostFixture.A));
         f.next();
         assertTrue(!assertRpcError("unresolved", again).unknown && access.calls == 1, "grouping is never retried");
+    }
+
+    @Test
+    void groupAttributesAGroupThatAppearsPastThreeSecondsBeforeDeadline() {
+        HostFixture f = new HostFixture();
+        FakeGroup access = new FakeGroup();
+        TrackLifecycleModule module = lifecycle(f, access);
+        access.effect = () -> f.tasks.schedule(
+                () -> {
+                    group(f, 2, G, 0);
+                    f.tracks[2].child("name").emit("Drums");
+                    f.tracks[0].child("position").emit(1);
+                    f.tracks[1].child("position").emit(2);
+                    f.bank.child("itemCount").emit(3);
+                    parent(f, 2, ROOT);
+                    parent(f, 0, G);
+                    parent(f, 1, G);
+                },
+                3500);
+        JsonObject p = groupRequest(f, HostFixture.A, HostFixture.B);
+        p.addProperty("name", "Drums");
+        HostOperation op = f.submit(module, "tracks.group", p, f.tasks.after(10_000));
+        JsonObject result = settle(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(G, id(result));
+        assertEquals("Drums", f.tracks[2].child("name").data);
+        assertEquals(
+                "applied",
+                result.getAsJsonObject("fields")
+                        .getAsJsonObject("name")
+                        .get("outcome")
+                        .getAsString());
+        assertTrue(f.tasks.now() >= 3500 * MS);
+        assertTrue(f.services.holds.list().isEmpty());
+        assertEquals(1, access.calls);
+    }
+
+    @Test
+    void groupNotObservedByDeadlineKeepsHold() {
+        HostFixture f = new HostFixture();
+        FakeGroup access = new FakeGroup();
+        TrackLifecycleModule module = lifecycle(f, access);
+        HostOperation op = f.submit(module, "tracks.group", groupRequest(f, HostFixture.A), f.tasks.after(5000));
+        JsonObject result = settle(f, op);
+        assertEquals("unknown", result.get("outcome").getAsString(), result.toString());
+        assertEquals("not_observed", result.get("reason").getAsString());
+        assertEquals("group_membership_not_observed", result.get("detail").getAsString());
+        assertTrue(f.tasks.now() >= 4900 * MS);
+        assertFalse(f.services.holds.list().isEmpty());
+        assertEquals(1, access.calls);
+    }
+
+    @Test
+    void groupAttributesWithoutWaitingForMixModuleFlushOnShiftedSlots() {
+        HostFixture f = new HostFixture();
+        JsonObject result = settle(f, submitShiftedGroup(f));
+        assertTrue(mix(f).meta(3, "type").isJsonNull());
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(G, id(result));
+        assertEquals("T: Grp", f.tracks[2].child("name").data);
+        assertTrue(f.services.holds.list().isEmpty());
     }
 
     /** position -1 appends, 0 is "start" and 1 is after track A (index 1 of the top-level main tracks). */
