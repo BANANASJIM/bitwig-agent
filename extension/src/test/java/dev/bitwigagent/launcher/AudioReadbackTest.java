@@ -19,6 +19,9 @@ public final class AudioReadbackTest {
         assertFalse(reversed(new double[] {0, 2}, new double[] {0, 2}));
         assertFalse(reversed(new double[] {0, 2}, new double[] {2.001, 0}));
         assertFalse(reversed(new double[] {0, 2}, new double[] {2, 0.00001}));
+        assertFalse(reversed(new double[] {600, 600.0005}, new double[] {600, 600.0005}));
+        assertTrue(reversed(new double[] {600, 600.0005}, new double[] {600.0005, 600}));
+        assertTrue(reversed(new double[] {600, 600}, new double[] {600, 600}));
         assertFalse(AudioReadback.reversed(List.of(new double[] {0, 2}), List.of()));
     }
 
