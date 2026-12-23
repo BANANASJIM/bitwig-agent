@@ -33,24 +33,26 @@ public final class NativeRenderAccess implements RenderModule.Access {
     private final NativeHost.Access a;
     private final NativeTrackResolver resolver;
     private final Class<?> projectType, projectProxyType, jobType, exportJob, bounceJob, hostedDevice;
-    private final Method target, exportCall, bounceCall, current, engineActive, remote, blocked;
+    private final Method target, bounceCall, current, engineActive, remote, blocked;
     private final Method missingFiles, missingCount, devices, chains, chainDevices, deviceState, root, latch;
     private final Object pluginMissing;
     private final Map<String, Object> taps = new HashMap<>(), wavDepths = new HashMap<>(), flacDepths = new HashMap<>();
     private final Object mp3, vorbis, opus;
     private final LazyBinding<NativeArrangerAccess> arranger =
             new LazyBinding<>("Exact arranger bindings unavailable: ");
+    private final LazyBinding<Method> exportCall = new LazyBinding<>("Exact audio export bindings unavailable: ");
     private final LazyBinding<NewTrack> newTrack =
             new LazyBinding<>("Exact bounce-to-new-track bindings unavailable: ");
 
     /**
-     * One request per source over {@code [start, end]}, timed by the project's arranger selection state as Bounce in
-     * Place times its own requests.
+     * One request per source over {@code [start, end]}, timed by the project's arranger selection state, or from 6.2 its
+     * context ({@link NativeEditorContext}), as Bounce in Place times its own requests.
      */
     final class NewTrack {
         final Constructor<?> request;
         final Method selections, arranger, options, inPlace, operation, perform;
         final Class<?> job;
+        final NativeEditorContext context = new NativeEditorContext(a);
 
         NewTrack() throws ReflectiveOperationException {
             Class<?> optionsType = a.type("render.bounceOptions"), operationType = a.type("render.bounceOperation");
@@ -68,6 +70,36 @@ public final class NativeRenderAccess implements RenderModule.Access {
             perform = a.exactMethod("render.bounceOperation.perform", void.class, false);
             job = a.type("render.newTrackBounceJob");
         }
+    }
+
+    /** Bound on first use, so a host whose export takes other parameters still bounces. */
+    Method exportCall() {
+        return exportCall.get(this::bindExport);
+    }
+
+    private Method bindExport() throws ReflectiveOperationException {
+        return a.exactMethod(
+                "render.exporter.export",
+                void.class,
+                false,
+                List.class,
+                String[].class,
+                boolean.class,
+                boolean.class,
+                a.type("render.flacDepth"),
+                boolean.class,
+                a.type("render.mp3Quality"),
+                boolean.class,
+                a.type("render.vorbisQuality"),
+                boolean.class,
+                a.type("render.opusQuality"),
+                double.class,
+                double.class,
+                a.type("render.tap"),
+                a.type("render.wavDepth"),
+                boolean.class,
+                boolean.class,
+                int.class);
     }
 
     NewTrack newTrack() {
@@ -91,28 +123,6 @@ public final class NativeRenderAccess implements RenderModule.Access {
                 vorbisType = a.type("render.vorbisQuality"),
                 opusType = a.type("render.opusQuality");
         target = a.exactMethod("proxy.controlSurface.target", Object.class, false);
-        exportCall = a.exactMethod(
-                "render.exporter.export",
-                void.class,
-                false,
-                List.class,
-                String[].class,
-                boolean.class,
-                boolean.class,
-                flac,
-                boolean.class,
-                mp3Type,
-                boolean.class,
-                vorbisType,
-                boolean.class,
-                opusType,
-                double.class,
-                double.class,
-                tap,
-                wav,
-                boolean.class,
-                boolean.class,
-                int.class);
         bounceCall = a.exactMethod(
                 "render.bouncer.bounce",
                 void.class,
@@ -258,12 +268,13 @@ public final class NativeRenderAccess implements RenderModule.Access {
             channels.add(channel);
         }
         List<String> types = o.fileTypes;
+        Method export = exportCall();
         Object flacDepth = flacDepths.getOrDefault(String.valueOf(o.bitDepth), flacDepths.get("24"));
         Object wavDepth = wavDepths.get(
                 String.valueOf(o.bitDepth)); // without wav: the intermediate WAV is rendered at this depth
         beforeDispatch.run();
         a.invoke(
-                exportCall,
+                export,
                 project,
                 channels,
                 basePaths,
@@ -316,7 +327,7 @@ public final class NativeRenderAccess implements RenderModule.Access {
             return started(project, bounceJob);
         }
         NewTrack bindings = newTrack();
-        Object timing = a.invoke(bindings.arranger, a.invoke(bindings.selections, project));
+        Object timing = bindings.context.of(a.invoke(bindings.arranger, a.invoke(bindings.selections, project)));
         List<Object> requests = new ArrayList<>();
         for (Object channel : channels) requests.add(a.construct(bindings.request, channel, start, end, timing));
         Object options = a.invoke(bindings.options, null, taps.get(tap));
