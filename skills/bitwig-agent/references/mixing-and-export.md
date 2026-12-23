@@ -18,6 +18,10 @@ Trace the real path: notes, instrument, device chain, track output or group, mas
 
 Meters and peak readings are observations, not loudness, tonal balance or hearing safety. Gain-match A/B with a measured loudness, not fader positions.
 
+## Ear-first auditioning
+
+Never rely solely on LUFS, LRA or True Peak scalars to judge timbre, groove, tonal balance or arrangement transitions. Before expanding a sketch to a full arrangement, audition candidate presets/patches (`presets audition`) and short 8–16 bar core sections as compact audio (for example a 30–45 s MP3 via `export audio --fileType=mp3`, paired with WAV when exact level checks matter, or `audio excerpt` on an existing render), listen directly and revise by ear. Treat `audio analyze`, `audio compare` and `project analyzeTree` as objective cross-checks rather than substitutes for listening; if nobody listened, report "No audio audition performed".
+
 ## Check live audio with the output muted
 
 Both `audio.capture` and `grid.probe` require the audio extra (`bitwig-agent[audio]`). On Linux this uses PipeWire. On macOS 14.2+ it uses a private Core Audio tap on one stereo Bitwig engine. The Mac needs Xcode Command Line Tools with a macOS 14.2+ SDK and the user’s system audio recording permission for Bitwig Agent Audio.app. See [setup and recovery](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#verify-output-silently).

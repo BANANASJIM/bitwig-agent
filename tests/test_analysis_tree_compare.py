@@ -746,6 +746,83 @@ def test_from_request_merges_the_file_and_the_inline_targets(tmp_path):
     assert (merged.level("mix")["a"].median, merged.level("mix")["b"].median) == (7, 2.0)
     with pytest.raises(ValueError, match="no level 'cat:kick'"):
         merged.level("cat:kick")
-    assert reference.from_request({"reference": str(path)}, level="cat:kick") is not None  # the caller picks the level
+    assert reference.from_request({"reference": str(path)}, level="cat:kick") is not None
     with pytest.raises(OSError, match="nope"):
         reference.from_request({"reference": str(tmp_path / "nope.json")}, level="mix")
+
+
+def test_is_series_bin_matches_third_octave_arrays_and_keeps_core_metrics():
+    assert compare.is_series_bin("spectrum.ltasDb[1000]") is True
+    assert compare.is_series_bin("hits.pads[36].features.thirdOctaveDb[250]") is True
+    assert compare.is_series_bin("loudness.integratedLufs") is False
+    assert compare.is_series_bin("stereo.bands[0-120].sideFraction") is False
+    assert compare.is_series_bin("spectrum.tiltDbPerOctave") is False
+    assert compare.is_series_bin("hits.pads[36].features.bandShares.2000-6000") is False
+
+
+@pytest.mark.anyio
+async def test_audio_compare_surfaces_raw_deltas_without_noise_model_and_skips_series_bins(renders):
+    out = await run({"a": renders["quiet"], "b": renders["loud"], "modes": ["loudness", "spectrum"]})
+    assert out["deltas"] == []
+    assert out["noiseModel"] is None
+    raw = out["rawDeltas"]
+    assert raw
+    assert all(not compare.is_series_bin(row["field"]) for row in raw)
+    assert all(row["verdict"] == "unknown_noise" and row["delta"] != 0 for row in raw)
+    assert [abs(row["delta"]) for row in raw] == sorted((abs(row["delta"]) for row in raw), reverse=True)
+    lufs = next(row for row in raw if row["field"] == "loudness.integratedLufs")
+    assert lufs["units"] == "LUFS"
+    assert lufs["delta"] == pytest.approx(14.0, abs=0.2)
+
+    identical = await run({"a": renders["loud"], "b": renders["loud"], "modes": ["loudness"]})
+    assert identical["noiseModel"] is None
+    assert identical["rawDeltas"] == []
+
+    calibrated = await run({"a": renders["quiet"], "b": renders["loud"], "repeat": renders["quiet"]})
+    assert "rawDeltas" not in calibrated
+    assert "noiseModel" not in calibrated
+
+
+def test_evaluate_marks_partial_noise_model_when_floors_omit_a_moved_field():
+    before = compare.Measured({None: {"a": 1.0, "b": 2.0}}, {"a": "dB", "b": "dB"}, {"a": 0.01, "b": 0.01})
+    after = compare.Measured({None: {"a": 4.0, "b": 7.0}}, {"a": "dB", "b": "dB"}, {"a": 0.01, "b": 0.01})
+    where = compare.Where("mix", "request", before.units, {"file": "/x.wav"})
+    out = compare.evaluate(compare.Runs(before, after, floors={"a": 0.5}), {}, where)
+    assert out["noiseModel"] == "partial"
+    assert [row["field"] for row in out["rawDeltas"]] == ["b"]
+    assert out["rawDeltas"][0]["delta"] == 5.0
+
+
+def test_section_contrast_omits_series_bins_and_preserves_core_mix_metrics():
+    sections = [{"name": "a"}, {"name": "b"}]
+    per_node = {
+        "mix": {
+            "a": {
+                "loudness.integratedLufs": -14.0,
+                "stereo.sideFraction": 0.1,
+                "stereo.bands[0-120].correlation": 0.95,
+                "spectrum.tiltDbPerOctave": -3.0,
+                "spectrum.ltasDb[1000]": -12.0,
+                "hits.pads[36].features.thirdOctaveDb[250]": -8.0,
+                "hits.pads[36].features.bandShares.2000-6000": 0.25,
+            },
+            "b": {
+                "loudness.integratedLufs": -10.0,
+                "stereo.sideFraction": 0.3,
+                "stereo.bands[0-120].correlation": 0.9,
+                "spectrum.tiltDbPerOctave": -2.0,
+                "spectrum.ltasDb[1000]": -6.0,
+                "hits.pads[36].features.thirdOctaveDb[250]": -4.0,
+                "hits.pads[36].features.bandShares.2000-6000": 0.45,
+            },
+        }
+    }
+    (contrast,) = compare.section_contrast(sections, per_node)
+    assert contrast["mix"] == {
+        "loudness.integratedLufs": 4.0,
+        "stereo.sideFraction": 0.2,
+        "stereo.bands[0-120].correlation": -0.05,
+        "spectrum.tiltDbPerOctave": 1.0,
+        "hits.pads[36].features.bandShares.2000-6000": 0.2,
+    }
+    assert contrast["nodes"] == {"mix": contrast["mix"]}

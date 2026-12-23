@@ -187,14 +187,18 @@ public final class RoutingModule implements HostModule {
                 RoutingPort.Edit<RoutingPort.Component> edit = port.editSidechain(
                         device, bank, index, c -> RoutingModel.planSidechain(p, device.ref(), c), check, beforeWrite);
                 if (edit.rejected != null) throw RoutingModel.rejected("source", p.getAsJsonObject("source"));
+                JsonObject component = RoutingModel.component(device.ref(), edit.after, false);
                 JsonObject out = new JsonObject();
-                out.add("component", RoutingModel.component(device.ref(), edit.after, false));
-                return RoutingModel.finish(
+                out.add("component", component);
+                JsonObject finished = RoutingModel.finish(
                         out,
                         p,
                         Map.of("source", edit.before.chooser.current),
                         Map.of("source", edit.after.chooser.current),
                         edit.change);
+                if (Results.outcomeOf(finished).succeeded())
+                    finished.add("source", component.get("source").deepCopy());
+                return finished;
             }
         }
     }

@@ -305,9 +305,11 @@ class Runs:
     floors: Mapping[str, float] | None = None
 
 
+def is_series_bin(field: str) -> bool:
+    return ITEM.sub("", field).rsplit(".", 1)[-1] in SERIES
+
+
 def evaluate(runs: Runs, ranges: Mapping[str, Stat], where: Where, limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
-    """The comparison of one run (before, or after when given) against ranges, and of after against before. pass is
-    true when no range is outside or unknown and no delta worsened."""
     before, after = runs.before, runs.after
     current = before if after is None else after
     rows = [(section, row) for section in current.scopes() for row in against(current.values[section], ranges)]
@@ -330,6 +332,26 @@ def evaluate(runs: Runs, ranges: Mapping[str, Stat], where: Where, limit: int = 
             if c["verdict"] not in QUIET and (s, f) not in outside
         ]
         out["quiet"] = {v: sum(c["verdict"] == v for c in moved.values()) for v in QUIET}
+        raw = [
+            {
+                "section": s,
+                "field": f,
+                "units": where.units.get(f),
+                "before": c["before"],
+                "after": c["after"],
+                "delta": change,
+                "verdict": c["verdict"],
+            }
+            for (s, f), c in moved.items()
+            if c["verdict"] == "unknown_noise"
+            and not is_series_bin(f)
+            and (change := round(c["after"] - c["before"], 6)) != 0
+        ]
+        raw.sort(key=lambda row: (-abs(row["delta"]), str(row["section"]), row["field"]))
+        has_noise = runs.again is not None or runs.floors is not None
+        if not has_noise or raw:
+            out["noiseModel"] = None if not has_noise else "partial"
+            out["rawDeltas"] = raw
     return out
 
 
@@ -343,7 +365,9 @@ def section_contrast(
         nodes: dict[str, dict[str, float]] = {}
         for node_id, by_section in per_node.items():
             va, vb = by_section.get(first_name, {}), by_section.get(second_name, {})
-            deltas = {field: round(vb[field] - va[field], 4) for field in va if field in vb}
+            deltas = {
+                field: round(vb[field] - va[field], 4) for field in va if field in vb and not is_series_bin(field)
+            }
             if deltas:
                 nodes[node_id] = deltas
         out.append({"from": first_name, "to": second_name, "mix": nodes.get("mix", {}), "nodes": nodes})

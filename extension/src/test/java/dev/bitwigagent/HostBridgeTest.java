@@ -686,10 +686,16 @@ public final class HostBridgeTest {
         assertFalse(mixed.get("mute").getAsBoolean()
                 || mixed.get("solo").getAsBoolean()
                 || mixed.get("arm").getAsBoolean());
-        assertEquals(
-                JsonParser.parseString("[{\"name\":\"Reverb\",\"display\":\"-18 dB\",\"enabled\":true}]"),
-                mixed.get("sends"),
-                "existing sends only, by name, display and enabled");
+        JsonObject expectedSend = new JsonObject();
+        expectedSend.add("ref", Refs.send(mixed.getAsJsonObject("ref"), 0, "Reverb"));
+        expectedSend.addProperty("name", "Reverb");
+        expectedSend.addProperty("display", "-18 dB");
+        expectedSend.addProperty("enabled", true);
+        JsonArray expectedSends = new JsonArray();
+        expectedSends.add(expectedSend);
+        assertEquals(expectedSends, mixed.get("sends"), "existing sends carry ref, name, display and enabled");
+        HostFixture.REF_SCHEMA.apply(
+                mixed.getAsJsonArray("sends").get(0).getAsJsonObject().getAsJsonObject("ref"));
         JsonObject devices = call(host, bridge, "devices.list", list(track()));
         assertEquals(2, devices.getAsJsonArray("devices").size(), "only existing devices listed");
         for (JsonElement row : devices.getAsJsonArray("devices"))
