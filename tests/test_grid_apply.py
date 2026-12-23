@@ -1375,6 +1375,33 @@ def test_keytrack_warning_needs_a_poly_grid_and_nonzero_keytrack():
     assert [w.split(":")[0] for w in messages(result, "KEYTRACK")] == ["f"]
 
 
+def test_keytrack_warning_names_actual_grid_device_instead_of_hardcoding_poly_grid():
+    fx_grid = {**DEVICE, "name": "FX Grid"}
+    host = FakeGrid()
+    host.voicing = {"voices": 8, "voiceStacking": 1, "monoMode": "true_mono"}
+    mods = [
+        {"name": "comb", "type": "Comb", "x": 0, "y": 0, "params": {"KEYTRACK": 1.0}},
+        {"name": "out", "type": "Audio Out", "x": 8, "y": 0},
+    ]
+    conns = [{"from": "comb.OUT", "to": "out.IN"}]
+    result = apply_grid(host, {"target": fx_grid, "modules": mods, "connections": conns}, dryRun=True)
+    [warning] = messages(result, "KEYTRACK")
+    assert "FX Grid" in warning
+    assert "in a Poly Grid" not in warning
+    note_grid = {**DEVICE, "name": "Note Grid"}
+    [note_warning] = messages(
+        apply_grid(host, {"target": note_grid, "modules": mods, "connections": conns}, dryRun=True), "KEYTRACK"
+    )
+    assert "Note Grid" in note_warning
+    assert "in a Poly Grid" not in note_warning
+    blank_grid = {**DEVICE, "name": "   "}
+    [fallback_warning] = messages(
+        apply_grid(host, {"target": blank_grid, "modules": mods, "connections": conns}, dryRun=True), "KEYTRACK"
+    )
+    assert "in this Grid" in fallback_warning
+    assert "in a Poly Grid" not in fallback_warning
+
+
 def test_dangling_modules_are_flagged_but_note_in_is_not():
     mods = [
         {"name": "n", "type": "Note In", "x": 0, "y": 0},

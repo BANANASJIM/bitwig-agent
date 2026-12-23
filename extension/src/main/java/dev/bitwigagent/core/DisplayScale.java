@@ -41,7 +41,8 @@ public final class DisplayScale {
     /** The unit a ratio display is read in: the value is the compression-style strength, "1:x" and "x:1" both x. */
     public static final String RATIO_UNIT = "ratio";
 
-    private static final Pattern MINUS_INFINITY = Pattern.compile("^\\s*[\\-−]\\s*(?:inf|∞)\\w*\\s*([a-z%°µ]+)\\s*$");
+    private static final Pattern MINUS_INFINITY =
+            Pattern.compile("^\\s*[\\-−]\\s*(?:inf\\w*|∞|oo)\\s*([a-z%°µ]+)\\s*$");
 
     private DisplayScale() {}
 
@@ -160,6 +161,8 @@ public final class DisplayScale {
         if (kind == Kind.DB) {
             if (t.contains("inf") || t.contains("∞"))
                 return t.contains("-") || t.contains("−") ? MINUS_INF : Double.NaN;
+            Matcher inf = MINUS_INFINITY.matcher(t);
+            if (inf.matches() && inf.group(1).equals("db")) return MINUS_INF;
             if (!number || !t.contains("db")) return Double.NaN;
             return signed(m);
         }

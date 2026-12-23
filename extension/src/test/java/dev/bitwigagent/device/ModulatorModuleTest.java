@@ -127,7 +127,10 @@ public final class ModulatorModuleTest {
         JsonObject insert = new JsonObject();
         insert.add("to", chainDevice);
         insert.addProperty("typeName", "Random");
-        assertRpcError("unsupported_scope", f.start(f.edits, "modulators.insert", insert));
+        assertRpcError("invalid_params", f.host.submit(f.edits, "modulators.insert", insert));
+        assertRpcError(
+                "unsupported_scope",
+                () -> f.edits.dispatch(new HostOperation(f.host.tasks.after(5000)), "modulators.insert", insert));
         assertTrue(f.adapter.tasks.isEmpty() && f.model.queue.isEmpty(), "nothing reached either native queue");
     }
 
@@ -813,6 +816,19 @@ public final class ModulatorModuleTest {
         legacyInsert.addProperty("typeName", "Random");
         legacyInsert.addProperty("expectedCount", 2);
         assertInvalidParams(() -> HostBridge.checkSchema(HostFixture.SPECS, "modulators.insert", legacyInsert));
+        f.addChain();
+        JsonObject chainInsert = new JsonObject();
+        chainInsert.add("to", Refs.device(f.chain, 0, "Polysynth"));
+        chainInsert.addProperty("typeName", "Random");
+        assertInvalidParams(() -> HostBridge.checkSchema(HostFixture.SPECS, "modulators.insert", chainInsert));
+        JsonObject rootInsert = new JsonObject();
+        rootInsert.add("to", f.ref);
+        rootInsert.addProperty("typeName", "Random");
+        HostBridge.checkSchema(HostFixture.SPECS, "modulators.insert", rootInsert);
+        JsonObject controlsInsert = new JsonObject();
+        controlsInsert.add("to", Refs.controls(Refs.track(HostFixture.A, "Track 0")));
+        controlsInsert.addProperty("typeName", "Random");
+        HostBridge.checkSchema(HostFixture.SPECS, "modulators.insert", controlsInsert);
         JsonObject legacyMap = new JsonObject();
         legacyMap.add("parent", legacyParent);
         legacyMap.addProperty("modulatorId", ModulatorEditorTest.RANDOM.toString());

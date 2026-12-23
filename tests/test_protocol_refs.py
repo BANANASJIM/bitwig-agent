@@ -14,6 +14,7 @@ from bitwig_agent.protocol.refs import (
     AnyRef,
     AutomationParameterRef,
     MappingParameterRef,
+    ModulatorInsertTargetRef,
     RemoteSlotParameterRef,
     SetParameterRef,
 )
@@ -186,6 +187,26 @@ def test_an_owner_refusal_reaches_the_caller_as_unsupported_scope_with_next():
     error = invalid_params("parameters.set", rejected.value).error
     assert (error["code"], error["reason"], error["next"]) == ("invalid_params", "unsupported_scope", "tracks.set")
     assert invalid_params_reason(ValueError("plain")) == ("invalid_params", None)
+
+
+def test_modulator_insert_target_ref_excludes_chain_devices_with_unsupported_scope():
+    adapter: TypeAdapter[Any] = TypeAdapter(ModulatorInsertTargetRef)
+    schema = adapter.json_schema()
+    assert [branch["$ref"] for branch in schema["oneOf"]] == [
+        "#/$defs/TrackDeviceRef",
+        "#/$defs/TrackControlsRef",
+    ]
+    assert adapter.validate_python(DEVICE).kind == "device"
+    assert adapter.validate_python(CONTROLS).role == "controls"
+    chain_device = {"kind": "device", "chain": CHAIN, "index": 0, "name": "Polysynth"}
+    with pytest.raises(ValidationError) as rejected:
+        adapter.validate_python(chain_device)
+    error = invalid_params("modulators.insert", rejected.value).error
+    assert error["reason"] == "unsupported_scope"
+    assert "parent root device" in error["message"]
+    with pytest.raises(ValidationError) as malformed:
+        adapter.validate_python({"kind": "device", "track": TRACK})
+    assert invalid_params_reason(malformed.value) == ("invalid_params", None)
 
 
 def test_the_bundle_carries_every_kinds_roles_and_the_ref_schema():

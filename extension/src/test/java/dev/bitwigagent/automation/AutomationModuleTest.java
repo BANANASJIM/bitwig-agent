@@ -249,6 +249,29 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void minusInfDisplayResolvesToZeroOnVolumeLaneEvenWhenHostParserReadsNonDigitsAsZeroDb() {
+        Fixture f = new Fixture(false);
+        f.lane.display = n -> n <= 0 ? "-Inf dB" : AutomationFake.display(n);
+        JsonObject p0 = new JsonObject();
+        p0.addProperty("beat", 0);
+        p0.add("value", HostFixture.json("{\"display\":\"-Inf dB\"}"));
+        JsonObject p4 = new JsonObject();
+        p4.addProperty("beat", 4);
+        p4.add("value", HostFixture.json("{\"display\":\"-inf dB\"}"));
+        JsonObject write = set(points(p0, p4));
+        write.remove("expect");
+        JsonObject result = f.call("automation.points.set", write);
+        assertEquals("applied", result.get("outcome").getAsString());
+        JsonArray written = result.getAsJsonArray("points");
+        assertEquals(2, written.size());
+        assertEquals(0.0, written.get(0).getAsJsonObject().get("value").getAsDouble());
+        assertEquals("-Inf dB", written.get(0).getAsJsonObject().get("display").getAsString());
+        assertEquals(0.0, written.get(1).getAsJsonObject().get("value").getAsDouble());
+        JsonObject replay = f.call("automation.points.set", write);
+        assertEquals("already_matched", replay.get("outcome").getAsString());
+    }
+
+    @Test
     void readNeedsNoStoppedTransport() {
         Fixture f = new Fixture(true);
         JsonObject result = f.call("automation.points.get", get("volume"));

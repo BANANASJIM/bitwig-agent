@@ -11,6 +11,7 @@ from bitwig_agent.protocol.parameters import InitialParams
 from bitwig_agent.protocol.refs import (
     DeviceParameterRef,
     MappingParameterRef,
+    ModulatorInsertTargetRef,
     ModulatorParameterRef,
     ModulatorRef,
     OwnerDeviceRef,
@@ -53,8 +54,8 @@ class ModulatorsGetArgs(StatusArgs):
 
 
 class ModulatorsInsertArgs(StatusArgs):
-    to: OwnerDeviceRef = Field(
-        description="The root device, or a track's Track Controls, to add a modulator to; it is appended after the others."
+    to: ModulatorInsertTargetRef = Field(
+        description="The root device, or a track's Track Controls, to add a modulator to (devices inside chains are not supported; add the modulator to the parent root device and map it to the chain device's parameter); it is appended after the others."
     )
     typeName: str = omitted(
         min_length=1,
@@ -222,7 +223,7 @@ MODULATORS_LIST_DESCRIPTION = (
 )
 MODULATORS_GET_DESCRIPTION = "Read one modulator, in the same row shape as modulators.list: target is a modulator ref from modulators.list or modulators.insert. Also returns parent (the modulator's device), complete, unsupported and nativeMutation."
 MODULATORS_DESCRIBE_DESCRIPTION = "Bitwig's own in-app help for device modulators, read offline from the local install (client-side; no host call). With type, one modulator: description, category, keywords, per-control help (docKey, title, description) and the shared help; without it, every type with name, category and one-line description (query ranks them by name, category, keywords and description, e.g. 'random', 'envelope'). Live kinds, ranges and values are not in these files: read them with modulators.list after inserting. Per-control documentedValues are marked unverified."
-MODULATORS_INSERT_DESCRIPTION = "Add one device modulator to the device `to`, or to a track's Track Controls (a track modulator; on the master track a project modulator) (typeName from modulators.describe, e.g. Random, Steps, Beat LFO, ADSR) after the existing ones, via Bitwig's own modulator-browser insertion. Returns the new row with its ref after verifying membership and type. A write through a ref read before the insert is target_changed when that modulator's name has changed since; modulators.get reports the current ref. Verified by membership equal to the previous list plus exactly one modulator of the type. Needs a stopped, nonrecording, nonautomation transport. Never retry an unknown outcome: read modulators.list."
+MODULATORS_INSERT_DESCRIPTION = "Add one device modulator to the root device `to`, or to a track's Track Controls (a track modulator; on the master track a project modulator; devices inside chains are not supported, so attach the modulator to the parent root device and map it to the chain device's parameter) (typeName from modulators.describe, e.g. Random, Steps, Beat LFO, ADSR) after the existing ones, via Bitwig's own modulator-browser insertion. Returns the new row with its ref after verifying membership and type. A write through a ref read before the insert is target_changed when that modulator's name has changed since; modulators.get reports the current ref. Verified by membership equal to the previous list plus exactly one modulator of the type. Needs a stopped, nonrecording, nonautomation transport. Never retry an unknown outcome: read modulators.list."
 MODULATORS_INSERT_CONFIGURE_DESCRIPTION = MODULATORS_INSERT_DESCRIPTION.replace(
     " Needs a stopped",
     " params {name or id: value} sets its controls and map [{target, amount or depth, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each; once the insert applied the result has created:true and its ref, parameters lists each params key's outcome, and if a later step failed (the top-level outcome is the worst entry) next finishes with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped",

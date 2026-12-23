@@ -15,7 +15,12 @@ public final class DisplayScaleTest {
         eq(DisplayScale.parse(DisplayScale.Kind.DB, "-0,5 dB"), -0.5, "decimal comma");
         eq(DisplayScale.parse(DisplayScale.Kind.DB, "−6.0 dB"), -6.0, "unicode minus");
         eq(DisplayScale.parse(DisplayScale.Kind.DB, "-inf dB"), DisplayScale.MINUS_INF, "minus infinity");
+        eq(DisplayScale.parse(DisplayScale.Kind.DB, "-Inf dB"), DisplayScale.MINUS_INF, "capitalized minus infinity");
+        eq(DisplayScale.parse(DisplayScale.Kind.DB, "-oo dB"), DisplayScale.MINUS_INF, "double-o minus infinity");
+        eq(DisplayScale.parse(DisplayScale.Kind.DB, "-OO dB"), DisplayScale.MINUS_INF, "uppercase double-o");
         eq(DisplayScale.parse(DisplayScale.Kind.DB, "-∞ dB"), DisplayScale.MINUS_INF, "minus infinity symbol");
+        nan(DisplayScale.parse(DisplayScale.Kind.DB, "-oo Hz"), "double-o in another unit is not dB");
+        nan(DisplayScale.parse(DisplayScale.Kind.DB, "-oops dB"), "word starting with oo is not infinity");
         nan(DisplayScale.parse(DisplayScale.Kind.DB, "-6.0"), "no unit is not dB");
         nan(DisplayScale.parse(DisplayScale.Kind.DB, "loud"), "text is not understood");
         nan(DisplayScale.parse(DisplayScale.Kind.DB, ""), "empty");
@@ -65,6 +70,10 @@ public final class DisplayScaleTest {
         assertTrue(DisplayScale.reads("50 %", "50.0 %"), "percent");
         assertFalse(DisplayScale.reads("50 %", "55.0 %"));
         assertTrue(DisplayScale.reads("-inf dB", "-inf dB"), "minus infinity reads as itself");
+        assertTrue(DisplayScale.reads("-Inf dB", "-Inf dB"), "capitalized minus infinity");
+        assertTrue(DisplayScale.reads("-inf dB", "-Inf dB"), "case-insensitive minus infinity");
+        assertTrue(DisplayScale.reads("-oo dB", "-Inf dB"), "double-o matches host minus infinity");
+        assertTrue(DisplayScale.reads("-∞ dB", "-Inf dB"), "symbol matches host minus infinity");
         assertFalse(DisplayScale.reads("-inf dB", "-60.0 dB"), "and not as the floor of a finite range");
         assertTrue(DisplayScale.reads("4:1", "1:4.00"), "a ratio reads either way round");
         assertFalse(DisplayScale.reads("4:1", "1:2.00"));
@@ -89,6 +98,9 @@ public final class DisplayScaleTest {
         eq(DisplayScale.quantity("-6,5 dB").value, -6.5, "decimal comma and sign");
         eq(DisplayScale.quantity("−6 dB").value, -6, "unicode minus");
         eq(DisplayScale.quantity("-inf dB").value, DisplayScale.MINUS_INF, "minus infinity");
+        eq(DisplayScale.quantity("-Inf dB").value, DisplayScale.MINUS_INF, "capitalized minus infinity");
+        eq(DisplayScale.quantity("-oo dB").value, DisplayScale.MINUS_INF, "double-o minus infinity");
+        assertNull(DisplayScale.quantity("-oops dB"), "word starting with oo is not infinity");
         assertEquals("%", DisplayScale.quantity("25 %").unit);
         assertEquals("%", DisplayScale.quantity("25%").unit);
         eq(DisplayScale.quantity("-4.00").value, -4, "a plain number");
