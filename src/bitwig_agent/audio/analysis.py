@@ -230,13 +230,20 @@ def _melody_summary(notes: list[tuple[float, float]], rounded: list[int]) -> dic
     return summary
 
 
+def _wrap_half(value: float, period: float) -> float:
+    wrapped = (value + period / 2) % period - period / 2
+    return period / 2 if wrapped <= -period / 2 else wrapped
+
+
 def _step_grid(notes: list[tuple[float, float]], bpm: float) -> dict[str, Any]:
     step = 60.0 / bpm / 4
-    offset = median(t % step for t, _ in notes)
+    angles = [2 * math.pi * (t % step) / step for t, _ in notes]
+    center = math.atan2(sum(math.sin(a) for a in angles), sum(math.cos(a) for a in angles)) * step / (2 * math.pi)
+    offset = _wrap_half(center + median(_wrap_half(t - center, step) for t, _ in notes), step)
     steps = [round((t - offset) / step) for t, _ in notes]
     return {
         "stepSeconds": round(step, 5),
-        "offsetSeconds": round(offset, 4),
+        "offsetSeconds": round(offset, 4) + 0.0,
         "positions16": [s % 16 for s in steps][:MAX_ONSETS],
         "onBeatRatio": round(sum(s % 4 == 0 for s in steps) / len(steps), 3),
     }

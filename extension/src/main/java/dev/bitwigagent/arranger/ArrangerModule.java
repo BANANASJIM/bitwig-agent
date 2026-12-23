@@ -534,14 +534,14 @@ public final class ArrangerModule implements HostModule {
                     for (int i = 0; i < indexes.length; i++)
                         results.add(Errors.withInspect(
                                 call.run(bridge, tracks[i], ids[i], check, beforeWrite), op.inspect));
+                    if (write) holds.release(QUARANTINE);
                     return results;
                 },
                 results -> {
-                    check.run();
+                    if (!write) check.run();
                     for (int i = 0; i < indexes.length; i++)
                         if (!window.trackMatches(ids[i], tracks[i]))
                             throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
-                    if (write) holds.release(QUARANTINE);
                     done.accept(results);
                 });
     }

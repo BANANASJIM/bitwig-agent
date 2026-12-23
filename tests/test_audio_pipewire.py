@@ -128,7 +128,24 @@ def test_mono_pitch_summary_and_grid(tmp_path):
     assert s["leaps"] == 3
     assert s["pitchClassNames"][0] == "C"
     assert s["stepwiseRatio"] == pytest.approx(4 / 7, abs=0.01)
-    assert r["grid"]["positions16"] == [0, 1, 2, 3, 4, 5, 6, 7]  # 0.125 s = one 16th at 120 BPM
+    assert r["grid"]["positions16"] == [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+def test_step_grid_circular_median_across_wrap_boundary():
+    jittered = analysis._step_grid([(t, 60.0) for t in (0.001, 0.499, 1.001, 1.499)], 120.0)
+    assert jittered["positions16"] == [0, 4, 8, 12]
+    assert jittered["onBeatRatio"] == 1.0
+    assert jittered["offsetSeconds"] == 0.0
+
+    early = analysis._step_grid([(t, 60.0) for t in (0.498, 0.998, 1.498, 1.998, 2.498)], 120.0)
+    assert early["positions16"] == [4, 8, 12, 0, 4]
+    assert early["onBeatRatio"] == 1.0
+    assert early["offsetSeconds"] == -0.002
+
+    half = analysis._step_grid([(0.0625, 60.0), (0.5625, 60.0)], 120.0)
+    assert half["offsetSeconds"] == 0.0625
+    assert half["positions16"] == [0, 4]
+    assert half["onBeatRatio"] == 1.0
 
 
 def test_probe_means(tmp_path):

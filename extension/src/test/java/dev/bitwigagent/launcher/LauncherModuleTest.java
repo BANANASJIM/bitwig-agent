@@ -531,4 +531,26 @@ public final class LauncherModuleTest {
         assertEquals(f.clip(33), row(out, 1).get("clip"));
         assertEquals(23, f.bankOffset);
     }
+
+    @Test
+    void launcherStateReportsIncompleteOrUnobservedScenes() {
+        LauncherFake unobserved = new LauncherFake(true, false, false, false);
+        LauncherState unobservedState = unobserved.services.launcherState();
+        assertFalse(unobservedState.scenesComplete());
+        assertNull(unobservedState.hasContent(0));
+        assertNull(unobservedState.playing(0));
+
+        LauncherFake f = new LauncherFake();
+        LauncherState state = f.services.launcherState();
+        assertTrue(state.scenesComplete());
+        assertEquals(Boolean.FALSE, state.hasContent(0));
+        assertEquals(Boolean.FALSE, state.playing(0));
+
+        f.scenes = 20;
+        assertFalse(state.scenesComplete());
+
+        f.scenes = 16;
+        f.scroll(4);
+        assertFalse(state.scenesComplete());
+    }
 }

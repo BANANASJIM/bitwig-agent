@@ -118,6 +118,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         default Boolean stopped(int slot) {
             return null;
         }
+
+        default boolean scenesComplete() {
+            return true;
+        }
     }
 
     static final String SWITCH_FIX = "launcher.returnToArrangement target=all (every track follows the arranger again)";
@@ -170,7 +174,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         List<String> layout;
 
         /** Export: the play position when dispatched, the files' verified-and-moved result, the position restoration. */
-        volatile Double positionBefore;
+        volatile Double positionBefore, positionAfter;
 
         volatile JsonObject exported, restoration;
         /** Why the verified files could not be moved into place; null otherwise. */
@@ -204,7 +208,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         boolean done() {
             Handle h = handle;
             if (h != null && h.done()) {
-                if (!settled) doneAt = scheduler.now();
+                if (!settled) {
+                    doneAt = scheduler.now();
+                    if (!bounce() && playhead != null) positionAfter = playhead.beats();
+                }
                 settled = true;
             }
             return settled;
@@ -506,14 +513,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                             "Track bank changed while the render was queued (" + ids.get(i) + ").");
         };
         Layout exportLayout = export && launcher != null ? layout() : null;
-        boolean[][] launcherState = new boolean[ids.size()][];
+        Boolean[][] launcherState = new Boolean[ids.size()][];
+        boolean scenesComplete = launcher == null || launcher.scenesComplete();
         if (export && launcher != null) {
             for (int i = 0; i < ids.size(); i++) {
                 if (slots[i] >= 0) {
-                    launcherState[i] = new boolean[] {
-                        Boolean.TRUE.equals(launcher.playing(slots[i])),
-                        Boolean.TRUE.equals(launcher.stopped(slots[i])),
-                        Boolean.TRUE.equals(launcher.hasContent(slots[i]))
+                    launcherState[i] = new Boolean[] {
+                        launcher.playing(slots[i]), launcher.stopped(slots[i]), launcher.hasContent(slots[i])
                     };
                 }
             }
@@ -540,7 +546,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     if (export) {
                         for (int i = 0; i < ids.size(); i++)
                             if (launcherState[i] != null)
-                                warnOverride(next, bridge, check, exportLayout, i, launcherState[i]);
+                                warnOverride(next, bridge, check, exportLayout, i, launcherState[i], scenesComplete);
                         next.plan.refresh(next.export.overwrite);
                         next.plan.stage();
                         next.handle =
@@ -564,31 +570,56 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
     }
 
-    private void warnOverride(Job job, Access bridge, Runnable check, Layout now, int i, boolean[] state) {
+    private void warnOverride(
+            Job job, Access bridge, Runnable check, Layout now, int i, Boolean[] state, boolean scenesComplete) {
         String id = job.ids.get(i);
-        boolean playing = state[0], stopped = state[1], content = state[2];
-        if (!playing && !stopped && !content) return;
-        boolean empty = !arranged(job, bridge, check, now, i);
-        if (playing) {
-            job.fixes.add("switch");
-            if (empty) job.fixes.add("copy");
+        Boolean playingRaw = state[0], stoppedRaw = state[1], contentRaw = state[2];
+        boolean playing = Boolean.TRUE.equals(playingRaw),
+                stopped = Boolean.TRUE.equals(stoppedRaw),
+                content = Boolean.TRUE.equals(contentRaw);
+        if (playing || stopped || content) {
+            boolean empty = !arranged(job, bridge, check, now, i);
+            if (playing) {
+                job.fixes.add("switch");
+                if (empty) job.fixes.add("copy");
+                job.warnings.add(id
+                        + " is playing a launcher clip, which overrides the arranger, so it renders that clip, not the arranger"
+                        + (empty
+                                ? " (the arranger holds no clip in the exported range)"
+                                : " clips in the exported range")
+                        + ". Fix: " + SWITCH_FIX + " and export again"
+                        + (empty
+                                ? "; with the arranger empty there, " + COPY_FIX + " first, or it renders silent"
+                                : ""));
+                return;
+            }
+            if (stopped) {
+                job.fixes.add("switch");
+                if (empty && content) job.fixes.add("copy");
+                job.warnings.add(id
+                        + " was stopped from the launcher, which overrides the arranger, so it renders silent whatever the arranger holds. Fix: "
+                        + SWITCH_FIX + " and export again"
+                        + (empty && content
+                                ? "; the arranger holds no clip in the range, so " + COPY_FIX + " first"
+                                : ""));
+                return;
+            }
+            if (empty) {
+                job.fixes.add("copy");
+                job.warnings.add(id
+                        + " follows the arranger, which holds no clip in the exported range, so it renders silent (launcher clips are rendered only while it plays one). Fix: "
+                        + COPY_FIX + ", then export again");
+            }
+        }
+        if (playingRaw == null || stoppedRaw == null) {
+            job.warnings.add(
+                    id
+                            + ": launcher playback state was not fully observed; launcher clip playback or stop state was not checked and may have overridden the arranger.");
+        } else if (!scenesComplete) {
             job.warnings.add(id
-                    + " is playing a launcher clip, which overrides the arranger, so it renders that clip, not the arranger"
-                    + (empty ? " (the arranger holds no clip in the exported range)" : " clips in the exported range")
-                    + ". Fix: " + SWITCH_FIX + " and export again"
-                    + (empty ? "; with the arranger empty there, " + COPY_FIX + " first, or it renders silent" : ""));
-        } else if (stopped) {
-            job.fixes.add("switch");
-            if (empty && content) job.fixes.add("copy");
-            job.warnings.add(id
-                    + " was stopped from the launcher, which overrides the arranger, so it renders silent whatever the arranger holds. Fix: "
-                    + SWITCH_FIX + " and export again"
-                    + (empty && content ? "; the arranger holds no clip in the range, so " + COPY_FIX + " first" : ""));
-        } else if (empty) {
-            job.fixes.add("copy");
-            job.warnings.add(id
-                    + " follows the arranger, which holds no clip in the exported range, so it renders silent (launcher clips are rendered only while it plays one). Fix: "
-                    + COPY_FIX + ", then export again");
+                    + ": launcher clip playback outside the observed "
+                    + HostLimits.SCENES
+                    + "-scene window was not checked; a clip playing outside it may have overridden the arranger.");
         }
     }
 
@@ -761,6 +792,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             then.run();
         } else if (back(before)) {
             restored(current, null);
+            then.run();
+        } else if (current.positionAfter != null && !back(current.positionAfter)
+                || current.returned && !back(current.start) && !back(current.end)) {
+            restored(current, "the play position moved after rendering; left alone");
             then.run();
         } else if (Boolean.TRUE.equals(transportSafety.playing())) {
             restored(current, "the transport is playing; the position was left alone");
@@ -1014,7 +1049,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 JsonArray warnings = new JsonArray();
                 for (String warning : current.warnings) warnings.add(warning);
                 result.add("warnings", warnings);
-                result.addProperty("next", fixNext(current.fixes));
+                if (!current.fixes.isEmpty()) result.addProperty("next", fixNext(current.fixes));
             }
         }
         return result;

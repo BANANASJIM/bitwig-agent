@@ -678,6 +678,7 @@ public final class AutomationModule implements HostModule {
         task(
                 op,
                 "track " + id,
+                false,
                 bridge,
                 check,
                 unchanged(id, track),
@@ -722,6 +723,7 @@ public final class AutomationModule implements HostModule {
     private void task(
             HostOperation op,
             String what,
+            boolean write,
             Access bridge,
             Runnable check,
             Runnable after,
@@ -739,7 +741,7 @@ public final class AutomationModule implements HostModule {
                     return compute.get();
                 },
                 serialized -> {
-                    check.run();
+                    if (!write) check.run();
                     after.run();
                     JsonObject out = JsonParser.parseString(serialized).getAsJsonObject();
                     finish.accept(out);
@@ -783,12 +785,10 @@ public final class AutomationModule implements HostModule {
         task(
                 op,
                 what,
+                write,
                 bridge,
                 check,
-                () -> {
-                    after.run();
-                    if (write) holds.release(QUARANTINE);
-                },
+                after,
                 () -> {
                     Target target = scoped.arrangerClip == null
                             ? scoped
@@ -823,6 +823,7 @@ public final class AutomationModule implements HostModule {
                         result = written(
                                 bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
                     } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
+                    if (write) holds.release(QUARANTINE);
                     return BoundedJson.serialize(
                             result,
                             HostLimits.RESPONSE_CHARS,

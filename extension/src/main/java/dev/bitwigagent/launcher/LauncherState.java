@@ -34,11 +34,12 @@ public final class LauncherState implements RenderModule.LauncherContent {
     static final int NOTE_GRID_SETTLE_MS = 150;
     private static final int NOTE_GRID_SIZE = 128;
 
-    /** Whether any slot of scenes 0-15 of the track in this bank slot holds a clip; null while one is unobserved. */
     @Override
     public Boolean hasContent(int track) {
+        if (!window.scenesObserved()) return null;
         boolean any = false;
-        for (int j = 0; j < Math.min(HostLimits.SCENES, window.sceneCount()); j++) {
+        int visible = Math.min(HostLimits.SCENES, Math.max(0, window.sceneCount() - window.sceneOffset()));
+        for (int j = 0; j < visible; j++) {
             Slot slot = slots[track][j];
             if (!slot.contentReady) return null;
             any |= slot.observedContent;
@@ -46,16 +47,22 @@ public final class LauncherState implements RenderModule.LauncherContent {
         return any;
     }
 
-    /** Whether a launcher clip of scenes 0-15 of the track is playing or queued (overriding the arranger); null while unobserved. */
     @Override
     public Boolean playing(int track) {
+        if (!window.scenesObserved()) return null;
         boolean any = false;
-        for (int j = 0; j < Math.min(HostLimits.SCENES, window.sceneCount()); j++) {
+        int visible = Math.min(HostLimits.SCENES, Math.max(0, window.sceneCount() - window.sceneOffset()));
+        for (int j = 0; j < visible; j++) {
             Slot slot = slots[track][j];
             if (!slot.playingReady || !slot.queuedReady) return null;
             any |= slot.api.isPlaying().get() || slot.api.isPlaybackQueued().get();
         }
         return any;
+    }
+
+    @Override
+    public boolean scenesComplete() {
+        return window.scenesObserved() && window.sceneOffset() == 0 && window.sceneCount() <= HostLimits.SCENES;
     }
 
     /** Whether the track was stopped from the launcher (Track.isStopped); null while unobserved. */
