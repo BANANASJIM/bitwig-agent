@@ -185,7 +185,7 @@ TRACKS_UNGROUP_DESCRIPTION = "Dissolve one group track by its ref (Bitwig's Ungr
 
 
 SPECS: dict[str, ToolSpec] = {
-    "tracks.list": ToolSpec(StatusArgs, TRACKS_LIST_DESCRIPTION, True, records="tracks"),
+    "tracks.list": ToolSpec(StatusArgs, TRACKS_LIST_DESCRIPTION, True, records="tracks", track_parents=True),
     "tracks.get": ToolSpec(
         TrackArgs,
         TRACKS_GET_DESCRIPTION,
@@ -232,6 +232,7 @@ SPECS: dict[str, ToolSpec] = {
             {"file": "/samples/Kick.wav", "position": {"after": EXAMPLE_TRACK}},
         ),
         requires=PROJECT_READY + NOT_RECORDING,
+        track_parents=True,
     ),
     "tracks.group": ToolSpec(
         TrackGroupArgs,
@@ -240,6 +241,7 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"targets": [EXAMPLE_TRACK, EXAMPLE_OTHER], "name": "Drums"},),
         requires=PROJECT_READY + NOT_RECORDING,
         annotations=ADD,
+        track_parents=True,
     ),
     "tracks.delete": ToolSpec(
         TrackArgs,
@@ -247,6 +249,7 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": EXAMPLE_TRACK},),
         requires=PROJECT_READY + STOPPED,
+        track_parents=True,
     ),
     "tracks.duplicate": ToolSpec(
         TrackArgs,
@@ -254,6 +257,7 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": EXAMPLE_TRACK},),
         requires=PROJECT_READY + NOT_RECORDING,
+        track_parents=True,
     ),
     "tracks.convert": ToolSpec(
         TrackConvertArgs,
@@ -270,5 +274,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"target": {**EXAMPLE_TRACK, "name": "Drums"}},),
         requires=PROJECT_READY + NOT_RECORDING,
         annotations=REMOVE,
+        track_parents=True,
     ),
 }

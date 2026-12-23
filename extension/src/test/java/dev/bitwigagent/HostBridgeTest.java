@@ -505,6 +505,85 @@ public final class HostBridgeTest {
         assertEquals(MethodSpecs.Transport.ANY, HostFixture.SPECS.get("clips.record").transport);
     }
 
+    private static int trackParentsGateCalls(MethodSpecs specs, String method, boolean childRead) {
+        Fake host = withUnplacedGroup();
+        int[] gateCalls = {0};
+        host.base.host.on("getHostVersion", args -> {
+            gateCalls[0]++;
+            return "6.1.10";
+        });
+        HostBridge bridge = host.bridge(specs);
+        if (childRead) {
+            List<CompletableFuture<JsonObject>> reply = new ArrayList<>();
+            host.base
+                    .host
+                    .proxy(ControllerHost.class)
+                    .scheduleTask(
+                            () -> reply.add(bridge.read(new HostOperation(host.deadline()), method, new JsonObject())),
+                            0);
+            for (int i = 0; i < 20 && (reply.isEmpty() || !reply.get(0).isDone()); i++) host.next();
+            reply.get(0).join();
+        } else {
+            call(host, bridge, method, new JsonObject());
+        }
+        return gateCalls[0];
+    }
+
+    @Test
+    void trackParentsRefreshFollowsMethodSpecs() {
+        assertEquals(0, trackParentsGateCalls(HostFixture.SPECS, "actions.list", false));
+        assertEquals(0, trackParentsGateCalls(HostFixture.SPECS, "actions.list", true));
+        assertEquals(1, trackParentsGateCalls(HostFixture.SPECS, "tracks.list", false));
+        assertEquals(1, trackParentsGateCalls(HostFixture.SPECS, "tracks.list", true));
+
+        JsonObject flipped = MethodSpecsTest.bundle();
+        flipped.getAsJsonObject("methods").getAsJsonObject("tracks.list").addProperty("trackParents", false);
+        flipped.getAsJsonObject("methods").getAsJsonObject("actions.list").addProperty("trackParents", true);
+        MethodSpecs flippedSpecs = MethodSpecs.parse(new java.io.StringReader(flipped.toString()));
+
+        assertEquals(0, trackParentsGateCalls(flippedSpecs, "tracks.list", false));
+        assertEquals(0, trackParentsGateCalls(flippedSpecs, "tracks.list", true));
+        assertEquals(1, trackParentsGateCalls(flippedSpecs, "actions.list", false));
+        assertEquals(1, trackParentsGateCalls(flippedSpecs, "actions.list", true));
+    }
+
+    private static Fake withUnplacedGroup() {
+        Fake host = new Fake();
+        String root = "00000000-0000-0000-0000-0000000000ff";
+        String low = "00000000-0000-0000-0000-000000000004";
+        String music = "00000000-0000-0000-0000-000000000005";
+        String self = "00000000-0000-0000-0000-0000000000ee";
+        host.base.tracks[0].child("channelId").data = low;
+        host.base.tracks[0].child("trackType").data = "Group";
+        host.base.tracks[0].child("isGroup").data = true;
+        setParent(host.base.tracks[0], self);
+        host.base.tracks[1].child("exists").data = true;
+        host.base.tracks[1].child("channelId").data = HostFixture.B;
+        host.base.tracks[1].child("trackType").data = "Audio";
+        setParent(host.base.tracks[1], low);
+        host.base.tracks[2].child("exists").data = true;
+        host.base.tracks[2].child("channelId").data = music;
+        host.base.tracks[2].child("trackType").data = "Group";
+        host.base.tracks[2].child("isGroup").data = true;
+        setParent(host.base.tracks[2], self);
+        host.base.tracks[3].child("exists").data = true;
+        host.base.tracks[3].child("channelId").data = HostFixture.C;
+        host.base.tracks[3].child("trackType").data = "Audio";
+        setParent(host.base.tracks[3], music);
+        host.base.tracks[4].child("exists").data = true;
+        host.base.tracks[4].child("channelId").data = HostFixture.A;
+        host.base.tracks[4].child("trackType").data = "Audio";
+        setParent(host.base.tracks[4], root);
+        host.trackBank.put("itemCount", 5);
+        return host;
+    }
+
+    private static void setParent(FakeHost track, String id) {
+        FakeHost parent = track.child("createParentTrack");
+        parent.child("exists").data = true;
+        parent.child("channelId").data = id;
+    }
+
     @Test
     void handlersMustMatchTheBundle() {
         JsonObject extra = MethodSpecsTest.bundle();

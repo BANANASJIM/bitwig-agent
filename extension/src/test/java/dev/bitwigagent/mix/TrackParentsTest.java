@@ -119,14 +119,6 @@ public final class TrackParentsTest {
     }
 
     @Test
-    void theMethodsThatReadTheTreeAreTheOnesThatRefresh() {
-        for (String method : List.of("tracks.list", "tracks.insert", "tracks.group", "tracks.delete"))
-            assertTrue(TrackParents.reads(method), method);
-        for (String method : List.of("tracks.set", "tracks.select", "devices.list"))
-            assertFalse(TrackParents.reads(method), method);
-    }
-
-    @Test
     void refreshPrunesRememberedParentsNoLongerInTheTrackWindow() {
         HostFixture f = layout();
         FakeAccess access = new FakeAccess();

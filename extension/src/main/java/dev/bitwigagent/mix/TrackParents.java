@@ -14,10 +14,6 @@ import java.util.*;
  * reads them again, so a group moved in Bitwig since is not placed from an old answer.
  */
 public final class TrackParents {
-    /** Methods that read the tree, so start with the parents of the groups pre-order cannot place. */
-    private static final Set<String> READERS = Set.of(
-            "tracks.list", "tracks.insert", "tracks.group", "tracks.delete", "tracks.duplicate", "tracks.ungroup");
-
     /** The native parent lookup, run on the document thread. */
     public interface Access {
         void execute(Runnable work);
@@ -34,10 +30,6 @@ public final class TrackParents {
         this.scheduler = scheduler;
         this.window = window;
         this.access = access;
-    }
-
-    public static boolean reads(String method) {
-        return READERS.contains(method);
     }
 
     public void refresh(HostOperation op, Runnable then) {
