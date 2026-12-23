@@ -739,10 +739,11 @@ public final class RemoteModuleTest {
 
     /** A control whose cache is not fresh (rebound, never re-reported), with the model answering as {@code held}. */
     private static DeviceFixture notFresh(RemoteModule.NativeValues model) {
-        DeviceFixture f = DeviceFixture.twins();
+        DeviceFixture f = new DeviceFixture();
+        f.seedTwins(false, false);
+        f.start(model, null);
         rebind(f, 1);
         f.flush();
-        f.remote.nativeValues = model;
         f.controls[1][0].child("value").notifyWrites = false;
         return f;
     }
@@ -802,11 +803,17 @@ public final class RemoteModuleTest {
 
     @Test
     void aChangeOfTheRemoteStateDuringTheNativeReadIsTargetChangedNeverAlreadyMatched() {
-        DeviceFixture f = notFresh(null);
-        f.remote.nativeValues = (op, device, page, pageName, pageCount, slot, done, failed) -> {
-            f.controls[1][0].child("name").emit("Remapped");
-            done.accept(.6);
-        };
+        DeviceFixture f = new DeviceFixture();
+        f.seedTwins(false, false);
+        f.start(
+                (op, device, page, pageName, pageCount, slot, done, failed) -> {
+                    f.controls[1][0].child("name").emit("Remapped");
+                    done.accept(.6);
+                },
+                null);
+        rebind(f, 1);
+        f.flush();
+        f.controls[1][0].child("value").notifyWrites = false;
         JsonObject current = get(f, 1);
         HostOperation op = f.run(f.parameters(), "parameters.set", write(ref(current, 0), .6), f.host.tasks.after(20));
         f.finishOrError(op);
@@ -816,8 +823,9 @@ public final class RemoteModuleTest {
 
     @Test
     void aFreshCacheNeverAsksTheNativeModel() {
-        DeviceFixture f = DeviceFixture.twins();
-        f.remote.nativeValues = (op, device, page, pageName, pageCount, slot, done, failed) -> fail("no native read");
+        DeviceFixture f = new DeviceFixture();
+        f.seedTwins(false, false);
+        f.start((op, device, page, pageName, pageCount, slot, done, failed) -> fail("no native read"), null);
         JsonObject current = get(f, 1);
         assertEquals("applied", call(f, ref(current, 0), .3).get("outcome").getAsString());
         assertEquals(
@@ -845,9 +853,8 @@ public final class RemoteModuleTest {
         f.top.seed("Rack");
         DeviceFixture.Rack rack = f.rack(0);
         rack.layer(0, DeviceFixture.LAYER_A, "Pad", "Delay");
-        f.start();
         List<JsonObject> sent = new ArrayList<>();
-        f.remote.nativePages = new HostModule() {
+        f.start(null, new HostModule() {
             @Override
             public Set<String> methods() {
                 return Set.of("devices.remote.get");
@@ -861,7 +868,7 @@ public final class RemoteModuleTest {
                 sent.add(p.getAsJsonObject("target"));
                 op.result.complete(new JsonObject());
             }
-        };
+        });
         f.run(f.remote, "devices.remote.get", params("target", rack.deviceRef(0, 0)));
         assertEquals(List.of(rack.deviceRef(0, 0)), sent, "read natively, like Track Controls");
         JsonObject page = Refs.remotePage(rack.deviceRef(0, 0), 0, "Main");

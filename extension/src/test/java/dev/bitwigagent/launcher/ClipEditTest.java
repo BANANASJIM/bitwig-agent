@@ -907,6 +907,25 @@ public final class ClipEditTest {
         assertEquals(1, f.services.holds.list().size(), "an unobserved double holds the slot");
     }
 
+    @Test
+    void doubleContentIgnoresCopiedNotesInBoundaryStep() {
+        for (double length : new double[] {4.0 / 3.0, 16.125, 0.0625}) {
+            LauncherFake f = new LauncherFake();
+            f.slots[0].content = true;
+            f.slots[0].name = "OddLoop";
+            f.slots[0].length = length;
+            f.put(0, 0, 0, 60, 100, 0.05);
+            if (length > 0.5) f.put(0, 0, 0.5, 64, 90, 0.25);
+            JsonObject r = f.call("clips.transform", params("targets", clips(f, 0), "op", "doubleContent"));
+            assertEquals("applied", r.get("outcome").getAsString(), "length=" + length);
+            JsonObject entry = r.getAsJsonArray("entries").get(0).getAsJsonObject();
+            assertEquals("applied", entry.get("outcome").getAsString(), "length=" + length);
+            assertEquals(length * 2, f.slots[0].length, 1e-9);
+            assertNotNull(f.at(0, 0, length, 60));
+            assertTrue(f.services.holds.list().isEmpty());
+        }
+    }
+
     private static JsonArray clips(LauncherFake f, int... scenes) {
         JsonArray out = new JsonArray();
         for (int scene : scenes) out.add(f.clip(scene));

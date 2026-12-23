@@ -418,7 +418,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             access.get(op);
             result.addProperty("available", true);
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             result.addProperty("available", false);
             result.addProperty("reason", error.getMessage());
         }

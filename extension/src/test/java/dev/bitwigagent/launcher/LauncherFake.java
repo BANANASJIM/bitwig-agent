@@ -351,7 +351,18 @@ public final class LauncherFake {
         });
         clip.on("duplicateContent", a -> {
             duplicates++;
-            if (applyClipOp) slots[selected].length *= 2;
+            if (applyClipOp) {
+                double length = slots[selected].length;
+                long from = Note.ticks(loopStart), to = Note.ticks(loopStart + length), shift = Note.ticks(length);
+                for (Map.Entry<String, TreeMap<Long, Stored>> row : rows.entrySet()) {
+                    if (!row.getKey().startsWith(selected + ":")) continue;
+                    Map<Long, Stored> copied = new TreeMap<>();
+                    for (Map.Entry<Long, Stored> e :
+                            row.getValue().subMap(from, to).entrySet()) copied.put(e.getKey() + shift, e.getValue());
+                    row.getValue().putAll(copied);
+                }
+                slots[selected].length = length * 2;
+            }
             return null;
         });
         clip.live("getLoopStart", () -> loopStart);

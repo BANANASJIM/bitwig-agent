@@ -1776,8 +1776,7 @@ public final class GridModuleTest {
     void trackControlsPagesAreReadAndEditedHereAndDevicesRemoteGetSendsThemOn() {
         Fixture f = new Fixture();
         JsonObject track = Refs.track(HostFixture.A, "Track"), controls = Refs.controls(track);
-        RemoteModule remotes = f.host.services.remote();
-        remotes.nativePages = f.module;
+        RemoteModule remotes = f.host.services.remote(null, f.module);
         JsonObject get = new JsonObject();
         get.add("target", controls);
         get.addProperty("page", 2);

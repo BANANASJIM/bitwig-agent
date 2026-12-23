@@ -115,6 +115,10 @@ final class DeviceFixture {
     }
 
     void start() {
+        start(null, null);
+    }
+
+    void start(RemoteModule.NativeValues nativeValues, HostModule nativePages) {
         for (int d = 0; d < 2; d++) {
             if (silent.contains("getName")) pages[d].child("getName").notifyInitial = false;
             for (int r = 0; r < 8; r++)
@@ -123,7 +127,9 @@ final class DeviceFixture {
         }
         if (deferredPageSwitch) for (int d = 0; d < 2; d++) pages[d].child("selectedPageIndex").notifyWrites = false;
         services = new TestServices(host.host.proxy(ControllerHost.class), host.tasks::now, natives);
-        remote = services.remote();
+        remote = nativeValues == null && nativePages == null
+                ? services.remote()
+                : services.remote(nativeValues, nativePages);
     }
 
     private void switchedPage(FakeHost page) {
