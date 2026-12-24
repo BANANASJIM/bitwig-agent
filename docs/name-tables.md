@@ -72,7 +72,7 @@ For each new Bitwig release the maintainer ships a table quickly, then verifies 
 
 The obfuscator runs separately for every Bitwig release and for every platform build. For 6.1.7 the Linux, Windows and macOS jars differ, and so do their member names. A table made on the Linux jar therefore does not bind on the Windows or macOS jar of the same version, and no table carries over to the next release.
 
-The mapping is mechanical but not blind: `scripts/remap` parses both jars as data (it never loads or runs host code), matches each member inside its own declaring class, and reports how confident each match is.
+The mapping is mechanical but not blind: `scripts/remap` parses both jars as data (it never loads or runs host code), pairs what it can by the type and property numbers Bitwig keeps across releases, matches each remaining member inside its own declaring class, and reports how confident each match is.
 
 ## Checklist
 
