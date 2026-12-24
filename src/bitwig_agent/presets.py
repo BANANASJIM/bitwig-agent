@@ -190,11 +190,24 @@ def _contains(value: Any, needle: str) -> bool:
     return needle in _norm(" ".join(value) if isinstance(value, list) else str(value or ""))
 
 
+def _parse_tags(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    parts = [raw] if isinstance(raw, str) else raw
+    return [word.casefold() for part in parts for word in str(part).split() if word]
+
+
+def _matches_tags(entry: dict[str, Any], wanted: list[str]) -> bool:
+    present = {tag.casefold() for tag in entry.get("tags", ())}
+    return all(tag in present for tag in wanted)
+
+
 def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) -> dict[str, Any]:
     entries, searched = scan(roots if roots is not None else default_roots())
     words = [_norm(w) for w in args.get("query", "").split() if _norm(w)]
     device = _device_norm(args["deviceName"]) if args.get("deviceName") else None
     category = _norm(args["category"]) if args.get("category") else None
+    tags = _parse_tags(args.get("tags"))
     kind = args.get("deviceType")
     hits = []
     for entry in entries:
@@ -205,6 +218,8 @@ def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) ->
         if category and not any(
             _contains(entry.get(k), category) for k in ("category", "deviceCategory", "folders", "package")
         ):
+            continue
+        if tags and not _matches_tags(entry, tags):
             continue
         near, far = _haystack(entry)
         if any(w not in near and w not in far for w in words):

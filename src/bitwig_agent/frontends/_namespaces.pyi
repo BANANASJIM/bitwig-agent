@@ -1248,6 +1248,7 @@ class _SyncPresetsNamespace:
         limit: int = ...,
         offset: int = ...,
         query: str = ...,
+        tags: Sequence[str] | str = ...,
         timeoutMs: int = ...,
     ) -> dict[str, Any]: ...
 
@@ -2900,6 +2901,7 @@ class _AsyncPresetsNamespace:
         limit: int = ...,
         offset: int = ...,
         query: str = ...,
+        tags: Sequence[str] | str = ...,
         timeoutMs: int = ...,
     ) -> dict[str, Any]: ...
 
