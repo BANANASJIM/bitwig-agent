@@ -143,7 +143,7 @@ class Mapper:
                 flags_ok = False
         class_status, class_evidence = self.class_state(decl)
         sound = rec.get("body", "no-body") in SOUND_BODIES and "masked" not in rec.get("body_note", "")
-        if how.startswith("unique-descriptor") and flags_ok and class_status == "exact" and sound:
+        if how.startswith(("property-number", "unique-descriptor")) and flags_ok and class_status == "exact" and sound:
             status = "exact"
         elif flags_ok and class_status in ("exact", "confident"):
             status = "confident"

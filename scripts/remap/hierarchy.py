@@ -3,7 +3,7 @@
 from collections import defaultdict
 from functools import cache
 
-from .classfile import ACC_INTERFACE, ACC_PUBLIC, ClassFile, Member
+from .classfile import ACC_INTERFACE, ACC_PRIVATE, ACC_PROTECTED, ACC_PUBLIC, ACC_STATIC, ClassFile, Member
 from .classmap import Jar
 
 
@@ -68,6 +68,23 @@ class Hierarchy:
             if any(m.name == name and m.desc == desc for m in self.members(n, field)):
                 return n
         return None
+
+    def overridden(self, owner: str, name: str, desc: str) -> list[str]:
+        """The class of the instance method a call on `owner` resolves to, then those whose declaration it overrides."""
+        found: list[str] = []
+        for n in self.chain(owner):
+            for m in self.jar[n].methods:
+                if (m.name, m.desc) != (name, desc) or m.access & ACC_STATIC:
+                    continue
+                if not found and m.access & ACC_PRIVATE:
+                    return [n]
+                package = n.rpartition("/")[0]
+                inherited = m.access & (ACC_PUBLIC | ACC_PROTECTED) or (
+                    not m.access & ACC_PRIVATE and package in {f.rpartition("/")[0] for f in found}
+                )
+                if not found or inherited:
+                    found.append(n)
+        return found
 
     def members(self, name: str, field: bool) -> list[Member]:
         c = self.jar[name]

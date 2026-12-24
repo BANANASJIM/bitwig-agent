@@ -12,7 +12,8 @@ FIELD_REF, METHOD_REF, INTERFACE_METHOD_REF, NAME_AND_TYPE = 9, 10, 11, 12
 METHOD_HANDLE, METHOD_TYPE, DYNAMIC, INVOKE_DYNAMIC, MODULE, PACKAGE = 15, 16, 17, 18, 19, 20
 REFS = (FIELD_REF, METHOD_REF, INTERFACE_METHOD_REF, NAME_AND_TYPE, DYNAMIC, INVOKE_DYNAMIC)
 
-ACC_PUBLIC, ACC_STATIC, ACC_FINAL, ACC_INTERFACE, ACC_ABSTRACT = 0x1, 0x8, 0x10, 0x200, 0x400
+ACC_PUBLIC, ACC_PRIVATE, ACC_PROTECTED, ACC_STATIC, ACC_FINAL = 0x1, 0x2, 0x4, 0x8, 0x10
+ACC_INTERFACE, ACC_ABSTRACT = 0x200, 0x400
 
 TABLESWITCH, LOOKUPSWITCH, WIDE, IINC = 0xAA, 0xAB, 0xC4, 0x84
 WIDE_IINC_LENGTH, WIDE_LENGTH = 6, 4
@@ -26,6 +27,9 @@ LENGTH.update({0xB9: 5, 0xBA: 5, 0xC5: 4, 0xC8: 5, 0xC9: 5})
 CP_OPERAND = {0x12: 1} | dict.fromkeys((0x13, 0x14, *range(0xB2, 0xBC), 0xBD, 0xC0, 0xC1, 0xC5), 2)
 BRANCHES = (*range(0x99, 0xA9), 0xC6, 0xC7)
 WIDE_BRANCHES = (0xC8, 0xC9)
+PUTFIELD, INVOKEVIRTUAL, INVOKESPECIAL = 0xB5, 0xB6, 0xB7
+GOTO, GOTO_W, ATHROW = 0xA7, 0xC8, 0xBF
+ENDS = (GOTO, GOTO_W, ATHROW, *range(0xAC, 0xB2))  # control never reaches the next instruction
 
 
 @dataclass(frozen=True)
@@ -163,3 +167,21 @@ def instructions(body: bytes) -> Iterator[tuple[int, int, int, int | None]]:
                 index = body[p + 1] if CP_OPERAND[op] == 1 else struct.unpack_from(">H", body, p + 1)[0]
             p += LENGTH[op]
         yield start, p, op, index
+
+
+def first_switch(body: bytes) -> tuple[int, dict[int, int]] | None:
+    """The first switch of a method body as instruction indexes: its default case, and every key's case."""
+    rows = list(instructions(body))
+    index = {start: k for k, (start, _, _, _) in enumerate(rows)}
+    start, op = next(((row[0], row[2]) for row in rows if row[2] in (TABLESWITCH, LOOKUPSWITCH)), (0, None))
+    if op is None:
+        return None
+    at = (start + 4) & ~3
+    (default,) = struct.unpack_from(">i", body, at)
+    if op == LOOKUPSWITCH:
+        (count,) = struct.unpack_from(">i", body, at + 4)
+        targets = dict(struct.unpack_from(">ii", body, at + 8 + 8 * k) for k in range(count))
+    else:
+        low, high = struct.unpack_from(">ii", body, at + 4)
+        targets = {low + k: struct.unpack_from(">i", body, at + 12 + 4 * k)[0] for k in range(high - low + 1)}
+    return index[start + default], {key: index[start + offset] for key, offset in targets.items()}

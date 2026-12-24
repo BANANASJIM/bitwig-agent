@@ -12,9 +12,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from remap import classfile, classmap, inventory, table, typenumbers
+from remap import classfile, classmap, inventory, propertynumbers, table, typenumbers
 from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
+from remap.hierarchy import Hierarchy
+from remap.members import Members
 from tooling import sha256_of
 
 OBJECT = "java/lang/Object"
@@ -23,10 +25,10 @@ OPCODES = {"getstatic": 0xB2, "getfield": 0xB4, "invokevirtual": 0xB6, "invokesp
 # tableswitch 0..1, lookupswitch {7}, wide iinc, wide iload, ifeq, goto_w: switches start at offset 0, so 3 pad bytes
 SWITCHES = (
     bytes([0xAA, 0, 0, 0])
-    + struct.pack(">iii", 20, 0, 1)
-    + struct.pack(">ii", 20, 20)
+    + struct.pack(">iii", 24, 0, 1)
+    + struct.pack(">ii", 24, 24)
     + bytes([0xAB, 0, 0, 0])
-    + struct.pack(">iiii", 12, 1, 7, 12)
+    + struct.pack(">iiii", 20, 1, 7, 20)
     + bytes([0xC4, 0x84, 0, 1, 0, 1, 0xC4, 0x15, 0, 1, 0x99, 0, 3, 0xC8, 0, 0, 0, 5])
 )
 
@@ -706,3 +708,199 @@ def test_int_pushes_and_switches_read_as_numbers():
         80000,
         None,
     ]
+
+
+ILOAD_2, ILOAD_3, ALOAD_1 = 0x1C, 0x1D, 0x2B
+SET = [ALOAD_0, ILOAD_1, RETURN]
+SET_IF_CHANGED = [ILOAD_1, ALOAD_0, RETURN]
+DISPATCH_OLD, DISPATCH_NEW = "(Lmodel;IZ)V", "(IZ)V"
+
+
+@dataclass
+class Case:
+    """How the cases of a synthetic dispatcher reach their setter."""
+
+    before: bytes = b""
+    call: str = "invokevirtual"
+
+
+STRAIGHT = Case()
+
+
+def dispatcher(name: str, owner: str, cases: dict[int, str], old: bool, form: Case = STRAIGHT) -> tuple:
+    """A dispatcher of boolean setters: 6.1.10 hands on the object it is given, 6.2 dispatches on itself."""
+    desc = DISPATCH_OLD if old else DISPATCH_NEW
+    number, value, target = (ILOAD_2, ILOAD_3, ALOAD_1) if old else (ILOAD_1, ILOAD_2, ALOAD_0)
+    size, case = 11 + 8 * len(cases), 6 + len(form.before)  # as in `factory`; a case is two loads, a call and a return
+    keys = b"".join(struct.pack(">ii", n, size + case * k) for k, n in enumerate(sorted(cases)))
+    code: list = [
+        number,
+        bytes([0xAB, 0, 0]) + struct.pack(">ii", size + case * len(cases), len(cases)) + keys,
+    ]
+    for n in sorted(cases):
+        code += [form.before, target, value, (form.call, owner, cases[n], "(Z)V"), RETURN]
+    passed = [ALOAD_0, *([ALOAD_1] if old else []), number, value]
+    return (0x1, name, desc, [*code, *passed, ("invokespecial", "root", name, desc), RETURN])
+
+
+def numbered_jars(tmp_path, old_type: list[Spec], new_type: list[Spec]) -> Members:
+    """Both jars around one class with a plain name, aligned without declaration order."""
+    jars = write_jar(tmp_path / "old.jar", old_type), write_jar(tmp_path / "new.jar", new_type)
+    old, new = (classfile.read_jar(jar) for jar in jars)
+    return Members(classmap.build(old, new), use_order=False)
+
+
+def setters(names: dict[str, list]) -> list[tuple]:
+    return [(0x1, name, "(Z)V", code) for name, code in names.items()]
+
+
+BASE = "com/acme/NoteBase"
+OLD_TYPE = [
+    Spec("root"),
+    Spec("model", super=BASE),
+    Spec(
+        "descriptor",
+        super="root",
+        methods=[
+            dispatcher("s1", "model", {10: "aA", 11: "aB"}, old=True),
+            dispatcher("s2", "model", {10: "aC", 11: "aD"}, old=True),
+        ],
+    ),
+    Spec(BASE, methods=setters({"aA": SET, "aB": SET, "aC": SET_IF_CHANGED, "aD": SET_IF_CHANGED})),
+]
+
+
+def test_property_numbers_pair_same_shaped_members_of_both_forms(tmp_path):
+    new_type = [
+        Spec("root"),
+        Spec(
+            BASE,
+            super="root",
+            methods=[
+                *setters({"xD": SET_IF_CHANGED, "xB": SET, "xA": SET, "xC": SET_IF_CHANGED}),
+                dispatcher("t1", BASE, {10: "xA", 11: "xB"}, old=False),
+                dispatcher("t2", BASE, {10: "xC", 11: "xD"}, old=False),
+            ],
+        ),
+    ]
+    members = numbered_jars(tmp_path, OLD_TYPE, new_type)
+    alignment = members.align(BASE)
+    assert {a[1]: b[1] for a, b in alignment.pairs.items()} == {"aA": "xA", "aB": "xB", "aC": "xC", "aD": "xD"}
+    assert alignment.evidence["m", "aB", "(Z)V"] == "property-number(11)"
+
+    names: table.Table = {
+        "classes": {"note": "com.acme.NoteBase"},
+        "members": {"note.setMuted": {"owner": "note", "name": "aB", "desc": "(Z)V"}},
+    }
+    result = run_table(tmp_path / "old.jar", tmp_path / "new.jar", names, use_order=False)
+    assert result["table"]["members"]["note.setMuted"] == {"owner": "note", "name": "xB", "desc": "(Z)V"}
+    assert result["symbols"]["com.acme.NoteBase.aB(Z)V"]["status"] == "exact"
+
+
+@pytest.mark.parametrize(
+    ("bodies", "first", "second"),
+    [
+        ({"xA": SET_IF_CHANGED, "xB": SET_IF_CHANGED}, {10: "xA", 11: "xB"}, {}),
+        ({"xA": SET, "xB": SET}, {12: "xA", 13: "xB"}, {}),
+        ({"xA": SET, "xB": SET}, {10: "xA"}, {10: "xB"}),
+        ({"xA": SET, "xB": SET}, {10: "xA", 11: "xA"}, {}),
+    ],
+    ids=["other opcodes", "other numbers", "two members of one form", "one member for two"],
+)
+def test_a_number_that_does_not_single_out_a_member_pairs_nothing(tmp_path, bodies, first, second):
+    dispatchers = [dispatcher(n, BASE, cases, old=False) for n, cases in (("t1", first), ("t2", second)) if cases]
+    new_type = [Spec("root"), Spec(BASE, super="root", methods=[*setters(bodies), *dispatchers])]
+    old_type = [
+        *OLD_TYPE[:2],
+        Spec("descriptor", super="root", methods=[dispatcher("s1", "model", {10: "aA", 11: "aB"}, old=True)]),
+        Spec(BASE, methods=setters({"aA": SET, "aB": SET})),
+    ]
+    assert numbered_jars(tmp_path, old_type, new_type).align(BASE).pairs == {}
+
+
+def test_a_member_whose_numbers_disagree_pairs_nothing(tmp_path):
+    old_type = [
+        *OLD_TYPE[:2],
+        Spec("descriptor", super="root", methods=[dispatcher("s1", "model", {10: "aA", 11: "aA"}, old=True)]),
+        Spec(BASE, methods=setters({"aA": SET, "aB": SET})),
+    ]
+    new_type = [
+        Spec("root"),
+        Spec(
+            BASE,
+            super="root",
+            methods=[
+                *setters({"xA": SET, "xB": SET}),
+                dispatcher("t1", BASE, {10: "xA", 11: "xB"}, old=False),
+            ],
+        ),
+    ]
+    assert numbered_jars(tmp_path, old_type, new_type).align(BASE).pairs == {}
+
+
+def numbers_of(tmp_path, classes: list[Spec], *dispatchers: tuple) -> propertynumbers.Numbers:
+    specs = [Spec("root"), *classes, Spec("descriptor", super="root", methods=list(dispatchers))]
+    return propertynumbers.numbers(Hierarchy(classfile.read_jar(write_jar(tmp_path / "a.jar", specs))))
+
+
+def test_numbers_reach_the_declarations_a_member_overrides(tmp_path):
+    public, protected, package_private, private, static = 0x1, 0x4, 0x0, 0x2, 0x9
+
+    def declares(name: str, access: int, parent: str = OBJECT) -> Spec:
+        return Spec(name, super=parent, methods=[(access, "aA", "(Z)V", SET)])
+
+    def reached(*classes: Spec) -> set[str]:
+        return set(numbers_of(tmp_path, list(classes), dispatcher("s1", classes[-1].name, {10: "aA"}, old=True)))
+
+    assert reached(declares("p/Top", public), declares("q/Low", public, "p/Top")) == {"p/Top", "q/Low"}
+    assert reached(declares("p/Top", protected), declares("q/Low", public, "p/Top")) == {"p/Top", "q/Low"}
+    assert reached(declares("p/Top", private), declares("p/Low", public, "p/Top")) == {"p/Low"}
+    assert reached(declares("p/Top", static), declares("p/Low", public, "p/Top")) == {"p/Low"}
+    assert reached(declares("p/Top", package_private), declares("q/Low", public, "p/Top")) == {"q/Low"}
+    assert reached(declares("p/Top", package_private), declares("p/Low", public, "p/Top")) == {"p/Top", "p/Low"}
+    transitive = declares("p/Top", package_private), declares("p/Mid", public, "p/Top")
+    assert reached(*transitive, declares("q/Low", public, "p/Mid")) == {"p/Top", "p/Mid", "q/Low"}
+    assert reached(declares("p/Top", public), declares("p/Low", private, "p/Top")) == {"p/Low"}
+    assert reached(declares("p/Top", public), Spec("q/Low", super="p/Top")) == {"p/Top"}
+
+
+def test_a_field_is_numbered_in_its_own_class_only(tmp_path):
+    specs = [Spec("top", fields=[(0x1, "on", "Z")]), Spec("mid", super="top", fields=[(0x1, "on", "Z")])]
+    hierarchy = Hierarchy(classfile.read_jar(write_jar(tmp_path / "a.jar", specs)))
+    assert propertynumbers.declarations(hierarchy, ("f", "mid", "on", "Z")) == ["mid"]
+    assert propertynumbers.declarations(hierarchy, ("f", "mid", "gone", "Z")) == []
+
+
+def passing_on(*default: str) -> tuple:
+    """A dispatcher whose default case calls `default`."""
+    *head, code = dispatcher("s1", "model", {10: "aA"}, old=True)
+    return (*head, [*code[:-2], default, RETURN])
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        passing_on("invokevirtual", "root", "s1", DISPATCH_OLD),
+        passing_on("invokespecial", "root", "<init>", DISPATCH_OLD),
+        passing_on("invokespecial", "root", "s1", "(Lmodel;[IZZ)V"),
+        dispatcher("s1", "model", {10: "aA"}, old=True, form=Case(before=bytes([ILOAD_3, 0x99, 0, 3]))),
+        dispatcher("s1", "model", {10: "aA"}, old=True, form=Case(call="invokespecial")),
+        (0x1, "s1", DISPATCH_OLD, [ILOAD_2, IRETURN]),
+        (0x401, "s1", DISPATCH_OLD, None),
+    ],
+    ids=["no superclass call", "constructor", "no number", "case branches", "special call", "no switch", "abstract"],
+)
+def test_only_straight_cases_of_dispatchers_number_members(tmp_path, method):
+    model = Spec("model", methods=setters({"aA": SET}))
+    assert numbers_of(tmp_path, [model], dispatcher("s1", "model", {10: "aA"}, old=True)) == {
+        "model": {("m", "aA", "(Z)V"): {10}}
+    }
+    assert numbers_of(tmp_path, [model], method) == {}
+
+
+def test_first_switch_reads_both_switches():
+    table_switch = bytes([ICONST_1, 0xAA, 0, 0]) + struct.pack(">iiiii", 25, 5, 6, 23, 24) + bytes([RETURN] * 3)
+    assert classfile.first_switch(table_switch) == (4, {5: 2, 6: 3})
+    lookup = bytes([ICONST_1, 0xAB, 0, 0]) + struct.pack(">iiii", 20, 1, 7, 19) + bytes([RETURN] * 2)
+    assert classfile.first_switch(lookup) == (3, {7: 2})
+    assert classfile.first_switch(bytes([RETURN])) is None
