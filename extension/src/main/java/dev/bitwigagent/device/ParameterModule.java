@@ -809,6 +809,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 }
 
                 @Override
+                public boolean asyncDisplay() {
+                    return true;
+                }
+
+                @Override
                 public void write(double x) {
                     ParameterModule.write(target, x);
                 }
