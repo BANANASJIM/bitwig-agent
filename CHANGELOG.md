@@ -9,6 +9,7 @@ The Python package and the Java extension are released as a matched pair: update
 ### Added
 
 - `presets.search` accepts optional `tags` filtering (a tag list or space-separated tag string) matching all requested tags case-insensitively against readable `.bwpreset` header tags.
+- `audio.analyze` adds `mode=key_fit`: how well polyphonic audio fits a key, per bass (41-260 Hz) and body (260-2200 Hz) band. It estimates the key (`detectedKey`, `detectedCorrelation`) and, given a `key`, reports `inKeyShare`, `bassInKeyShare`, `bodyInKeyShare`, `keyCorrelation` and `keyClash` (`clashThreshold`, default 0.28). Out-of-key harmonics of a saturated in-key bass are not counted as notes.
 
 ### Fixed
 
