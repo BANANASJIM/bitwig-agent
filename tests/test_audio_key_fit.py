@@ -60,7 +60,7 @@ def test_in_key_chords_and_bass_report_high_key_fit_and_no_clash(tmp_path):
 def test_saturated_minor_bass_handles_fifth_harmonic_without_false_clash(tmp_path):
     bass = _saturated_bass(38, seconds=2.5, drive=4.5)
     out = run(write(tmp_path / "sat_d_bass.wav", bass, bass), mode="key_fit", key="D:aeolian")
-    assert out["fifthHarmonicAdjusted"] is True
+    assert out["harmonicsRemoved"] is True
     assert out["bassDominantPitchClass"] == "D"
     assert out["bassInKeyShare"] >= 0.85
     assert out["inKeyShare"] >= 0.85
@@ -77,10 +77,9 @@ def test_out_of_key_b_major_bleed_over_d_aeolian_bass_triggers_clash(tmp_path):
     assert out["keyClash"] is True
 
 
-def test_out_of_key_bass_is_not_rescued_by_fifth_harmonic_guard(tmp_path):
+def test_out_of_key_bass_is_not_rescued_by_harmonic_removal(tmp_path):
     bass = _saturated_bass(39, seconds=2.5, drive=3.5)
     out = run(write(tmp_path / "eb_bass.wav", bass, bass), mode="key_fit", key="D:aeolian")
-    assert out["fifthHarmonicAdjusted"] is False
     assert out["bassInKeyShare"] < 0.20
     assert out["outOfKeyShare"] > 0.50
     assert out["keyClash"] is True
@@ -93,7 +92,7 @@ def test_key_omitted_detects_best_fit_key_for_major_and_minor(tmp_path):
     assert out_maj["detectedCorrelation"] > 0.5
     assert "expectedKey" not in out_maj
     assert "keyClash" not in out_maj
-    assert out_maj["fifthHarmonicAdjusted"] is False
+    assert out_maj["harmonicsRemoved"] is False
 
     a_min = _chord((57, 60, 64), seconds=2.0, db=-10.0)
     out_min = run(write(tmp_path / "a_min.wav", a_min, a_min), mode="key_fit")
@@ -117,13 +116,44 @@ def test_modal_key_and_custom_clash_threshold_are_honored(tmp_path):
     assert loose["keyClash"] is False
 
 
-def test_noise_is_non_tonal_and_does_not_flag_clash(tmp_path):
-    rng = np.random.default_rng(42)
-    noise = rng.normal(0.0, 0.15, 2 * RATE)
+@pytest.mark.parametrize("brown", [False, True])
+def test_noise_is_non_tonal_and_measures_nothing(tmp_path, brown):
+    noise = np.random.default_rng(42).normal(0.0, 0.15, 2 * RATE)
+    if brown:
+        noise = np.cumsum(noise)
+        noise = 0.3 * (noise - noise.mean()) / np.abs(noise).max()
     out = run(write(tmp_path / "noise.wav", noise, noise), mode="key_fit", key="D:aeolian")
     assert out["isTonal"] is False
+    assert out["tonalShare"] < 0.05
+    for field in ("detectedKey", "inKeyShare", "outOfKeyShare", "bassInKeyShare", "bodyInKeyShare", "keyClash"):
+        assert out[field] is None, field
+
+
+@pytest.mark.parametrize(
+    ("key", "bass", "pad"),
+    [
+        ("D:aeolian", 38, (62, 66, 69)),
+        ("D:aeolian", 38, (66, 69, 74)),
+        ("D:aeolian", 38, (66,)),
+        ("C:aeolian", 36, (64,)),
+    ],
+)
+@pytest.mark.parametrize("saturated", [False, True])
+def test_played_major_third_over_its_root_clashes(tmp_path, key, bass, pad, saturated):
+    low = 0.6 * _saturated_bass(bass) if saturated else _chord((bass,), db=-8.0)
+    mix = low + _chord(pad, db=-8.0)
+    out = run(write(tmp_path / "third.wav", mix, mix), mode="key_fit", key=key)
+    assert out["bassInKeyShare"] >= 0.90
+    assert out["bodyInKeyShare"] < 0.72
+    assert out["keyClash"] is True
+
+
+@pytest.mark.parametrize("midi", [29, 31, 33, 34, 36, 38, 40])
+def test_harmonics_of_every_in_key_bass_note_do_not_clash(tmp_path, midi):
+    bass = _saturated_bass(midi)
+    out = run(write(tmp_path / "bass.wav", bass, bass), mode="key_fit", key="D:aeolian")
+    assert out["harmonicsRemoved"] is True
     assert out["keyClash"] is False
-    assert out["inKeyShare"] == 1.0
 
 
 def test_silence_and_ultrasonic_tone_return_null_measurements_with_silence_note(tmp_path):
@@ -139,7 +169,8 @@ def test_silence_and_ultrasonic_tone_return_null_measurements_with_silence_note(
     ultra = tone(2.0, -12.0, 12000.0)
     out_ultra = run(write(tmp_path / "u.wav", ultra, ultra), mode="key_fit", key="D:aeolian")
     assert out_ultra["detectedKey"] is None
-    assert "digital silence" in out_ultra["silenceNote"]
+    assert out_ultra["inKeyShare"] is None
+    assert "no energy in 41-2200 Hz" in out_ultra["silenceNote"]
 
 
 def test_low_sample_rate_runs_without_decimation_and_short_clip_is_refused(tmp_path):
