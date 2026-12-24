@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `presets.search` accepts optional `tags` filtering (a tag list or space-separated tag string) matching all requested tags case-insensitively against readable `.bwpreset` header tags.
+
 ## [0.10.1] - 2026-12-23
 
 ### Changed

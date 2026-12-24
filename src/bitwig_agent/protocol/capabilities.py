@@ -452,7 +452,7 @@ PARTIAL = {
     "arranger-clips.edit-notes": Partial("scope", "Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available."),
     "notes-audio.slice-to-sampler": Partial("fields", "Launcher and timeline audio clips with one audio event become a sliced Sampler track with a clip that plays the slices, sliced by transients, beats or equal divisions; clips with several audio events are not taken, and a warped clip's slices play at the sample's own speed (Bitwig's own command bounces the clip first)."),
     "audio.event-tempo": Partial("fields", "Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported."),
-    "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites."),
+    "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator, category and tags; no collections or favorites."),
     "browser.sample-to-sampler": Partial("fields", "Makes a plain Sampler, which can then be sliced like a Ctrl-drop; the other drop options (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available."),
     "arranger-clips.list": Partial("scope", "The main clip lane only; automation clips and take or comp lanes are not read."),
     "arranger-clips.resize": Partial("fields", "Only the end edge moves."),

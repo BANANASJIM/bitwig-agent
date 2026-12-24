@@ -77,7 +77,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Search preset files by name, folder, creator and category | ◑ 6.1.10 — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#presetssearch) |
+| Search preset files by name, folder, creator and category | ◑ not yet — Searches preset files by name, folder, creator, category and tags; no collections or favorites. | [`presets.search`](../PROTOCOL.md#presetssearch) |
 | Browse the device catalog | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.catalog`](../PROTOCOL.md#devicescatalog) |
 | List a factory device's parameter names before inserting it † | ● 6.1.10 | [`devices.catalog`](../PROTOCOL.md#devicescatalog) |
 | Insert a device or preset | ● 6.1.10 | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
