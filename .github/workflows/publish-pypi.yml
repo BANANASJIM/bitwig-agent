@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified release to PyPI (requires configured Trusted Publisher and environment approval)
+        description: Publish the verified release to PyPI (requires configured Trusted Publisher on the tag-restricted pypi environment)
         required: true
         type: boolean
         default: false
@@ -154,7 +154,7 @@ jobs:
             echo 'Installed wheel and sdist consumers passed offline CLI and real MCP discovery with Python 3.11 / MCP 2.3.0.'
             echo 'No native Bitwig test or PyPI upload occurred in this job.'
             if [[ "$PUBLISH_REQUESTED" == true ]]; then
-              echo 'Publication was requested; only the separate environment-gated publish job can report an upload.'
+              echo 'Publication was requested; the separate pypi-environment publish job will report the upload.'
             else
               echo 'Verification-only run: publication was not requested.'
             fi

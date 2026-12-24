@@ -366,7 +366,7 @@ def cut(root: Path, args: argparse.Namespace) -> None:
             report("  " + subprocess.list2cmdline(command))
     report(
         f"Then open a pull request from release-{version} and merge it with a merge commit, so main contains the tag;"
-        " verify the draft's assets, publish it, and approve the pypi environment (docs/packaging.md)."
+        " verify the draft's assets and publish it so publish-pypi.yml promotes the verified release (docs/packaging.md)."
     )
 
 
