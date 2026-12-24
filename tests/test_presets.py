@@ -250,3 +250,52 @@ def test_device_name_preserves_punctuation_and_does_not_leak_sibling_devices(tmp
     assert names(presets.search({"deviceName": "Filter+"}, roots)) == ["Drive Sweep", "Factory Drive Sweep"]
     assert names(presets.search({"deviceName": "Filter"}, roots)) == ["Clean Lowpass", "Factory Clean Lowpass"]
     assert names(presets.search({"deviceName": "Reverb"}, library)) == []
+
+
+def _plain_with_tags(device, category, comment, tags):
+    meta = b"".join(
+        _string(k, v)
+        for k, v in [
+            ("comment", comment),
+            ("creator", "Ada"),
+            ("device_name", device),
+            ("device_type", "note_to_audio"),
+            ("preset_category", category),
+            ("tags", tags),
+        ]
+    )
+    return (
+        b"BtWg0003000200c6000016bf000000000000000000"
+        + struct.pack(">I", 4)
+        + b"meta"
+        + meta
+        + b"\x00" * 16
+        + b"PAYLOAD"
+    )
+
+
+def test_tags_filter_matches_single_and_multiple_tags_case_insensitively(tmp_path):
+    user = tmp_path / "Library" / "Presets" / "Polymer"
+    user.mkdir(parents=True)
+    (user / "Dark Pad.bwpreset").write_bytes(_plain_with_tags("Polymer", "Pad", "Slow wash", "dark warm analog"))
+    (user / "Bright Lead.bwpreset").write_bytes(_plain_with_tags("Polymer", "Lead", "Bright pluck", "bright warm"))
+    (user / "No Tags.bwpreset").write_bytes(_plain("Polymer", "note_to_audio", "Pad", "Ada", "Warmth inside comment"))
+    packages = tmp_path / "installed-packages" / "5.0" / "Bitwig" / "Essentials" / "Presets" / "Polymer"
+    packages.mkdir(parents=True)
+    (packages / "Encrypted Warm.bwpreset").write_bytes(b"BtWg0003000400b80000052d0000" + bytes(range(64)))
+    roots = [("user", tmp_path / "Library"), ("package", tmp_path / "installed-packages")]
+
+    assert names(presets.search({"tags": "warm"}, roots)) == ["Bright Lead", "Dark Pad"]
+    assert names(presets.search({"tags": "DARK"}, roots)) == ["Dark Pad"]
+    assert names(presets.search({"tags": "dark warm"}, roots)) == ["Dark Pad"]
+    assert names(presets.search({"tags": ["Warm", "Analog"]}, roots)) == ["Dark Pad"]
+    assert names(presets.search({"tags": ["dark", "bright"]}, roots)) == []
+    assert names(presets.search({"tags": "nonexistent"}, roots)) == []
+    assert names(presets.search({"tags": "war"}, roots)) == []
+
+    assert validate_call("presets.search", {"tags": "dark warm"})[0]["tags"] == "dark warm"
+    assert validate_call("presets.search", {"tags": ["dark", "warm"]})[0]["tags"] == ["dark", "warm"]
+    bad_cases: tuple[dict[str, object], ...] = ({"tags": ""}, {"tags": " \t "}, {"tags": []}, {"tags": ["   "]})
+    for bad in bad_cases:
+        with pytest.raises(ValidationError):
+            validate_call("presets.search", bad)

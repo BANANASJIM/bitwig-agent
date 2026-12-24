@@ -8,6 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
+- `presets.search` accepts optional `tags` filtering (a tag list or space-separated tag string) matching all requested tags case-insensitively against readable `.bwpreset` header tags.
 - `audio.analyze` adds `mode=key_fit` for polyphonic dual-band (`41-260 Hz` bass fundamental and `260-2200 Hz` harmonic body) harmonic key-fit analysis with 5th-harmonic (`(root + 4) % 12`) saturation handling, Krumhansl-Schmuckler key estimation (`detectedKey`, `detectedCorrelation`), optional `key` evaluation (`inKeyShare`, `outOfKeyShare`, `bassInKeyShare`, `keyCorrelation`, `keyClash`), and overridable `clashThreshold`.
 
 ## [0.10.1] - 2026-12-23

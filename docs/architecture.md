@@ -18,7 +18,7 @@ This guide describes the public Python/Java implementation. [PROTOCOL.md](../PRO
 | Controller/private native model | Public Controller API or exact-version native adapters | Domain-specific target checks, observation and write admission; Bitwig remains the state authority |
 | User to extension installation | `bitwig-agent-install` | Separate filesystem operation, matching release assets, checksum check and backup; not a DAW operation |
 
-The extension binds `127.0.0.1:61172`; the Python client connects to IPv4 loopback. The endpoint is **unauthenticated**. Any local process able to connect can control the host. Context tokens and expected names protect against some stale targeting; they are not credentials. Do not expose or forward the port to a network. `BITWIG_AGENT_PORT` sets the port on both sides: the Python client connects to it and the Java listener binds it.
+The extension binds `127.0.0.1:61172`; the Python client connects to IPv4 loopback. The endpoint is **unauthenticated**. Any local process able to connect can control the host. Refs and `expect` values protect against some stale targeting; they are not credentials. Do not expose or forward the port to a network. `BITWIG_AGENT_PORT` sets the port on both sides: the Python client connects to it and the Java listener binds it.
 
 ## Python ownership
 
@@ -71,6 +71,9 @@ Known couplings (follow-up; `tests/test_java_packages.py` is tightened once they
 - `core.Results` takes `host.ProjectState.Readiness`.
 - `host.DeviceSources` calls `device.NativeChains.nested`.
 - `nativehost.NativeGridInsertionAccess` checks the origin of the root `BitwigAgentExtension`.
+- `launcher` and `arranger` import each other, and so do `grid` and `device`.
+
+Responsibilities by class:
 
 - `BitwigAgentExtension` creates the bridge/listener, forwards controller flushes and closes services on exit.
 - `RpcServer` owns transport framing, admission, async reply dispatch (`workers` and `replies` pools sized to `MAX_IN_FLIGHT = 16`), and bounded response delivery (oversized responses report `out_of_bounds`). It does not own project state, selection or domain business logic.
@@ -121,7 +124,7 @@ On uncertainty, stop the writer, retain the response and ownership record, and r
 
 ## What a target means
 
-Public track UUIDs, root device indices and exact names address the **currently observed bank**. Direct parameters add source-bound context tokens; Remote Controls have an observed-page context; one-hop layer targets add discovery/context tokens. Grid controls require discovered module/port/control IDs and fresh raw compare-and-set preconditions. These mechanisms reject important stale-target cases, but are not persistent physical identity, a project revision lock or atomic exclusion of all host/user activity.
+A target is a structured ref taken from a read: it holds the fields that locate the object and the ones the host compares with what it finds there, ancestors included (`bitwig-agent help refs`; the field roles are in `protocol/refs.py`). Optional `expect` values compare current values before a write. A mismatch is `stale` and nothing is written. These checks reject important stale-target cases, but are not persistent physical identity, a project revision lock or atomic exclusion of all host/user activity.
 
 Names can change, same-metadata replacement can be ambiguous, and module/modulator UUIDs can change on reopen. Reacquire all relevant bindings when targets or project lifetimes change. `null`/unreadable/unsupported data is unknown, never an empty collection, zero, false or permission by default.
 
@@ -129,7 +132,7 @@ Names can change, same-metadata replacement can be ambiguous, and module/modulat
 
 - Track and scene windows come from `src/bitwig_agent/protocol/limits.py` through the protocol bundle; root devices are 16 per track and sends 32. Chains of layer devices are not observed through proxies: `NativeChains` walks them in the native document from a verified root device on every request. `project.read` pages track rows (`offset`/`limit`); other reads keep their own windows.
 - A Grid page's `window.complete` is page coverage. Whole-result coverage may still be partial, and stored connections are not proof of the active DSP graph.
-- MIDI reads use explicit channel/grid/window bounds and do not establish lossless arbitrary-clip export; selection/grid settling is not a general acknowledgement barrier.
+- With the native note binding, `notes.get` reads a clip's note rows exactly and selects nothing. The public fallback reads the 1/128-beat note grid of the selected clip (`exact:false`, one onset per cell); its grid settling is not a general acknowledgement barrier.
 - String panels are written only through `grid.apply` (Grid modules, e.g. Comment TEXT). Arranger clips (`arranger.list` and the arranger forms of `clips.*`), automation points on the arranger and in automation clips, a clip's own included (`automation.points.*`, `automation.clips.insert`) and track routing/device sidechains (`tracks.routing.*`, `devices.sidechain.*`, bank tracks only; hardware inputs by id, hardware outputs deferred) use version-gated native access; dedicated master/cue tools are outside the structured surface.
 - Version `0.10.1` maps private access by the loaded JAR’s SHA-256 in `shared/host.json`. Linux has entries for Bitwig Studio 6.1.4, 6.1.7 and 6.1.10. Windows and macOS have separate entries for 6.1.10 only. All use API 25. Other builds fail closed. The native harness checks Linux. See [Apple Silicon smoke tests](../VERIFICATION.md#macos-smoke-tests) for macOS coverage.
 

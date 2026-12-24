@@ -22,6 +22,8 @@ from bitwig_agent.protocol.limits import PRESET_PAGE, RENDER_TIMEOUT_MS, TRACK_W
 from bitwig_agent.protocol.positions import TrackPosition
 from bitwig_agent.protocol.refs import ClipRef, DeviceRef, TrackRef
 
+MAX_SEARCH_TAGS = 32
+
 
 class PresetSearchArgs(StatusArgs):
     query: str = omitted(
@@ -42,6 +44,9 @@ class PresetSearchArgs(StatusArgs):
         max_length=4096,
         description="Preset/device category from readable metadata, or a folder name (e.g. Synth Bass, Drums).",
     )
+    tags: Annotated[list[Nonempty], Field(min_length=1, max_length=MAX_SEARCH_TAGS)] | Nonempty = omitted(
+        description="Tag words that must all appear in the preset's readable header tags (list or space-separated string, e.g. ['dark', 'warm'] or 'dark warm'); case-insensitive exact tag match; encrypted package presets have no readable tags."
+    )
     limit: int = Field(
         default=25,
         ge=1,
@@ -54,6 +59,15 @@ class PresetSearchArgs(StatusArgs):
         le=1000000,
         description="Matching presets to skip (default 0); pass a previous window.nextOffset to read the next page.",
     )
+
+    @model_validator(mode="after")
+    def validate_tags(self) -> Self:
+        if self.tags is None:
+            return self
+        items = [self.tags] if isinstance(self.tags, str) else self.tags
+        if not [w for item in items for w in item.split() if w]:
+            raise ValueError("tags must contain a word")
+        return self
 
 
 PRESET_EXTENSION = ".bwpreset"
@@ -231,7 +245,7 @@ PRESETS_AUDITION_DESCRIPTION = (
 )
 
 
-PRESETS_SEARCH_DESCRIPTION = "Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. window {offset, limit, total, complete, nextOffset?} reports pagination; when complete is false, pass window.nextOffset as offset to fetch the next page. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads. It walks the user library (~/Bitwig Studio/Library) and installed packages (~/.BitwigStudio/installed-packages plus the macOS and Windows locations; BITWIG_PRESET_ROOTS replaces the roots) for .bwpreset files. Readable headers also give deviceCategory, and tags (a word list also matched by query words); encrypted package presets carry metadataReadable false, and deviceName then matches their folder names and category their folder and package names. Query words found in the name or folders rank above words found only in other fields, and an exact name match ranks first."
+PRESETS_SEARCH_DESCRIPTION = "Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, tags (list or space-separated words that must all match readable header tags, case-insensitive), limit/offset. window {offset, limit, total, complete, nextOffset?} reports pagination; when complete is false, pass window.nextOffset as offset to fetch the next page. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads. It walks the user library (~/Bitwig Studio/Library) and installed packages (~/.BitwigStudio/installed-packages plus the macOS and Windows locations; BITWIG_PRESET_ROOTS replaces the roots) for .bwpreset files. Readable headers also give deviceCategory, and tags (a word list also matched by query words and exact-filtered by tags); encrypted package presets carry metadataReadable false, and deviceName then matches their folder names and category their folder and package names. Query words found in the name or folders rank above words found only in other fields, and an exact name match ranks first."
 
 
 PRESETS_SAVE_DESCRIPTION = "Save a device's current state as a new .bwpreset file through the calls Bitwig's own Save Preset dialog makes (version-gated), changing no setting and not the project: Grid, built-in and plug-in devices, at the root or inside a chain. The preset's name is the file's name; creator, category, tags and description are written into its plain header, which presets.search reads. External samples are embedded, as the dialog does by default: the referenced samples are copied into the preset, so it can be as large as they are, and a large save may still be running at the deadline (an unknown result: inspect the file, never retry). Refused right before the job starts (an error, nothing written): an existing path (target_exists), a nearest existing folder that is not writable (invalid_target); missing folders are created. Bitwig's writer overwrites, so a file created at that path in the milliseconds before it writes is replaced. applied {file, bytes, name, ref, verification file_readback} once Bitwig's save job ended and the file's header parses to its end and holds the metadata written; load it with devices.insert {kind: file, path}. Ended without a file: unknown, reason job_failed (Bitwig shows an error dialog: ask the user to press OK, then inspect the folder). Not ended in time (deadline), or a header that does not read back (readback_mismatch): unknown; inspect the file, never retry. tags without a word are invalid; an empty creator is invalid (omit it to keep the creator the device's preset names, else Bitwig's own user name). Packaged samples are not embedded. A preset saved outside the user library (<user library>/Presets/<device name>/) is found by presets.search only with BITWIG_PRESET_ROOTS."
