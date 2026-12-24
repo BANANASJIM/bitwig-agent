@@ -1,10 +1,11 @@
-"""Whole-jar class map: stable names, type numbers, obfuscation-invariant fingerprints and neighbour propagation."""
+"""Whole-jar class map: stable names, type numbers, the numbered types below a class, obfuscation-invariant
+fingerprints and neighbour propagation."""
 
 import hashlib
 import re
 from collections import Counter, defaultdict
 
-from . import typenumbers
+from . import subtypes, typenumbers
 from .bytecode import Rename, class_refs, rename_desc, types_of
 from .classfile import ACC_STATIC, ClassFile, Member
 
@@ -45,6 +46,7 @@ PLAIN_SHORT_NAMES = frozenset(
 )
 LOOSE_LEVEL, STRUCTURE, STRINGS, CODE_SIZES = 0, 1, 2, 3  # each fingerprint level adds to the one below
 FINGERPRINT_LEVELS = (CODE_SIZES, STRINGS, STRUCTURE)  # LOOSE_LEVEL is weaker evidence, tried once the rest settled
+EXACT, EXACT_NUMBERED = ("stable-name", "fingerprint-L3", "fingerprint-L2"), ("type-number", "numbered-subtypes")
 AGREEMENT = 0.9
 MIN_VOTES = 2
 SUPER_VOTE, INTERFACE_VOTE, DESCRIPTOR_VOTE, CODE_VOTE = 3, 2, 2, 1
@@ -108,7 +110,7 @@ class ClassMap:
 
     def status(self, old: str) -> str:
         evidence = self.evidence.get(old, "")
-        if evidence in ("stable-name", "fingerprint-L3", "fingerprint-L2") or evidence.startswith("type-number"):
+        if evidence in EXACT or evidence.startswith(EXACT_NUMBERED):
             return "exact"
         if evidence == "fingerprint-L1" or evidence.startswith("propagation"):
             return "confident"
@@ -224,8 +226,12 @@ def settle(cm: ClassMap) -> None:
 def build(old: Jar, new: Jar) -> ClassMap:
     cm = ClassMap(old, new)
     # A class with a plain name in both jars is mapped already, and add() keeps that pair.
-    for a, (b, number) in typenumbers.pairs(old, new).items():
+    numbers = typenumbers.pairs(old, new)
+    for a, (b, number) in numbers.items():
         cm.add(a, b, f"type-number({number})")
+    numbered = {a: b for a, (b, _) in numbers.items() if cm.forward.get(a) == b}
+    for a, (b, count) in subtypes.pairs(old, new, numbered, cm.forward).items():
+        cm.add(a, b, f"numbered-subtypes({count})")
     fingerprint_round(cm, FINGERPRINT_LEVELS)
     settle(cm)
     fingerprint_round(cm, (LOOSE_LEVEL,))
