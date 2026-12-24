@@ -112,7 +112,7 @@ It pushes nothing. It prints the remaining commands: push the tag and the branch
 **After the command**, by hand:
 
 - Open a pull request from `release-X.Y.Z` and merge it with a merge commit (not squash), so `main` contains the tagged commit.
-- Check the release-tag workflow passed, download and verify the draft's assets, edit the notes if needed, then publish the release. Publishing starts `publish-pypi.yml` and `aur.yml`; the PyPI publish job waits for the `pypi` environment approval. Approve only when explicitly authorized ([prerequisites](#external-accountenvironment-prerequisites)). A manual `publish=false` run on the tag remains available for validation only.
+- Check the release-tag workflow passed, download and verify the draft's assets, edit the notes if needed, then publish the release. Publishing starts `publish-pypi.yml` and `aur.yml`; once the `vX.Y.Z` release artifacts pass verification, `publish-pypi.yml` publishes automatically to PyPI through the tag-restricted `pypi` environment ([prerequisites](#external-accountenvironment-prerequisites)). A manual `publish=false` run on the tag remains available for validation only.
 - After `aur.yml` passes, publish the recipe through the separate AUR Git repository's `master` branch ([maintenance](#maintaining-the-recipe)); confirm the public package version and maintainer before announcing helper-based installation.
 - Neither a pending PyPI publisher nor an AUR recipe establishes public package availability; retain GitHub release assets as an alternative installation source.
 
@@ -122,7 +122,7 @@ If a step fails before the first commit, the command restores the edited files a
 
 [`publish-pypi.yml`](https://github.com/BANANASJIM/bitwig-agent/blob/main/.github/workflows/publish-pypi.yml) runs automatically when a GitHub release is published, and publishes to PyPI (still behind the `pypi` environment and Trusted Publisher). It can also be dispatched manually; a manual run's `publish` boolean defaults to **false** (validation only). Ordinary pushes never trigger it. It requires an exact `refs/tags/vX.Y.Z` ref and matching package versions. The default validation run downloads the published GitHub wheel, sdist, extension and manifest, verifies the three unambiguous checksum entries, and exercises installed wheel and sdist consumption outside the checkout. Only the Python artifacts are staged for PyPI.
 
-A published non-draft GitHub release may retain its prerelease badge. The workflow still requires a stable-form `vX.Y.Z` tag and matching Python distribution metadata; a GitHub UI badge does not change the Python package version or the separate explicit publication approval.
+A published non-draft GitHub release may retain its prerelease badge. The workflow still requires a stable-form `vX.Y.Z` tag and matching Python distribution metadata; a GitHub UI badge does not change the Python package version.
 
 Run validation-only from the release tag:
 
@@ -130,7 +130,7 @@ Run validation-only from the release tag:
 gh workflow run publish-pypi.yml --ref vX.Y.Z -f publish=false
 ```
 
-The separate publish job runs on `release: published` or an explicit `publish=true` dispatch (never on `publish=false`), is gated by the `pypi` approval, uses GitHub environment **`pypi`**, and receives `id-token: write` there for short-lived OIDC credentials. The validation job has read-only permissions. No long-lived PyPI API token should be introduced. The publication job promotes the validated Python artifacts instead of checking out and rebuilding project source.
+The separate publish job runs automatically on `release: published` or an explicit `publish=true` dispatch (never on `publish=false`), uses GitHub environment **`pypi`** (restricted to `v*` tags), and receives `id-token: write` there for short-lived OIDC credentials. The validation job has read-only permissions. No long-lived PyPI API token should be introduced. The publication job promotes the validated Python artifacts instead of checking out and rebuilding project source.
 
 ### External account/environment prerequisites
 
@@ -146,15 +146,15 @@ An authorized maintainer must confirm these bindings before promotion; the workf
 
 For this existing PyPI project, confirm ownership by `bananasjim` and the configured publisher above. For a new project only, use PyPI's **pending publisher** setup under the intended account; it does not reserve or publish a project name. Never create a new pending publisher instead of confirming an existing project's ownership.
 
-The repository's GitHub `pypi` environment has been configured with required reviewer `BANANASJIM` and deployment tag pattern `v*`, not branches. Self-review is permitted so the sole maintainer can deliberately approve their own run; this is not independent two-person review. The workflow itself additionally enforces the stricter `vX.Y.Z` tag syntax. Reconfirm environment protections before publishing because account settings are mutable and are not created by the workflow file.
+The repository's GitHub `pypi` environment is configured with deployment tag pattern `v*` (not branches) and no manual reviewer gate, so publishing a `vX.Y.Z` GitHub release promotes the verified artifacts to PyPI automatically. The workflow itself additionally enforces the stricter `vX.Y.Z` tag syntax. Reconfirm environment protections before publishing because account settings are mutable and are not created by the workflow file.
 
-Only after validation passes, prerequisites are confirmed and publication is explicitly authorized:
+To re-run publication manually on an already-published tag:
 
 ```sh
 gh workflow run publish-pypi.yml --ref vX.Y.Z -f publish=true
 ```
 
-Approve the environment deployment deliberately, observe the workflow result, then check the actual PyPI project/version and consume its artifacts before announcing index-based installation. OIDC setup, environment approval and a successful upload are separate evidence. GitHub attestation/provenance does not establish native DAW acceptance.
+Observe the workflow result, then check the actual PyPI project/version and consume its artifacts before announcing index-based installation. OIDC setup and a successful upload are separate evidence. GitHub attestation/provenance does not establish native DAW acceptance.
 
 ## Packaging verification is not host acceptance
 
