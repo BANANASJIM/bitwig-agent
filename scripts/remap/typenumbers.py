@@ -94,19 +94,22 @@ def switched(c: ClassFile, m: Member) -> dict[int, str]:
 
 
 def table_names(jar: Jar, factories: set[str]) -> dict[str, dict[int, str]]:
-    """factory -> number -> plain name, from the table read by the class that uses both, when there is one of each."""
-    tables = {n: rows for n, c in jar.items() if (rows := TABLE_ROW.findall("\n".join(c.strings)))}
+    """factory -> number -> plain name, from the only table read by the classes that use this factory and no other.
+    A number with two names in that table has none."""
+    tables = {n: set(rows) for n, c in jar.items() if (rows := TABLE_ROW.findall("\n".join(c.strings)))}
     found: defaultdict[str, set[str]] = defaultdict(set)
     for n, c in jar.items():
         used = {c.cp[entry[1]][1] for entry in c.cp if entry and entry[0] == "c"} - {n}
-        made, read = used & factories, used & tables.keys()
-        if len(made) == len(read) == 1:
-            found[made.pop()] |= read
-    return {
-        factory: {int(key): name for name, key in tables[next(iter(read))]}
-        for factory, read in found.items()
-        if len(read) == 1
-    }
+        made = used & factories
+        if len(made) == 1:
+            found[made.pop()] |= used & tables.keys()
+    names = {}
+    for factory, read in found.items():
+        if len(read) == 1:
+            types = tables[read.pop()]
+            count = Counter(key for _, key in types)
+            names[factory] = {int(key): name for name, key in types if count[key] == 1}
+    return names
 
 
 def manufactured(jar: Jar) -> list[tuple[int, Type]]:
