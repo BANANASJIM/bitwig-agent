@@ -239,6 +239,11 @@ public final class MixModule implements HostModule {
             }
 
             @Override
+            public long displaySeq() {
+                return state.metaSeq(solve.displayKey);
+            }
+
+            @Override
             public void write(double x) {
                 solve.field.write(state.track, new JsonPrimitive(x));
             }
@@ -607,6 +612,11 @@ public final class MixModule implements HostModule {
                 @Override
                 public JsonElement display() {
                     return state.meta(prefix + "display");
+                }
+
+                @Override
+                public long displaySeq() {
+                    return state.metaSeq(prefix + "display");
                 }
 
                 @Override

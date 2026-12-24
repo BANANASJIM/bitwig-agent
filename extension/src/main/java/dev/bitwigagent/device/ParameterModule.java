@@ -354,12 +354,16 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                         return new JsonPrimitive(shown.display);
                                     }
 
-                                    /** Counts the texts that followed this solve's writes. */
                                     private long followed;
 
                                     @Override
                                     public long displaySeq() {
                                         return followed;
+                                    }
+
+                                    @Override
+                                    public boolean asyncDisplay() {
+                                        return true;
                                     }
 
                                     @Override

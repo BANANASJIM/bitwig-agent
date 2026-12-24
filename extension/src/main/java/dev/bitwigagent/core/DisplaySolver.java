@@ -16,6 +16,9 @@ public final class DisplaySolver {
     static final int SETTLE_POLLS = 2;
 
     private static final double TICK_COUNT = HostLimits.RESOLUTION - 1;
+    private static final double INTERP_MARGIN = 0.001;
+    private static final double DB_SEED_MIN = 0.02;
+    private static final double DB_SEED_MAX = 0.98;
 
     /** One writable parameter as seen on the controller thread. */
     public interface Port {
@@ -45,11 +48,14 @@ public final class DisplaySolver {
             return Math.round(value * TICK_COUNT) == Math.round(x * TICK_COUNT);
         }
 
-        /** Counts display updates; a port that has it lets a probe wait for the text its own write produced. */
         default long displaySeq() {
             return -1;
         }
-        /** Enabled state of the parameter's owner when writing it can toggle it (a send); null JSON when not applicable. */
+
+        default boolean asyncDisplay() {
+            return false;
+        }
+
         default JsonElement enabled() {
             return JsonNull.INSTANCE;
         }
@@ -111,6 +117,10 @@ public final class DisplaySolver {
     private final Result result = new Result();
     private final java.util.List<double[]> seen = new java.util.ArrayList<>();
     private double lo = 0, hi = 1, floor = 0, ceiling = 1;
+    private double loDisplay = Double.NaN, hiDisplay = Double.NaN;
+    private double prevLo = Double.NaN, prevHi = Double.NaN;
+    private boolean hadBracket;
+    private int staleSide, staleCount;
     /** The ends of the scale still to try once bisection has converged without showing the target (a quantity only). */
     private final java.util.ArrayDeque<Double> ends = new java.util.ArrayDeque<>(java.util.List.of(0.0, 1.0));
 
@@ -170,8 +180,15 @@ public final class DisplaySolver {
         JsonElement enabled = port.enabled();
         result.originalEnabled = enabled.isJsonNull() ? null : enabled.getAsBoolean();
         if (matchesNow(port.display().getAsString(), now.getAsDouble())) return;
-        // -inf is the bottom of the scale: one probe at 0 either shows it or the target is refused.
-        probe(target <= DisplayScale.MINUS_INF ? 0 : 0.5);
+        probe(initialProbe());
+    }
+
+    private double initialProbe() {
+        if (target <= DisplayScale.MINUS_INF) return 0;
+        if (kind == DisplayScale.Kind.PERCENT) return Math.max(0.0, Math.min(1.0, (target + 100.0) / 200.0));
+        if (kind == DisplayScale.Kind.DB)
+            return Math.max(DB_SEED_MIN, Math.min(DB_SEED_MAX, Math.pow(10.0, (target - 6.0) / 60.0)));
+        return 0.5;
     }
 
     /** The display already shows the target to its own resolution: nothing is written. */
@@ -270,20 +287,18 @@ public final class DisplaySolver {
                 () -> fail("probe_not_observed", Reason.NOT_OBSERVED));
     }
 
-    /**
-     * Waits for the display text this probe's write produced: its update counter moving past {@code shown}. A port without
-     * one, a value that was already there, or a text that did not change (the host reports changes only) fall back to a
-     * few polls, so a late callback cannot be mistaken for the text of the value before it.
-     */
     private void settle(double x, long shown) {
         boolean counted = shown >= 0 && port.displaySeq() >= 0;
+        boolean bounded = counted && !port.asyncDisplay();
         int[] polls = {0};
         scheduler.poll(
                 op,
                 counted ? scheduler.now() + PROBE_TIMEOUT_NANOS : op.deadline,
-                () -> !targetHolds() || (counted ? port.displaySeq() > shown : polls[0]++ >= SETTLE_POLLS),
+                () -> !targetHolds()
+                        || (counted && port.displaySeq() > shown)
+                        || (!counted || bounded) && polls[0]++ >= SETTLE_POLLS,
                 reported -> {
-                    if (targetHolds()) evaluate(x, reported || !counted);
+                    if (targetHolds()) evaluate(x, !counted || (reported && port.displaySeq() > shown));
                     else fail("target_changed", Reason.TARGET_CHANGED);
                 });
     }
@@ -377,7 +392,25 @@ public final class DisplaySolver {
         double mid = (lo + hi) / 2;
         if (result.probes >= MAX_PROBES || hi <= lo || port.at(lo, hi) || port.at(mid, lo) || port.at(mid, hi))
             unreachable();
-        else probe(mid);
+        else probe(nextProbe(mid));
+    }
+
+    private double nextProbe(double mid) {
+        if (Double.isNaN(loDisplay) || Double.isNaN(hiDisplay) || staleCount >= 2) return mid;
+        boolean logScale = quantity != null
+                && (quantity.unit.equals("hz") || quantity.unit.equals("s"))
+                && loDisplay > 0
+                && hiDisplay > 0
+                && target > 0;
+        double fLo = (logScale ? Math.log(loDisplay) - Math.log(target) : loDisplay - target);
+        double fHi = (logScale ? Math.log(hiDisplay) - Math.log(target) : hiDisplay - target);
+        if (fLo * fHi >= 0) return mid;
+        if (staleSide == -1) fLo *= 0.5;
+        else if (staleSide == 1) fHi *= 0.5;
+        double frac = -fLo / (fHi - fLo);
+        if (frac < INTERP_MARGIN || frac > 1.0 - INTERP_MARGIN) return mid;
+        double x = lo + frac * (hi - lo);
+        return port.at(x, lo) || port.at(x, hi) ? mid : x;
     }
 
     /**
@@ -401,10 +434,6 @@ public final class DisplaySolver {
         fail("display_not_reachable", Reason.READBACK_MISMATCH);
     }
 
-    /**
-     * The bounds from every probe so far. A parameter's display rises with its value until two probes show otherwise,
-     * so the direction is learned from the first pair of probes that differ, not assumed.
-     */
     private void narrow() {
         boolean ascending = true;
         for (int i = 1; i < seen.size(); i++) {
@@ -416,11 +445,45 @@ public final class DisplaySolver {
         }
         lo = floor;
         hi = ceiling;
+        loDisplay = Double.NaN;
+        hiDisplay = Double.NaN;
         for (double[] probe : seen) {
             boolean below = probe[1] < target;
-            if (below == ascending) lo = Math.max(lo, probe[0]);
-            else hi = Math.min(hi, probe[0]);
+            if (below == ascending) {
+                if (probe[0] >= lo) {
+                    lo = probe[0];
+                    loDisplay = probe[1];
+                }
+            } else if (probe[0] <= hi) {
+                hi = probe[0];
+                hiDisplay = probe[1];
+            }
         }
+        updateStale();
+    }
+
+    private void updateStale() {
+        boolean bracket = !Double.isNaN(loDisplay) && !Double.isNaN(hiDisplay);
+        if (!bracket || !hadBracket) {
+            staleSide = 0;
+            staleCount = 0;
+        } else {
+            boolean loMoved = lo != prevLo;
+            boolean hiMoved = hi != prevHi;
+            if (loMoved && !hiMoved) {
+                staleCount = staleSide == 1 ? staleCount + 1 : 1;
+                staleSide = 1;
+            } else if (hiMoved && !loMoved) {
+                staleCount = staleSide == -1 ? staleCount + 1 : 1;
+                staleSide = -1;
+            } else {
+                staleSide = 0;
+                staleCount = 0;
+            }
+        }
+        hadBracket = bracket;
+        prevLo = lo;
+        prevHi = hi;
     }
 
     /** Put the original value (and enabled state, which a probe write can flip) back and report whether the host showed it; never retried. */

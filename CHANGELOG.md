@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Fixed
+
+- `DisplaySolver` (`tracks.set`, `tracks.sends.set`, and display-bisected `parameters.set`) now bounds unchanged-display settle waits on counted ports to `SETTLE_POLLS` instead of `PROBE_TIMEOUT_NANOS`, seeds pan/dB probes analytically, uses safeguarded bracketed Illinois interpolation inside observed endpoints, and wires `MixModule` track/send display sequence counters to cut bulk display-write latency (#486).
+
 ## [0.10.1] - 2026-12-23
 
 ### Changed
