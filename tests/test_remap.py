@@ -645,7 +645,7 @@ def described_type(descriptor: str, base: str, model: str, plain: str, number: i
     ]
 
 
-def factory(types: dict[int, tuple[str, str]]) -> list[Spec]:
+def factory(types: dict[int, tuple[str, str]], name: str = "fa") -> list[Spec]:
     """The same types as 6.2 numbers them: a factory switches over the numbers and asks the base for the model class."""
     pairs = sorted(types.items())
     size = 11 + 8 * len(pairs)  # opcode, two pad bytes, default, count and pairs, after iload_1
@@ -653,11 +653,20 @@ def factory(types: dict[int, tuple[str, str]]) -> list[Spec]:
     code: list = [ILOAD_1, bytes([0xAB, 0, 0]) + struct.pack(">ii", size, len(pairs)) + b"".join(table)]
     for _, (base, _) in pairs:
         code += [("invokestatic", base, "cl", "()Ljava/lang/Class;"), ARETURN]
-    specs = [Spec("fa", methods=[(0x1, "by", "(I)Ljava/lang/Class;", code)])]
+    specs = [Spec(name, methods=[(0x1, "by", "(I)Ljava/lang/Class;", code)])]
     for base, model in dict.fromkeys(types.values()):
         specs.append(Spec(base, methods=[(0x9, "cl", "()Ljava/lang/Class;", [("ldc_class", model), ARETURN])]))
         specs.append(Spec(model, super=base))
     return specs
+
+
+def schema(name: str, factory: str, table: str, plain: dict[int, str]) -> list[Spec]:
+    """The class that uses a factory and the table with the plain names of its types."""
+    rows = [("ldc", f"C\t{text}\t{number}\t-\t\t0\nM\tbool\tvalue\t9\t264\t-\n") for number, text in plain.items()]
+    return [
+        Spec(name, methods=[(0x8, "<clinit>", "()V", [("ldc_class", factory), ("ldc_class", table), RETURN])]),
+        Spec(table, methods=[(0x8, "<clinit>", "()V", [*rows, RETURN])]),
+    ]
 
 
 def type_jars(tmp_path, new_types: dict[int, tuple[str, str]]) -> tuple[classmap.Jar, classmap.Jar]:
@@ -672,7 +681,10 @@ def type_jars(tmp_path, new_types: dict[int, tuple[str, str]]) -> tuple[classmap
 
 def test_type_numbers_pair_the_base_and_model_classes_of_both_forms(tmp_path):
     old, new = type_jars(tmp_path, {636: ("x2", "y2"), 3832: ("x1", "y1"), 7: ("x3", "y3")})
-    assert typenumbers.type_numbers(old) == {636: ("b1", "m1"), 3832: ("b2", "m2")}
+    assert typenumbers.type_numbers(old) == {
+        636: {("send_module", ("b1", "m1"))},
+        3832: {("note_clip_lane", ("b2", "m2"))},
+    }
     assert typenumbers.pairs(old, new) == {
         "b1": ("x2", 636),
         "m1": ("y2", 636),
@@ -688,11 +700,53 @@ def test_a_number_or_class_that_is_not_unique_pairs_nothing(tmp_path):
     assert typenumbers.pairs(old, new) == {}
     old, new = type_jars(tmp_path, {636: ("x1", "y1"), 7: ("x1", "y1"), 3832: ("x2", "y2")})
     assert set(typenumbers.pairs(old, new)) == {"b2", "m2"}, "a number only the new jar has claims its class too"
-    twice = {
-        **old,
-        **classfile.read_jar(write_jar(tmp_path / "more.jar", described_type("d3", "b3", "m3", "other", 636))),
-    }
-    assert set(typenumbers.type_numbers(twice)) == {3832}
+
+
+SHARED_OLD = [
+    Spec("type", methods=[(0x1, "<init>", NAMED, [RETURN])]),
+    *described_type("d1", "b1", "m1", "note_event", 102),
+    *described_type("d2", "b2", "m2", "client_request", 102),
+]
+SHARED_NEW = [*factory({102: ("x2", "y2")}, "fa"), *factory({102: ("x1", "y1")}, "fb")]
+NOTE, REQUEST = schema("sb", "fb", "tb", {102: "note_event"}), schema("sa", "fa", "ta", {102: "client_request"})
+
+
+def shared_pairs(tmp_path, *new: Spec, old: list[Spec] = SHARED_OLD) -> dict[str, str]:
+    jars = write_jar(tmp_path / "old.jar", old), write_jar(tmp_path / "new.jar", list(new))
+    found = typenumbers.pairs(*(classfile.read_jar(jar) for jar in jars))
+    assert {number for _, number in found.values()} <= {102}
+    return {a: b for a, (b, _) in found.items()}
+
+
+def test_the_plain_name_tells_types_of_two_schemas_with_one_number_apart(tmp_path):
+    both = {"b1": "x1", "m1": "y1", "b2": "x2", "m2": "y2"}
+    assert shared_pairs(tmp_path, *SHARED_NEW, *NOTE, *REQUEST) == both
+    renamed = schema("sa", "fa", "ta", {102: "server_request"})
+    assert shared_pairs(tmp_path, *SHARED_NEW, *NOTE, *renamed) == {"b1": "x1", "m1": "y1"}
+
+
+def test_a_type_without_a_plain_name_does_not_pair_by_a_shared_number(tmp_path):
+    new = [*SHARED_NEW, *NOTE]
+    assert shared_pairs(tmp_path, *new, old=new) == {"x1": "x1", "y1": "y1"}
+
+
+def test_the_plain_name_does_not_matter_for_a_number_one_type_has(tmp_path):
+    new = [*factory({102: ("x1", "y1")}), *schema("sa", "fa", "ta", {102: "renamed_event"})]
+    assert shared_pairs(tmp_path, *new, old=SHARED_OLD[:4]) == {"b1": "x1", "m1": "y1"}
+
+
+@pytest.mark.parametrize(
+    "schemas",
+    [
+        [],
+        [*schema("sb", "fb", "tb", {102: "note_event"}), *schema("sa", "fa", "ta", {102: "note_event"})],
+        [*NOTE[:1], *schema("sa", "fb", "ta", {102: "client_request"}), *NOTE[1:]],
+        [Spec("s", methods=[*NOTE[0].methods, (0x8, "use", "()V", [("ldc_class", "fa"), RETURN])]), NOTE[1]],
+    ],
+    ids=["no table", "one name twice", "two tables for a factory", "two factories in a class"],
+)
+def test_a_shared_number_without_distinct_names_pairs_nothing(tmp_path, schemas):
+    assert shared_pairs(tmp_path, *SHARED_NEW, *schemas) == {}
 
 
 def test_int_pushes_and_switches_read_as_numbers():
