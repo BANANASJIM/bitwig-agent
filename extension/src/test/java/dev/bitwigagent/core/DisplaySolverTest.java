@@ -83,8 +83,21 @@ public final class DisplaySolverTest {
         DisplaySolver create(Scheduler scheduler, HostOperation op, Consumer<DisplaySolver.Result> done);
     }
 
-    private static DisplaySolver.Result runSolve(SolverFactory factory) {
+    private static final class SolveRun {
+        final DisplaySolver.Result result;
+        final long elapsedNanos;
+        final int tasksRun;
+
+        SolveRun(DisplaySolver.Result result, long elapsedNanos, int tasksRun) {
+            this.result = result;
+            this.elapsedNanos = elapsedNanos;
+            this.tasksRun = tasksRun;
+        }
+    }
+
+    private static SolveRun runSolveTimed(SolverFactory factory) {
         ScheduledTasks tasks = new ScheduledTasks();
+        long start = tasks.now();
         FakeHost host = new FakeHost("host");
         host.on("scheduleTask", args -> {
             tasks.schedule((Runnable) args[0], ((Number) args[1]).longValue());
@@ -95,10 +108,15 @@ public final class DisplaySolverTest {
         DisplaySolver.Result[] out = new DisplaySolver.Result[1];
         scheduler.schedule(
                 op, () -> factory.create(scheduler, op, r -> out[0] = r).start(), 0);
-        for (int i = 0; i < 4000 && out[0] == null && !tasks.isEmpty(); i++)
+        int ran = 0;
+        for (; ran < 4000 && out[0] == null && !tasks.isEmpty(); ran++)
             tasks.take().run();
         assertNotNull(out[0]);
-        return out[0];
+        return new SolveRun(out[0], tasks.now() - start, ran);
+    }
+
+    private static DisplaySolver.Result runSolve(SolverFactory factory) {
+        return runSolveTimed(factory).result;
     }
 
     private static DisplaySolver.Result solveQuantity(DisplaySolver.Port port, String target) {
@@ -299,5 +317,113 @@ public final class DisplaySolverTest {
         assertEquals("31.6 ms", result.observedDisplay);
         assertTrue(result.normalized >= 0.05);
         assertTrue(result.restored);
+    }
+
+    @Test
+    void unchangedDisplayOnCountedPortBoundsSettleToSettlePolls() {
+        MockPort silent = new MockPort(false, 0.5, v -> "-18.0 dB") {
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = Math.round(normalized * TICK_COUNT) / TICK_COUNT;
+                valueSeq++;
+            }
+        };
+        SolveRun bottom = runSolveTimed((scheduler, op, done) ->
+                new DisplaySolver(scheduler, op, silent, DisplayScale.Kind.DB, DisplayScale.MINUS_INF, done));
+        assertFalse(bottom.result.ok);
+        assertEquals("display_not_reachable", bottom.result.failure);
+        assertEquals(Reason.READBACK_MISMATCH, bottom.result.reason);
+        assertTrue(bottom.result.restored);
+        long maxBoundNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                (DisplaySolver.SETTLE_POLLS + 1) * Scheduler.POLL_MS);
+        assertTrue(bottom.elapsedNanos <= maxBoundNanos, () -> "elapsedMs=" + (bottom.elapsedNanos / 1_000_000L));
+        assertTrue(bottom.elapsedNanos < DisplaySolver.PROBE_TIMEOUT_NANOS);
+    }
+
+    @Test
+    void seedAndBracketedInterpolationReduceProbesOnSmoothCurves() {
+        DoubleFunction<String> panFmt = v -> {
+            double p = (v - 0.5) * 200.0;
+            return Math.abs(p) < 0.5 ? "0.00 %" : String.format(Locale.ROOT, "%.0f %%", p);
+        };
+        DisplaySolver.Result panLeft = solveKind(new MockPort(false, 0.5, panFmt), DisplayScale.Kind.PERCENT, -25.0);
+        assertTrue(panLeft.ok);
+        assertEquals("-25 %", panLeft.observedDisplay);
+        assertEquals(1, panLeft.probes);
+
+        DoubleFunction<String> cubicFader =
+                v -> v <= 0 ? "-inf dB" : String.format(Locale.ROOT, "%.1f dB", 60.0 * Math.log10(v) + 6.0);
+        for (double targetDb : new double[] {-24.0, -12.0, -6.0, 0.0}) {
+            DisplaySolver.Result res = solveKind(new MockPort(false, 0.5, cubicFader), DisplayScale.Kind.DB, targetDb);
+            assertTrue(res.ok, () -> "target=" + targetDb);
+            assertTrue(res.probes <= 2, () -> "target=" + targetDb + " probes=" + res.probes);
+        }
+
+        DoubleFunction<String> sendCurve =
+                v -> v <= 0 ? "-inf dB" : String.format(Locale.ROOT, "%.1f dB", 60.0 * Math.log10(v));
+        DisplaySolver.Result sendRes = solveKind(new MockPort(false, 0.25, sendCurve), DisplayScale.Kind.DB, -12.0);
+        assertTrue(sendRes.ok);
+        assertEquals("-12.0 dB", sendRes.observedDisplay);
+        assertTrue(sendRes.probes <= 6, () -> "probes=" + sendRes.probes);
+
+        DisplaySolver.Result fine =
+                solveQuantity(new MockPort(true, 0.25, DisplaySolverTest::fm4FreqOffset), "+1.20 Hz");
+        assertTrue(fine.ok);
+        assertTrue(fine.probes <= 5, () -> "probes=" + fine.probes);
+
+        DoubleFunction<String> logHz = v -> String.format(Locale.ROOT, "%.0f Hz", 20.0 * Math.pow(1000.0, v));
+        DisplaySolver.Result asc = solveQuantity(new MockPort(true, 0.2, logHz), "800 Hz");
+        assertTrue(asc.ok);
+        assertTrue(asc.probes <= 9, () -> "asc probes=" + asc.probes);
+
+        DisplaySolver.Result desc = solveQuantity(new MockPort(true, 0.2, v -> logHz.apply(1.0 - v)), "800 Hz");
+        assertTrue(desc.ok);
+        assertTrue(desc.probes <= 9, () -> "desc probes=" + desc.probes);
+
+        DoubleFunction<String> steep = v -> String.format(Locale.ROOT, "%.1f Hz", 10000.0 * Math.pow(v, 8));
+        DisplaySolver.Result steepRes = solveQuantity(new MockPort(true, 0.9, steep), "2.0 Hz");
+        assertTrue(steepRes.ok);
+        assertTrue(steepRes.probes <= DisplaySolver.MAX_PROBES);
+    }
+
+    @Test
+    void asyncDisplayPortWaitsPastSettlePollsForLateCallback() {
+        ScheduledTasks tasks = new ScheduledTasks();
+        FakeHost host = new FakeHost("host");
+        host.on("scheduleTask", args -> {
+            tasks.schedule((Runnable) args[0], ((Number) args[1]).longValue());
+            return null;
+        });
+        Scheduler scheduler = new Scheduler(host.proxy(ControllerHost.class), tasks::now);
+        HostOperation op = new HostOperation(tasks.after(10000));
+        MockPort asyncPort = new MockPort(true, 0.2, v -> String.format(Locale.ROOT, "%.1f Hz", v * 100.0)) {
+            @Override
+            public boolean asyncDisplay() {
+                return true;
+            }
+
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = normalized;
+                valueSeq++;
+                String next = String.format(Locale.ROOT, "%.1f Hz", value * 100.0);
+                tasks.schedule(
+                        () -> {
+                            shown = next;
+                            displaySeq++;
+                        },
+                        120);
+            }
+        };
+        DisplaySolver.Result[] out = new DisplaySolver.Result[1];
+        DisplayScale.Quantity target = DisplayScale.quantity("50.0 Hz");
+        scheduler.schedule(op, () -> new DisplaySolver(scheduler, op, asyncPort, target, r -> out[0] = r).start(), 0);
+        for (int i = 0; i < 4000 && out[0] == null && !tasks.isEmpty(); i++)
+            tasks.take().run();
+        assertNotNull(out[0]);
+        assertTrue(out[0].ok);
+        assertEquals("50.0 Hz", out[0].observedDisplay);
     }
 }

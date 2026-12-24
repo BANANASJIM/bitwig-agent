@@ -1127,6 +1127,17 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void withoutNativeAccessARootDisplayIsSolvedEvenWhenItsTextComesLate() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        f.eqParameters.delayMs = 120;
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("800 Hz", solvedDisplay(result));
+        assertEquals("800 Hz", f.eqParameters.displays.get("freq").apply(f.eqParameters.values.get("freq")));
+    }
+
+    @Test
     void pluginAndPublicDisplaySolvesReleaseDisplaysSynchronouslyForImmediateFollowUp() {
         Fixture plugin = new Fixture();
         plugin.plugin();

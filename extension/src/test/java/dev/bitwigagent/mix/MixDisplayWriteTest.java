@@ -612,4 +612,43 @@ public final class MixDisplayWriteTest {
         f.drain();
         assertUnknown("unsafe_state", op);
     }
+
+    @Test
+    void countedDisplayPortCompletesWithoutUnconditionalSettlePolls() {
+        MixModule[] m = new MixModule[1];
+        HostFixture f = fixture(m);
+        long t0 = f.tasks.now();
+        JsonObject pan = call(f, m[0], "tracks.set", params("{\"pan\":{\"display\":\"25% L\"}}"));
+        long panMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(f.tasks.now() - t0);
+        assertEquals("applied", pan.get("outcome").getAsString());
+        assertEquals(
+                1,
+                pan.getAsJsonObject("displayWrite")
+                        .getAsJsonObject("pan")
+                        .get("probes")
+                        .getAsInt());
+        assertTrue(panMs <= dev.bitwigagent.core.Scheduler.POLL_MS, "panMs=" + panMs);
+
+        long t1 = f.tasks.now();
+        JsonObject vol = call(f, m[0], "tracks.set", params("{\"volume\":{\"display\":\"-6 dB\"}}"));
+        long volMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(f.tasks.now() - t1);
+        assertEquals("applied", vol.get("outcome").getAsString());
+        int volProbes = vol.getAsJsonObject("displayWrite")
+                .getAsJsonObject("volume")
+                .get("probes")
+                .getAsInt();
+        assertTrue(volProbes <= 6, "volProbes=" + volProbes);
+        assertTrue(volMs < 120, "volMs=" + volMs);
+
+        long t2 = f.tasks.now();
+        JsonObject snd = call(f, m[0], "tracks.sends.set", send("{\"value\":{\"display\":\"-12 dB\"}}"));
+        long sndMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(f.tasks.now() - t2);
+        assertEquals("applied", snd.get("outcome").getAsString());
+        int sndProbes = snd.getAsJsonObject("displayWrite")
+                .getAsJsonObject("value")
+                .get("probes")
+                .getAsInt();
+        assertTrue(sndProbes <= 6, "sndProbes=" + sndProbes);
+        assertTrue(sndMs < 120, "sndMs=" + sndMs);
+    }
 }
