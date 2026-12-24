@@ -749,6 +749,25 @@ def test_a_shared_number_without_distinct_names_pairs_nothing(tmp_path, schemas)
     assert shared_pairs(tmp_path, *SHARED_NEW, *schemas) == {}
 
 
+def test_a_factory_with_a_second_table_in_any_class_has_no_names(tmp_path):
+    other = schema("sc", "fa", "tc", {102: "server_request"})
+    reads_both = Spec("sc", methods=[*other[0].methods, (0x8, "use", "()V", [("ldc_class", "ta"), RETURN])])
+    assert shared_pairs(tmp_path, *SHARED_NEW, *NOTE, *REQUEST, reads_both, other[1]) == {"b1": "x1", "m1": "y1"}
+
+
+@pytest.mark.parametrize(
+    ("again", "name"),
+    [("client_request", "client_request"), ("server_request", None)],
+    ids=["the same name", "another name"],
+)
+def test_a_number_with_two_names_in_its_table_has_none(tmp_path, again, name):
+    user, names = REQUEST
+    row = (0x8, "more", "()V", [("ldc", f"C\t{again}\t102\tmore\n"), RETURN])
+    twice = Spec("ta", methods=[*names.methods, row])
+    jar = write_jar(tmp_path / "new.jar", [*factory({102: ("x2", "y2")}), user, twice])
+    assert typenumbers.type_numbers(classfile.read_jar(jar)) == {102: {(name, ("x2", "y2"))}}
+
+
 def test_int_pushes_and_switches_read_as_numbers():
     assert [
         typenumbers.number(t) for t in ("02", "03", "08", "107f", "11ff00", "12 N:00013880", "13 N:00013880", "2a")
