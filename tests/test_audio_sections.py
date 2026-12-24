@@ -210,7 +210,19 @@ def test_spans_past_either_end_of_the_file_are_clamped_and_say_so(tmp_path):
     assert (rows[0]["endClamped"], rows[0]["endSeconds"], "startClamped" in rows[0]) == (True, 2, False)
 
 
-MODES = ("level", "onsets", "mono_pitch", "probe", "loudness", "bands", "stereo", "pump", "dynamics", "spectrum")
+MODES = (
+    "level",
+    "onsets",
+    "mono_pitch",
+    "probe",
+    "loudness",
+    "bands",
+    "stereo",
+    "pump",
+    "dynamics",
+    "spectrum",
+    "key_fit",
+)
 SILENT_NULLS = {
     "loudness": ("integratedLufs", "momentaryMaxLufs", "shortTermMaxLufs", "loudnessRangeLu", "truePeakDbtp"),
     "dynamics": ("integratedLufs", "shortTermMaxLufs", "truePeakDbtp", "plrLu", "psrLu", "rmsDbfs"),

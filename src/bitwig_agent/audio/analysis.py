@@ -36,7 +36,7 @@ from bitwig_agent.analysis.sections import (
     sections_from_args,
     tempo_from_args,
 )
-from bitwig_agent.audio import bandsplit, dynamics, hits, loudness, pump, spectrum, stereo
+from bitwig_agent.audio import bandsplit, dynamics, hits, key_fit, loudness, pump, spectrum, stereo
 from bitwig_agent.audio.source import Signal, Source, WavError, load, open_soundfile
 from bitwig_agent.audio.source import rms as _rms
 from bitwig_agent.audio.spans import Clip, cut, span_fields
@@ -747,6 +747,7 @@ REGISTRY.register(pump.METRIC)
 REGISTRY.register(dynamics.METRIC)
 REGISTRY.register(spectrum.METRIC)
 REGISTRY.register(hits.METRIC)
+REGISTRY.register(key_fit.METRIC)
 ALL_CHANNEL_MODES = ("loudness", "stereo", "dynamics")  # read every channel unless `channel` names one
 
 
