@@ -5,14 +5,14 @@ import re
 import struct
 import sys
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from remap import classfile, classmap, inventory, propertynumbers, table, typenumbers
+from remap import classfile, classmap, inventory, propertynumbers, subtypes, table, typenumbers
 from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
 from remap.hierarchy import Hierarchy
@@ -766,6 +766,76 @@ def test_a_number_with_two_names_in_its_table_has_none(tmp_path, again, name):
     twice = Spec("ta", methods=[*names.methods, row])
     jar = write_jar(tmp_path / "new.jar", [*factory({102: ("x2", "y2")}), user, twice])
     assert typenumbers.type_numbers(classfile.read_jar(jar)) == {102: {(name, ("x2", "y2"))}}
+
+
+def hierarchy(path: Path, supers: dict[str, str], interfaces: dict[str, list[str]]) -> classmap.Jar:
+    """A jar of empty classes: `supers` are the superclasses, a key of `interfaces` with a capital is an interface."""
+    names = dict.fromkeys([*supers, *supers.values(), *interfaces, *(i for all_ in interfaces.values() for i in all_)])
+    specs = [
+        Spec(n, super=supers.get(n, "java/lang/Object"), interfaces=interfaces.get(n, []))
+        if n[0].islower()
+        else Spec(n, access=0x601, interfaces=interfaces.get(n, []))
+        for n in names
+    ]
+    return classfile.read_jar(write_jar(path, specs))
+
+
+NUMBERED = {"a": "x", "b": "y"}
+
+
+def subtype_pairs(tmp_path, old: tuple, new: tuple, known: dict[str, str] | None = None) -> dict[str, tuple[str, int]]:
+    jars = hierarchy(tmp_path / "old.jar", *old), hierarchy(tmp_path / "new.jar", *new)
+    return subtypes.pairs(*jars, NUMBERED, NUMBERED | (known or {}))
+
+
+def test_superclasses_and_interfaces_pair_by_the_numbered_types_below_them(tmp_path):
+    old = {"a": "p", "b": "p", "p": "q", "q": "r"}, {"a": ["I"], "r": ["J"], "J": ["K"]}
+    new = {"x": "v", "y": "v", "v": "u", "u": "w"}, {"x": ["L"], "w": ["N"], "N": ["M"]}
+    interfaces = {"I": ("L", 1), "J": ("N", 2), "K": ("M", 2)}
+    assert subtype_pairs(tmp_path, old, new) == interfaces | {"p": ("v", 2), "q": ("u", 2), "r": ("w", 2)}
+    assert subtype_pairs(tmp_path, old, new, {"q": "u"}) == interfaces | {"p": ("v", 2), "r": ("w", 2)}
+    for elsewhere in ({"q": "other"}, {"other": "u"}):
+        assert subtype_pairs(tmp_path, old, new, elsewhere) == interfaces, "a known pair contradicts the chain"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (({"a": "p", "b": "p"}, {}), ({"x": "u", "y": "y2"}, {})),
+        (({"a": "p", "b": "p"}, {}), ({"x": "u", "y": "u", "u": "v"}, {})),
+        (({"a": "p", "b": "p"}, {"a": ["I"], "b": ["I"]}), ({"x": "u", "y": "u", "u": "v"}, {})),
+        (({"a": "p", "b": "p"}, {"a": ["I"], "b": ["I"]}), ({"x": "u", "y": "u"}, {})),
+        (({}, {"a": ["I", "J"], "b": []}), ({}, {"x": ["L", "M"], "y": []})),
+    ],
+    ids=["other types", "a longer chain", "an interface became a class", "an interface is gone", "no chain"],
+)
+def test_supertypes_that_the_numbered_types_do_not_tell_apart_pair_nothing(tmp_path, old, new):
+    assert subtype_pairs(tmp_path, old, new) == {}
+
+
+def test_numbered_subtypes_decide_before_a_fingerprint(tmp_path):
+    """The interface of one type lost its methods, and the one of the other type looks like it did."""
+
+    def interface(name: str, *methods: str) -> Spec:
+        return Spec(name, access=0x601, methods=[(0x401, m, "()V", None) for m in methods])
+
+    def implementing(specs: list[Spec], **interfaces: str) -> list[Spec]:
+        return [replace(s, interfaces=[interfaces[s.name]]) if s.name in interfaces else s for s in specs]
+
+    old = [
+        Spec("type", methods=[(0x1, "<init>", NAMED, [RETURN])]),
+        *implementing(described_type("d1", "b1", "m1", "send_module", 636), b1="i1"),
+        *implementing(described_type("d2", "b2", "m2", "note_clip_lane", 3832), b2="i2"),
+        *(interface("i1", "a", "b"), interface("i2", "a", "b", "c")),
+    ]
+    new = [
+        *implementing(factory({636: ("x1", "y1"), 3832: ("x2", "y2")}), x1="j1", x2="j2"),
+        *(interface("j1"), interface("j2", "a", "b")),
+    ]
+    jars = write_jar(tmp_path / "old.jar", old), write_jar(tmp_path / "new.jar", new)
+    cm = classmap.build(*map(classfile.read_jar, jars))
+    assert (cm.forward["i1"], cm.forward["i2"]) == ("j1", "j2")
+    assert (cm.evidence["i1"], cm.status("i1")) == ("numbered-subtypes(2)", "exact")
 
 
 def test_int_pushes_and_switches_read_as_numbers():
