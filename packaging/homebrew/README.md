@@ -6,7 +6,7 @@ The [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) targets A
 brew install bananasjim/bitwig-agent/bitwig-agent
 ```
 
-This directory supplies the pins and template for the tap. On macOS, the [0.10.1 release](https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.1) supports private features only with Bitwig Studio 6.1.10 (best-effort). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../../INSTALL.md#live-capture-and-grid-probes).
+This directory supplies the pins and template for the tap. On macOS, the [0.10.2 release](https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.2) supports private features only with Bitwig Studio 6.1.10 (best-effort). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../../INSTALL.md#live-capture-and-grid-probes).
 
 ## Build and test locally
 
@@ -43,7 +43,7 @@ Homebrew itself may fetch metadata and its own prerequisites. The formula instal
 Refresh after a release is published. Keep this separate from tagging and publishing the upstream package. Use a clean directory and the [GitHub CLI](https://cli.github.com/manual/gh_release_download) on the target Mac. Choose the release tag explicitly.
 
 ```sh
-tag=v0.10.1
+tag=v0.10.2
 work=$(mktemp -d)
 gh release download "$tag" --repo BANANASJIM/bitwig-agent --dir "$work" \
   --pattern '*.whl' --pattern 'BitwigAgent.bwextension' --pattern SHA256SUMS
