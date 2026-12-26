@@ -142,6 +142,7 @@ def test_homebrew_workflow_uses_pinned_actions_least_privilege_and_offline_smoke
     assert "workflow_dispatch:" in workflow
     assert "\npermissions: {}\n" in workflow
     assert "runs-on: macos-15" in workflow
+    assert "brew trust --formula" in workflow
     assert "HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1" in workflow
     assert "scripts/smoke-package.py" in workflow
     assert "name: homebrew" in workflow

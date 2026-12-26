@@ -136,6 +136,7 @@ jobs:
           git -C "$tap" -c user.name="GitHub Actions" -c user.email="actions@users.noreply.github.com" \
             commit -q -m "Smoke test $RELEASE_VERSION"
 
+          brew trust --formula "$formula"
           brew fetch --build-from-source "$formula"
           HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1 brew install --build-from-source "$formula"
           brew test "$formula"
