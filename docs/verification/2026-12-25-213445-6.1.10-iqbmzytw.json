@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "date": "2026-12-25",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "80573d19",
+    "build": "80573d19+ebec1f8381c5"
+  },
+  "checks": [
+    {
+      "capability": "browser.preset-search",
+      "methods": {
+        "presets.search": "sha256:3371bc88efa24fe670107b6e360dcbaab897cc188db868ec5f2414daeff7e37d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:c4da28d0be9aed66"
+}
