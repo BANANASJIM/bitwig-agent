@@ -148,12 +148,55 @@ def test_played_major_third_over_its_root_clashes(tmp_path, key, bass, pad, satu
     assert out["keyClash"] is True
 
 
-@pytest.mark.parametrize("midi", [29, 31, 33, 34, 36, 38, 40])
+@pytest.mark.parametrize("midi", [24, 26, 28, 29, 31, 33, 34, 36, 38, 40])
 def test_harmonics_of_every_in_key_bass_note_do_not_clash(tmp_path, midi):
     bass = _saturated_bass(midi)
     out = run(write(tmp_path / "bass.wav", bass, bass), mode="key_fit", key="D:aeolian")
     assert out["harmonicsRemoved"] is True
     assert out["keyClash"] is False
+
+
+@pytest.mark.parametrize(
+    ("midi", "expected_pc", "clash"),
+    [
+        (24, "C", False),
+        (25, "C#", True),
+        (26, "D", False),
+        (27, "D#", True),
+        (28, "E", False),
+    ],
+)
+def test_deep_sub_bass_fundamentals_down_to_c1_are_measured_cleanly(tmp_path, midi, expected_pc, clash):
+    sub = tone(2.5, -10.0, _midi_hz(midi))
+    out = run(write(tmp_path / f"sub_{midi}.wav", sub, sub), mode="key_fit", key="D:aeolian")
+    assert out["isTonal"] is True
+    assert out["bassDominantPitchClass"] == expected_pc
+    assert out["keyClash"] is clash
+    if clash:
+        assert out["bassInKeyShare"] < 0.15
+    else:
+        assert out["bassInKeyShare"] >= 0.90
+
+
+@pytest.mark.parametrize(
+    ("alias", "canonical", "notes"),
+    [
+        ("D:minor", "D:aeolian", (38, 62, 65, 69)),
+        ("D:Minor", "D:aeolian", (38, 62, 65, 69)),
+        ("C:major", "C:ionian", (48, 60, 64, 67)),
+        ("C:Major", "C:ionian", (48, 60, 64, 67)),
+    ],
+)
+def test_major_and_minor_key_aliases_are_accepted_and_canonicalized(tmp_path, alias, canonical, notes):
+    sig = _chord(notes, seconds=2.0, db=-10.0)
+    path = write(tmp_path / f"{alias.replace(':', '_')}.wav", sig, sig)
+    validate_call("audio.analyze", {"path": str(path), "mode": "key_fit", "key": alias})
+    validate_call("audio.analyze", {"path": str(path), "mode": "bands", "key": alias})
+    out_alias = run(path, mode="key_fit", key=alias)
+    out_canon = run(path, mode="key_fit", key=canonical)
+    assert out_alias["expectedKey"] == canonical
+    assert out_alias["inKeyShare"] == out_canon["inKeyShare"]
+    assert out_alias["keyClash"] is False
 
 
 def test_silence_and_ultrasonic_tone_return_null_measurements_with_silence_note(tmp_path):
@@ -170,7 +213,7 @@ def test_silence_and_ultrasonic_tone_return_null_measurements_with_silence_note(
     out_ultra = run(write(tmp_path / "u.wav", ultra, ultra), mode="key_fit", key="D:aeolian")
     assert out_ultra["detectedKey"] is None
     assert out_ultra["inKeyShare"] is None
-    assert "no energy in 41-2200 Hz" in out_ultra["silenceNote"]
+    assert "no energy in 31-2200 Hz" in out_ultra["silenceNote"]
 
 
 def test_low_sample_rate_runs_without_decimation_and_short_clip_is_refused(tmp_path):
@@ -195,7 +238,7 @@ def test_sections_evaluate_each_span_and_lift_shared_fields(tmp_path):
     sections = [{"name": "verse", "startBeat": 0, "endBeat": 4}, {"name": "bleed", "startBeat": 4, "endBeat": 8}]
     out = run(write(tmp_path / "sec.wav", mix, mix), mode="key_fit", key="D:aeolian", bpm=BPM, sections=sections)
     assert out["expectedKey"] == "D:aeolian"
-    assert out["bassRangeHz"] == [41.0, 260.0]
+    assert out["bassRangeHz"] == [31.0, 260.0]
     assert out["bodyRangeHz"] == [260.0, 2200.0]
     verse, bleed = out["sections"]
     assert "expectedKey" not in verse

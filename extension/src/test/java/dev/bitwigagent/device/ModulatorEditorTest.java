@@ -379,11 +379,16 @@ public final class ModulatorEditorTest {
             }
             if (param.unit != null) {
                 row.addProperty("numericUnit", param.unit);
-                row.addProperty(
-                        "display",
-                        param.unit.equals("none")
-                                ? String.format(java.util.Locale.ROOT, "%.2f", Math.pow(10, param.value))
-                                : Math.round(param.value * 100) + " %");
+                String display;
+                if (param.unit.equals("none")) {
+                    display = String.format(java.util.Locale.ROOT, "%.2f", Math.pow(10, param.value));
+                } else if (param.unit.equals("hertz")) {
+                    double hz = "LOG10".equals(param.domain) ? Math.pow(10, param.value) : param.value;
+                    display = String.format(java.util.Locale.ROOT, "%.2f Hz", hz);
+                } else {
+                    display = Math.round(param.value * 100) + " %";
+                }
+                row.addProperty("display", display);
             }
             if (param.domain != null) row.addProperty("numericDomain", param.domain);
             return row;
@@ -1449,6 +1454,30 @@ public final class ModulatorEditorTest {
         assertEquals("unsupported_unit", pitch.reason.wire());
         assertTrue(pitch.getMessage().contains("numeric domain PITCH"), pitch.getMessage());
         assertEquals(1, d[0]);
+    }
+
+    @Test
+    void aDisplayWritesAHertzFloatByItsNumericDomain() {
+        Env e = new Env();
+        int[] d = {0};
+        Param logRate = new Param("LFO_RATE", "LFO Rate", "float", 0.0, -2.0, 1.7, e.f.mod(0));
+        logRate.unit = "hertz";
+        logRate.domain = "LOG10";
+        e.f.mod(0).children.add(logRate);
+        JsonObject logRef = Refs.parameter(e.random, "LFO_RATE", "LFO Rate");
+        JsonObject written = e.set(logRef, "{\"display\":\"0.25 Hz\"}", null, d);
+        assertEquals(Math.log10(0.25), logRate.value, 1e-9);
+        assertEquals(
+                "0.25 Hz", written.getAsJsonObject("parameter").get("display").getAsString());
+        assertEquals(1, d[0]);
+        Param linearRate = e.f.param(0, "RATE");
+        linearRate.unit = "hertz";
+        linearRate.domain = "LINEAR";
+        JsonObject linear = e.set(e.rate, "{\"display\":\"0.80 Hz\"}", null, d);
+        assertEquals(0.8, linearRate.value, 1e-9);
+        assertEquals(
+                "0.80 Hz", linear.getAsJsonObject("parameter").get("display").getAsString());
+        assertEquals(2, d[0]);
     }
 
     @Test

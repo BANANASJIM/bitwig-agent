@@ -691,6 +691,54 @@
         "display": "50.0 ms",
         "requested": "100 ms",
         "raw": 0.1
+      },
+      {
+        "unit": "hertz",
+        "domain": "LOG10",
+        "value": 0.0,
+        "display": "1.00 Hz",
+        "requested": "0.25 Hz",
+        "raw": -0.6020599913279624
+      },
+      {
+        "unit": "hertz",
+        "domain": "LOG10",
+        "value": 0.0,
+        "display": "1.00 Hz",
+        "requested": "1.00 kHz",
+        "raw": 3.0
+      },
+      {
+        "unit": "hertz",
+        "domain": "LINEAR",
+        "value": 4.8,
+        "display": "4.80 Hz",
+        "requested": "6.00 Hz",
+        "raw": 6.0
+      },
+      {
+        "unit": "hertz",
+        "domain": "PITCH",
+        "value": 84.0,
+        "display": "1.05 kHz",
+        "requested": "440 Hz",
+        "raw": 69.0
+      },
+      {
+        "unit": "hertz",
+        "domain": "LOG10",
+        "value": 0.5,
+        "display": "1.00 Hz",
+        "requested": "0.25 Hz",
+        "raw": null
+      },
+      {
+        "unit": "hertz",
+        "domain": "LINEAR",
+        "value": 0.0,
+        "display": "0.00 Hz",
+        "requested": "1.00 Hz",
+        "raw": null
       }
     ]
   }

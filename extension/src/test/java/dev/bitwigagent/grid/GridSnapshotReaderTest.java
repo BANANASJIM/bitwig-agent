@@ -716,10 +716,25 @@ public final class GridSnapshotReaderTest {
         WriterFixture inv = domainFixture("none", "RECIPROCAL", 2.0, "0.50", 0.1, 10.0);
         inv.set(displayRequest("2", "0.25"));
         assertEquals(4.0, (Double) inv.child.values.get(FLOAT_VALUE), 1e-12);
+        WriterFixture lfoHz = domainFixture("hertz", "LOG10", 0.0, "1.00 Hz", -2.0, 1.7);
+        lfoHz.afterMutation = () -> lfoHz.child.put(DISPLAY, "0.25 Hz");
+        JsonObject lfoResult = lfoHz.set(displayRequest("0", "0.25 Hz"));
+        assertEquals(Math.log10(0.25), (Double) lfoHz.child.values.get(FLOAT_VALUE), 1e-12);
+        assertFalse(lfoResult.get("displayMismatch").getAsBoolean());
+        WriterFixture vibHz = domainFixture("hertz", "LINEAR", 4.8, "4.80 Hz", 0.01, 12.0);
+        vibHz.afterMutation = () -> vibHz.child.put(DISPLAY, "6.00 Hz");
+        JsonObject vibResult = vibHz.set(displayRequest("4.8", "6.00 Hz"));
+        assertEquals(6.0, (Double) vibHz.child.values.get(FLOAT_VALUE), 1e-12);
+        assertFalse(vibResult.get("displayMismatch").getAsBoolean());
+        WriterFixture pitchHz = domainFixture("hertz", "PITCH", 84.0, "1.05 kHz", 0.0, 127.0);
+        pitchHz.set(displayRequest("84", "440 Hz"));
+        assertEquals(69.0, (Double) pitchHz.child.values.get(FLOAT_VALUE), 1e-12);
         for (WriterFixture bad : List.of(
                 domainFixture("none", "LOG10", 0.5, "1.00", -1.7, 1.699),
                 domainFixture("none", "PITCH", 0.0, "1.00", -1.7, 1.699),
-                domainFixture("none", "DECIBEL", 0.0, "1.00", -1.7, 1.699))) {
+                domainFixture("none", "DECIBEL", 0.0, "1.00", -1.7, 1.699),
+                domainFixture("hertz", "LOG10", 0.5, "1.00 Hz", -2.0, 1.7),
+                domainFixture("hertz", "LINEAR", 0.0, "0.00 Hz", 0.0, 12.0))) {
             RpcException error = assertThrows(
                     RpcException.class,
                     () -> bad.set(

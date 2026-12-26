@@ -46,14 +46,29 @@ class DisplayBasis(NamedTuple):
     display: Any
     lo: Any
     hi: Any
+    domain: str | None = None
 
     @classmethod
     def schema(cls, p: dict[str, Any]) -> DisplayBasis:
-        return cls(p.get("numericUnit"), p.get("default"), p.get("defaultDisplay"), p.get("minimum"), p.get("maximum"))
+        return cls(
+            p.get("numericUnit"),
+            p.get("default"),
+            p.get("defaultDisplay"),
+            p.get("minimum"),
+            p.get("maximum"),
+            p.get("numericDomain"),
+        )
 
     @classmethod
     def live(cls, p: dict[str, Any]) -> DisplayBasis:
-        return cls(p.get("numericUnit"), p.get("value"), p.get("display"), p.get("minimum"), p.get("maximum"))
+        return cls(
+            p.get("numericUnit"),
+            p.get("value"),
+            p.get("display"),
+            p.get("minimum"),
+            p.get("maximum"),
+            p.get("numericDomain"),
+        )
 
 
 def parse_quantity(unit: str, text: str | None) -> tuple[float, float] | None:
@@ -78,12 +93,14 @@ def display_matches(wanted: str, live: str | None, unit: str | None = None) -> b
     return bool(a and b and _near_quantity(b, a[0]))
 
 
-def _converters(unit: str, pid: str, type_name: str | None) -> tuple[Converter, Converter]:
+def _converters(unit: str, pid: str, type_name: str | None, domain: str | None = None) -> tuple[Converter, Converter]:
     if unit == "seconds":
         scale = SECONDS_PARAMS.get((type_name, pid))
         if scale is None:
             raise SpecError([f"{pid}: no verified seconds scale for {type_name!r}; write the raw value instead"])
         return SECONDS_SCALES[scale[0]]
+    if unit == "hertz" and domain in DOMAINS:
+        return FORMULAS[DOMAINS[domain]](1.0)
     _, to_raw, from_raw = DISPLAY_UNITS[unit]
     assert to_raw is not None
     assert from_raw is not None
@@ -98,7 +115,7 @@ def _verified_raw(pid: str, text: str, basis: DisplayBasis, type_name: str | Non
                 f"{pid}: display writes support numericUnit hertz/percent/decibel/seconds, not {unit!r}; write the raw value instead"
             ]
         )
-    to_raw, from_raw = _converters(unit, pid, type_name)
+    to_raw, from_raw = _converters(unit, pid, type_name, basis.domain)
     wanted = parse_quantity(unit, text)
     if wanted is None:
         raise SpecError(
