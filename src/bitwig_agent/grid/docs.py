@@ -22,6 +22,7 @@ from bitwig_agent.protocol.base import InputError
 
 DEFAULT_ROOTS = ("/opt/bitwig-studio",)
 MAC_APPLICATIONS = Path("/Applications")
+WINDOWS_PROGRAM_FILES = Path("C:/Program Files")
 LANGS = ("en", "de", "es", "fr", "ja", "ko", "zh")
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "f": "\f"}
 
@@ -156,6 +157,12 @@ def _installation_roots(root: str | os.PathLike[str] | None) -> list[Path]:
             parent / name
             for name in (f"Bitwig Studio {host_version()}.app", "Bitwig Studio.app")
             for parent in (Path.home() / "Applications", MAC_APPLICATIONS)
+        )
+    elif sys.platform == "win32":
+        program_files = Path(os.environ.get("PROGRAMFILES") or WINDOWS_PROGRAM_FILES)
+        version = host_version()
+        candidates.extend(
+            program_files / name for name in (f"Bitwig Studio {version}", f"Bitwig Studio/{version}", "Bitwig Studio")
         )
     return [*candidates, *map(Path, DEFAULT_ROOTS)]
 

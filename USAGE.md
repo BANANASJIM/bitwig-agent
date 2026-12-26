@@ -187,7 +187,7 @@ bitwig-agent grid describe --type="Select In"
 bitwig-agent grid describe --query="random trigger" --lang=de --limit=10
 ```
 
-The install is found from `--installationRoot`, `$BITWIG_INSTALLATION_ROOT`, the install of `$BITWIG_API_JAR`, then `/opt/bitwig-studio`. See [PROTOCOL](PROTOCOL.md#griddescribe).
+The install is found from `--installationRoot`, `$BITWIG_INSTALLATION_ROOT`, the install of `$BITWIG_API_JAR`, then the platform default (`~/Applications` / `/Applications` on macOS, `%ProgramFiles%\Bitwig Studio` on Windows, `/opt/bitwig-studio` on Linux). See [PROTOCOL](PROTOCOL.md#griddescribe).
 
 ## Apply a Grid patch from a spec
 
@@ -253,6 +253,8 @@ On **macOS**, install [Xcode Command Line Tools with a macOS 14.2+ SDK](INSTALL.
 Allow **system audio recording** for **Bitwig Agent Audio.app** when macOS asks. Check **System Settings → Privacy & Security → Screen & System Audio Recording** if the capture fails or is unexpectedly silent. The helper uses only the Bitwig process tap and requests no microphone or screen input. Bitwig itself may play monitored audio inputs. Bitwig Agent waits up to 120 seconds for the recorder to become ready. If this times out, finish the system prompt and inspect `audio route --mode=status` before proceeding. Both `audio.capture` and `grid.probe` report `silent` when the measured left-channel peak falls below 0.01 (around −40 dBFS). On macOS, `allZero` separately reports whether every sample in both channels equals zero. A quiet signal can therefore give `silent=true` and `allZero=false`. An all-zero file alone cannot confirm permission. The WAV is stereo 32-bit PCM at the tap's reported sample rate. Keep physical volume down until you have checked the route. If a result is `unknown`, inspect the route and transport before taking any further action. If the client disconnects while the route is silent, reconnect to the same Bitwig instance to restore.
 
 On **Linux**, `audio.capture` records only Bitwig's own out1/out2 through a dedicated PipeWire node. `audio.route status` shows the current links. Previous targets live in `~/.cache/bitwig-agent/audio-route.json` until `restore`.
+
+On **Windows**, `audio.route`, `audio.capture` and `grid.probe` return `unsupported_platform`; render offline with `export.audio` or `tracks.bounce` and run `audio.analyze` instead (see [Windows live audio boundaries](VERIFICATION.md#windows-live-audio-boundaries)).
 
 On both platforms, `soloTrack=<track ref>` solos that track for the take and restores each changed solo afterwards. `stopOthers=true` also stops other launcher clips.
 

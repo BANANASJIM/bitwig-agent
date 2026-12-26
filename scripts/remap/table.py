@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.record:
         record = json.loads(args.record.read_text(encoding="utf-8")) if args.record.exists() else {}
         record[args.table.stem] = {"jarSha256": sha256_of(args.jar), "tableSha256": sha256_of(args.table)}
-        args.record.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        args.record.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(
         f"{args.table.name}: {len(table['classes'])} classes, {len(table['members'])} members resolve", file=sys.stderr
     )

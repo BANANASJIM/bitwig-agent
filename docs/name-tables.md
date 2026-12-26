@@ -10,7 +10,7 @@ Private features (Grid, modulators, routing and sidechains, layer chains, native
 | 6.1.7 (maintained) | public + private | public; private welcome | public; private welcome |
 | 6.1.10 (maintained) | public + private | public + private (best-effort) | public + private (best-effort, 0.8.0) |
 
-"Public" covers Bitwig's Controller API. "Private" covers version-gated native features. The 0.8.0 macOS table targets Bitwig Studio 6.1.10 and has [limited M4 smoke coverage](../VERIFICATION.md#macos-smoke-tests). The 0.7.1 release supports only the public API on macOS.
+"Public" covers Bitwig's Controller API. "Private" covers version-gated native features. The macOS and Windows tables target Bitwig Studio 6.1.10 with manual smoke coverage ([macOS](../VERIFICATION.md#macos-smoke-tests), [Windows](../VERIFICATION.md#windows-smoke-tests)). The 0.7.1 release supports only the public API on macOS.
 
 ## Start with your coding agent
 
@@ -120,7 +120,7 @@ Use absolute paths for the jars; `NEW/bitwig.jar` is your platform's or version'
 
    Check that pytest ran the intended case. For a table name that also matches other platforms, replace `-k NAME tests/test_names_tables.py` with the exact test ID `'tests/test_names_tables.py::test_every_member_resolves_on_the_entry_jar[NAME]'`. Set `BITWIG_HOST_JARS` only for the tests. The build uses that variable for a directory of versioned jars, so clear it before step 7.
 
-7. **Native smoke on your platform.** Build and install the extension against your jar (`BITWIG_API_JAR=NEW/bitwig.jar pixi run install`; on Windows PowerShell `$env:BITWIG_API_JAR="NEW\bitwig.jar"; pixi run install`), enable it in Bitwig, open a project you can lose, and check `pixi run bitwig-agent status --detail=full`: the version-gated bindings should be available. Then exercise a few private features, for example a Grid read and a small `grid.apply` on a new Poly Grid. Use one writer, mute or turn down the audio output, and stop on any `unknown` outcome instead of retrying. The `scripts/native` harness runs on Linux only; on Windows and macOS record the calls and their results yourself.
+7. **Native smoke on your platform.** Build and install the extension against your jar (`BITWIG_API_JAR=NEW/bitwig.jar pixi run install`; on Windows PowerShell close Bitwig Studio first since Windows locks the loaded `.bwextension`, then run `$env:BITWIG_API_JAR="NEW\bitwig.jar"; pixi run install`), enable it in Bitwig, open a project you can lose, and check `pixi run bitwig-agent status --detail=full`: the version-gated bindings should be available. Then exercise a few private features, for example a Grid read and a small `grid.apply` on a new Poly Grid. Use one writer, mute or turn down the audio output, and stop on any `unknown` outcome instead of retrying. The `scripts/native` harness runs on Linux only; on Windows and macOS record the calls and their results yourself.
 8. **Run `pixi run check`** and open the pull request with [the template](../.github/pull_request_template.md).
 
 ## What to submit

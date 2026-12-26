@@ -243,16 +243,20 @@ class InstallerTests(unittest.TestCase):
                 raise PermissionError("replacement denied")
             return original_replace(path, target)
 
-        stderr = io.StringIO()
-        with (
-            patch.object(Path, "replace", fail_target_replace),
-            redirect_stdout(io.StringIO()),
-            redirect_stderr(stderr),
-            pytest.raises(SystemExit) as caught,
-        ):
-            install.main(["--extension", str(self.source), "--destination", str(self.destination)])
-        assert caught.value.code == 1
-        assert "Traceback" not in stderr.getvalue()
+        for platform, expect_hint in (("linux", False), ("win32", True)):
+            stderr = io.StringIO()
+            with (
+                self.subTest(platform=platform),
+                patch.object(sys, "platform", platform),
+                patch.object(Path, "replace", fail_target_replace),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr),
+                pytest.raises(SystemExit) as caught,
+            ):
+                install.main(["--extension", str(self.source), "--destination", str(self.destination)])
+            assert caught.value.code == 1
+            assert "Traceback" not in stderr.getvalue()
+            assert ("close Bitwig Studio first" in stderr.getvalue()) is expect_hint
         assert self.target.read_bytes() == b"old"
         assert self.backup_path(b"old").read_bytes() == b"old"
         assert unrelated.read_bytes() == b"unrelated file"

@@ -92,12 +92,14 @@ def main(argv: list[str] | None = None) -> int:
     cm = result.pop("classes")
     generated, errors = result.pop("table", None), result.pop("errors", [])
     if args.map:
-        args.map.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+        args.map.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
     if args.report:
         notes = args.notes.read_text(encoding="utf-8") if args.notes else ""
-        args.report.write_text(report.render(result, notes), encoding="utf-8")
+        args.report.write_text(report.render(result, notes), encoding="utf-8", newline="\n")
     if args.classes:
-        args.classes.write_text(json.dumps({"map": cm.forward, "evidence": cm.evidence}) + "\n", encoding="utf-8")
+        args.classes.write_text(
+            json.dumps({"map": cm.forward, "evidence": cm.evidence}) + "\n", encoding="utf-8", newline="\n"
+        )
     statuses: dict[str, int] = {}
     for record in result["symbols"].values():
         statuses[record["status"]] = statuses.get(record["status"], 0) + 1
@@ -106,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(errors), file=sys.stderr)
         return 1
     if generated is not None:
-        args.out.write_text(table.render(generated), encoding="utf-8")
+        args.out.write_text(table.render(generated), encoding="utf-8", newline="\n")
     return 0
 
 

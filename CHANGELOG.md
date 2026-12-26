@@ -6,6 +6,16 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- Synced `names_6_1_10_windows.json` against Bitwig Studio 6.1.10 on Windows to add `parameter.domain`, `parameter.unitOwner.domain`, `clip.launch.seed` and `clip.launch.setSeed` (verified against the Windows 6.1.10 JAR), and recorded Windows 6.1.10 smoke verification results and live audio boundaries in `VERIFICATION.md`, `INSTALL.md`, `README.md` and `USAGE.md` (#429).
+- `grid.describe` and `modulators.describe` now discover standard Windows Bitwig Studio installations (`%ProgramFiles%\Bitwig Studio 6.1.10`, `%ProgramFiles%\Bitwig Studio\6.1.10`, `%ProgramFiles%\Bitwig Studio`) without requiring `BITWIG_INSTALLATION_ROOT` (#429).
+
+### Fixed
+
+- `bitwig-agent-install` now adds a Windows hint when replacing a locked `BitwigAgent.bwextension` fails with `PermissionError`, advising the user to close Bitwig Studio first (#429).
+- `scripts/remap` and `scripts/remap/table.py` now write LF line endings explicitly on Windows so recorded `tableSha256` hashes match Git checkout bytes on every platform (#429).
+
 ## [0.10.2] - 2026-12-25
 
 ### Added
