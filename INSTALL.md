@@ -85,6 +85,22 @@ BITWIG_API_JAR="$JAR" pixi run install
 
 Live capture and Grid probes require the `audio` dependencies, macOS 14.2 or later and a single active stereo Bitwig audio engine. They use Apple's [Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Install Xcode Command Line Tools (`xcode-select --install`) or Xcode. Either installation must include a macOS 14.2+ SDK. The first silent route or audible recording builds and ad hoc signs **Bitwig Agent Audio.app** under `~/Library/Caches/bitwig-agent/audio/` from the bundled Objective-C source. No developer account is needed. LaunchServices opens the helper in the logged-in user's desktop session. The first capture may prompt for system audio recording permission for this helper. A helper update may require a new grant. See [silent output verification](USAGE.md#verify-output-silently) for permissions, supported outputs and recovery.
 
+## Windows
+
+Private features target Bitwig Studio **6.1.10** (`best-effort`). Install with `pipx install 'bitwig-agent[audio]'` (or `'bitwig-agent[audio,analysis]'` for harmony analysis), then run `bitwig-agent-install`.
+
+**Close Bitwig Studio before upgrading or replacing the extension.** Windows locks the loaded `BitwigAgent.bwextension` while Bitwig is running, so replacing it fails with `Access is denied` until Bitwig exits. Reopen Bitwig afterward and check `bitwig-agent status --detail=full`.
+
+To build and install from a source checkout in PowerShell (with Bitwig Studio closed):
+
+```powershell
+pixi install --locked
+$env:BITWIG_API_JAR="C:\Program Files\Bitwig Studio\bin\bitwig.jar"
+pixi run install
+```
+
+Offline audio analysis (`export.audio`, `tracks.bounce`, `audio.analyze`, `project.analyzeTree`, `presets.audition`) works on Windows with the `audio` extra regardless of audio driver. Live output capture and silent routing (`audio.route`, `audio.capture`, `grid.probe`) are not supported on Windows and fail closed with `unsupported_platform`; see [Windows live audio boundaries](VERIFICATION.md#windows-live-audio-boundaries).
+
 ## Arch Linux (AUR)
 
 [`bitwig-agent`](https://aur.archlinux.org/packages/bitwig-agent) is published on AUR and maintained by `bananasjim`. Review its `PKGBUILD` and `.SRCINFO` before building. With an AUR helper:

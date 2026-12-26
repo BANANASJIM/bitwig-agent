@@ -86,7 +86,14 @@ def _install(data: bytes, destination: Path) -> None:
             atomic_write_bytes(backup, old, prefix=f".{backup.name}.", fsync=True)
         print(f"Previous build preserved: {backup}")
     destination.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(target, data, prefix=f".{target.name}.", fsync=True)
+    try:
+        atomic_write_bytes(target, data, prefix=f".{target.name}.", fsync=True)
+    except PermissionError as exc:
+        if sys.platform == "win32" and target.exists():
+            raise PermissionError(
+                f"{exc}; close Bitwig Studio first (Windows locks the loaded {_EXTENSION} while Bitwig is running)"
+            ) from exc
+        raise
     print(f"Installed: {target}")
     print("Enable Bitwig Agent under Bitwig Settings > Controllers; no MIDI ports are required.")
 

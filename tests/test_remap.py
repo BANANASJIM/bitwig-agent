@@ -363,6 +363,8 @@ def test_a_name_table_maps_to_the_next_jar_by_owner_name_and_descriptor(jars):
     names.write_text(table.render(NAMES), encoding="utf-8")
     args = [str(jars / "old.jar"), str(jars / "new.jar"), "--from-table", str(names), "--out", str(jars / "new.json")]
     assert main([*args, "--report", str(jars / "names.md")]) == 0
+    assert b"\r\n" not in (jars / "new.json").read_bytes()
+    assert b"\r\n" not in (jars / "names.md").read_bytes()
     assert json.loads((jars / "new.json").read_text(encoding="utf-8")) == {
         "classes": {"b": "q", "c": "r", "d": "s", "host": "com.acme.Host"},
         "members": {
@@ -402,6 +404,7 @@ def test_verify_resolves_every_member_and_records_the_hashes(jars, capsys):
     names, record = jars / "names_old.json", jars / "verified.json"
     names.write_text(table.render(NAMES), encoding="utf-8")
     assert table.main(["verify", str(names), str(jars / "old.jar"), "--record", str(record)]) == 0
+    assert b"\r\n" not in record.read_bytes()
     assert json.loads(record.read_text(encoding="utf-8"))["names_old"] == {
         "jarSha256": sha256_of(jars / "old.jar"),
         "tableSha256": sha256_of(names),
