@@ -125,3 +125,34 @@ def test_refresh_rejects_a_wrong_target_or_mismatched_release(release, bad, mess
     report.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         homebrew.lock(release)
+
+
+def test_cli_render_from_reads_explicit_pins_file(tmp_path, monkeypatch, capsys):
+    alt = tmp_path / "wheels.json"
+    alt.write_text(json.dumps(pins()), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["homebrew.py", "--render-from", str(alt)])
+    homebrew.main()
+    assert capsys.readouterr().out == homebrew.render(pins())
+
+
+def test_homebrew_workflow_uses_pinned_actions_least_privilege_and_offline_smoke():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/homebrew.yml").read_text(encoding="utf-8")
+    assert "types: [published]" in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "\npermissions: {}\n" in workflow
+    assert "runs-on: macos-15" in workflow
+    assert "HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1" in workflow
+    assert "scripts/smoke-package.py" in workflow
+    assert "name: homebrew" in workflow
+    uses = re.findall(r"uses:\s*([^\s#]+)", workflow)
+    assert uses
+    for ref in uses:
+        assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), f"Unpinned action: {ref}"
+    # Guard against script injection via direct expression interpolation in run blocks.
+    assert "${{ github.event." not in "\n".join(
+        line for line in workflow.splitlines() if "EVENT_" not in line and "group:" not in line
+    )
+    assert "${{ inputs." not in "\n".join(
+        line for line in workflow.splitlines() if "INPUT_" not in line and "group:" not in line and "if:" not in line
+    )

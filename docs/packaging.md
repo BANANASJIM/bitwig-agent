@@ -31,7 +31,7 @@ The package declares Python 3.11+, `mcp>=2.3.0,<3`, `pydantic>=2.12,<3` and `wcw
 
 The [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) targets macOS 14+ on Apple Silicon. The formula pins the released wheel, its audio and analysis dependencies and the matching controller. The tap's `Install.command` verifies and copies the matching controller automatically; after a manual `brew install` or `brew upgrade`, [copy the controller separately](../INSTALL.md#homebrew-on-apple-silicon). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../INSTALL.md#live-capture-and-grid-probes).
 
-After publishing a GitHub release, [refresh the pins and test the generated formula](../packaging/homebrew/README.md) before updating the tap.
+When a `vX.Y.Z` GitHub release is published, [`homebrew.yml`](https://github.com/BANANASJIM/bitwig-agent/blob/main/.github/workflows/homebrew.yml) resolves Apple Silicon Python 3.13 wheel pins on a `macos-15` runner, renders `Formula/bitwig-agent.rb`, installs and smoke-tests it offline (`HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1`, `brew test` and `scripts/smoke-package.py`), and uploads the verified `wheels.json` and formula artifacts. If `HOMEBREW_TAP_TOKEN` is configured in the tag-restricted `homebrew` environment (`v*` tags, fine-grained PAT scoped to `BANANASJIM/homebrew-bitwig-agent` with Contents write), it immediately dispatches the tap's `update.yml` workflow; otherwise the tap's scheduled `update.yml` (or a manual dispatch) updates and tests `Formula/bitwig-agent.rb` with its own `GITHUB_TOKEN`. For manual local pin refreshes and tests, see [packaging/homebrew/README.md](../packaging/homebrew/README.md).
 
 ## Arch/AUR recipe
 
