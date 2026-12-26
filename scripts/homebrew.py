@@ -92,14 +92,21 @@ def render(pins: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lock-from", type=Path, help="Print refreshed pins from release assets and a pip report")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--lock-from", type=Path, help="Print refreshed pins from release assets and a pip report")
+    mode.add_argument(
+        "--render-from",
+        type=Path,
+        help="Render the formula from a wheels.json file instead of packaging/homebrew/wheels.json",
+    )
     args = parser.parse_args()
     if args.lock_from:
         pins = lock(args.lock_from)
         render(pins)
         print(json.dumps(pins, indent=2, sort_keys=True))
     else:
-        print(render(json.loads((HERE / "wheels.json").read_text(encoding="utf-8"))), end="")
+        source = args.render_from or (HERE / "wheels.json")
+        print(render(json.loads(source.read_text(encoding="utf-8"))), end="")
 
 
 if __name__ == "__main__":

@@ -40,7 +40,9 @@ Homebrew itself may fetch metadata and its own prerequisites. The formula instal
 
 ## Refresh the pins
 
-Refresh after a release is published. Keep this separate from tagging and publishing the upstream package. Use a clean directory and the [GitHub CLI](https://cli.github.com/manual/gh_release_download) on the target Mac. Choose the release tag explicitly.
+On every published `vX.Y.Z` GitHub release, [`.github/workflows/homebrew.yml`](../../.github/workflows/homebrew.yml) runs automatically on `macos-15` (`arm64`) to resolve the Python 3.13 wheel pins, render `bitwig-agent.rb`, test the formula offline with `brew test` and `scripts/smoke-package.py`, and upload `wheels.json` and `bitwig-agent.rb` as workflow artifacts. If `HOMEBREW_TAP_TOKEN` is configured in the tag-restricted `homebrew` environment, it dispatches `update.yml` in `BANANASJIM/homebrew-bitwig-agent` immediately; otherwise the tap's own `update.yml` workflow checks for new releases on schedule (or via `gh workflow run update.yml -R BANANASJIM/homebrew-bitwig-agent -f tag=vX.Y.Z`) using its built-in `GITHUB_TOKEN`.
+
+To refresh and test manually on a local Apple Silicon Mac, keep this separate from tagging and publishing the upstream package. Use a clean directory and the [GitHub CLI](https://cli.github.com/manual/gh_release_download) on the target Mac. Choose the release tag explicitly.
 
 ```sh
 tag=v0.10.2

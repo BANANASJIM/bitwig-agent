@@ -1,0 +1,199 @@
+name: Homebrew formula
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vX.Y.Z release tag to verify (default is the selected tag ref)
+        required: false
+        default: ""
+      publish:
+        description: Dispatch the Homebrew tap update workflow (requires vX.Y.Z tag ref and HOMEBREW_TAP_TOKEN in the homebrew environment)
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: homebrew-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Build and test Homebrew formula on Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Resolve and validate release tag
+        id: tag
+        shell: bash
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          tag="${EVENT_TAG:-${INPUT_TAG:-}}"
+          if [[ -z "$tag" && "$REF_NAME" == refs/tags/* ]]; then
+            tag="${REF_NAME#refs/tags/}"
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a vX.Y.Z release tag, got '${tag:-<empty>}'." >&2
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+      - name: Download release assets, resolve Apple Silicon wheels, and render formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          brew list --versions python@3.13 >/dev/null 2>&1 || brew install python@3.13
+          py="$(brew --prefix python@3.13)/bin/python3.13"
+
+          "$py" - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tomllib
+
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VERSION"]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+          if project["name"] != "bitwig-agent" or project["version"] != version:
+              raise SystemExit(f"Tag {tag} does not match pyproject.toml version {project['version']}")
+          release = json.loads(subprocess.check_output([
+              "gh", "release", "view", tag, "--repo", os.environ["GITHUB_REPOSITORY"],
+              "--json", "tagName,isDraft,assets",
+          ], text=True))
+          if release["tagName"] != tag or release["isDraft"]:
+              raise SystemExit(f"Expected a published non-draft GitHub release for {tag}")
+          assets = {asset["name"] for asset in release["assets"]}
+          required = {f"bitwig_agent-{version}-py3-none-any.whl", "BitwigAgent.bwextension", "SHA256SUMS"}
+          missing = sorted(required - assets)
+          if missing:
+              raise SystemExit(f"Release {tag} is missing required Homebrew assets: {', '.join(missing)}")
+          PY
+
+          work="$RUNNER_TEMP/homebrew-release"
+          out="$RUNNER_TEMP/homebrew-out"
+          rm -rf "$work" "$out"
+          mkdir -p "$work" "$out"
+
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$work" \
+            --pattern "bitwig_agent-${RELEASE_VERSION}-py3-none-any.whl" \
+            --pattern "BitwigAgent.bwextension" \
+            --pattern "SHA256SUMS"
+          wheel="$work/bitwig_agent-${RELEASE_VERSION}-py3-none-any.whl"
+          "$py" -I -m pip --isolated install --dry-run --ignore-installed --only-binary=:all: \
+            --report "$work/report.json" "${wheel}[audio,analysis]"
+
+          PYTHONPATH=scripts "$py" scripts/homebrew.py --lock-from "$work" > "$out/wheels.json"
+          PYTHONPATH=scripts "$py" - "$out/wheels.json" > "$out/bitwig-agent.rb" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          import homebrew
+
+          pins = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          print(homebrew.render(pins), end="")
+          PY
+      - name: Install and smoke-test generated formula offline on Apple Silicon
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+          RELEASE_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          formula=local/bitwig-smoke/bitwig-agent
+          tap="$(brew --repository)/Library/Taps/local/homebrew-bitwig-smoke"
+          rm -rf "$tap"
+          mkdir -p "$tap/Formula"
+          cp "$RUNNER_TEMP/homebrew-out/bitwig-agent.rb" "$tap/Formula/bitwig-agent.rb"
+          git -C "$tap" init -q
+          git -C "$tap" -c user.name="GitHub Actions" -c user.email="actions@users.noreply.github.com" \
+            add Formula/bitwig-agent.rb
+          git -C "$tap" -c user.name="GitHub Actions" -c user.email="actions@users.noreply.github.com" \
+            commit -q -m "Smoke test $RELEASE_VERSION"
+
+          brew fetch --build-from-source "$formula"
+          HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1 brew install --build-from-source "$formula"
+          brew test "$formula"
+          prefix="$(brew --prefix "$formula")"
+          "$prefix/libexec/bin/python" -I scripts/smoke-package.py --expected-version "$RELEASE_VERSION"
+      - name: Preserve verified formula and wheel pins
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-formula
+          path: |
+            ${{ runner.temp }}/homebrew-out/wheels.json
+            ${{ runner.temp }}/homebrew-out/bitwig-agent.rb
+          if-no-files-found: error
+          retention-days: 7
+      - name: Report verification
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          {
+            echo "## Homebrew formula for $RELEASE_TAG verified on Apple Silicon"
+            echo "Resolved Python 3.13 ARM64 wheels from published $RELEASE_TAG release assets, rendered \`bitwig-agent.rb\`, installed offline (\`HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1\`), and passed \`brew test\` plus \`scripts/smoke-package.py --expected-version $RELEASE_VERSION\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dispatch-tap:
+    name: Trigger Homebrew tap update
+    needs: verify
+    if: github.event_name == 'release' || inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: homebrew
+      url: https://github.com/BANANASJIM/homebrew-bitwig-agent
+    permissions: {}
+    steps:
+      # Deliberately no checkout or repository code execution in the dispatch job.
+      - name: Dispatch update workflow in BANANASJIM/homebrew-bitwig-agent
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAP_TOKEN" ]]; then
+            if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+              echo "HOMEBREW_TAP_TOKEN is not configured in the homebrew environment." >&2
+              exit 1
+            fi
+            {
+              echo "## Homebrew tap dispatch skipped"
+              echo "\`HOMEBREW_TAP_TOKEN\` is not set in the tag-restricted \`homebrew\` environment. The tap's scheduled \`update.yml\` workflow will pick up \`$RELEASE_TAG\` automatically, or run \`gh workflow run update.yml -R BANANASJIM/homebrew-bitwig-agent -f tag=$RELEASE_TAG\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          GH_TOKEN="$TAP_TOKEN" gh api -X POST repos/BANANASJIM/homebrew-bitwig-agent/dispatches \
+            -f event_type=bitwig-agent-release \
+            -f "client_payload[tag]=$RELEASE_TAG"
+          {
+            echo "## Dispatched Homebrew tap update for $RELEASE_TAG"
+            echo "Triggered \`bitwig-agent-release\` on [BANANASJIM/homebrew-bitwig-agent](https://github.com/BANANASJIM/homebrew-bitwig-agent/actions)."
+          } >> "$GITHUB_STEP_SUMMARY"
