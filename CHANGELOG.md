@@ -6,6 +6,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-25
+
 ### Added
 
 - `presets.search` accepts optional `tags` filtering (a tag list or space-separated tag string) matching all requested tags case-insensitively against readable `.bwpreset` header tags (#530).
@@ -451,7 +453,8 @@ Same host boundary as 0.2.0: Bitwig 6.1.4 (API 25) with the exact loaded-JAR gat
 
 Earlier releases (0.1.0, 0.1.1) are described on the [GitHub releases page](https://github.com/BANANASJIM/bitwig-agent/releases).
 
-[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.2
 [0.10.1]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.1
 [0.10.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.0
 [0.9.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.9.0
