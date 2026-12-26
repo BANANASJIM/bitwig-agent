@@ -144,6 +144,18 @@ def test_macos_prefers_the_bundled_version_then_falls_back_to_the_standard_app(t
             assert grid_docs.localization_dir() == directory
 
 
+def test_windows_prefers_versioned_install_then_falls_back_to_standard_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("BITWIG_INSTALLATION_ROOT")
+    monkeypatch.setattr(grid_docs.sys, "platform", "win32")
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))
+    monkeypatch.setattr(grid_docs, "host_version", lambda: "9.8.7")
+    for name in ("Bitwig Studio", "Bitwig Studio/9.8.7", "Bitwig Studio 9.8.7"):
+        directory = tmp_path / name / "resources/localization"
+        directory.mkdir(parents=True)
+        (directory / "Module-descriptions-resources.properties").touch()
+        assert grid_docs.localization_dir() == directory
+
+
 def test_macos_resource_overrides_take_precedence(root, monkeypatch):
     app = root / "Custom.app"
     directory = app / "Contents/Resources/localization"
