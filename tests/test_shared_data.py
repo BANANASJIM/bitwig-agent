@@ -58,6 +58,7 @@ UNIT_DOMAIN_ROWS = [
     for r in VECTORS["domain"]
     if r["unit"] in {"seconds", "hertz"} and r["domain"] in display.DOMAINS and r["raw"] is not None
 ]
+HERTZ_DOMAIN_CHECK_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "hertz"]
 BARE_DOMAIN_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "none" and r["raw"] is not None]
 
 
@@ -70,6 +71,28 @@ def test_unit_domain_vectors_follow_the_domain_formulas(row):
     assert wanted is not None
     assert abs(to_natural(row["value"]) - shown[0]) <= shown[1] * 1.000001
     assert to_raw(wanted[0]) == pytest.approx(row["raw"])
+
+
+@pytest.mark.parametrize("row", HERTZ_DOMAIN_CHECK_ROWS, ids=lambda r: f"check-{r['domain']}:{r['requested']}")
+def test_check_display_honors_hertz_numeric_domain(row):
+    live_row = {
+        "numericUnit": row["unit"],
+        "numericDomain": row["domain"],
+        "value": row["value"],
+        "display": row["display"],
+    }
+    schema_row = {
+        "numericUnit": row["unit"],
+        "numericDomain": row["domain"],
+        "default": row["value"],
+        "defaultDisplay": row["display"],
+    }
+    for basis in (display.DisplayBasis.live(live_row), display.DisplayBasis.schema(schema_row)):
+        if row["raw"] is None:
+            with pytest.raises(display.SpecError):
+                display.check_display("RATE", row["requested"], basis)
+        else:
+            assert display.check_display("RATE", row["requested"], basis) == pytest.approx(row["raw"])
 
 
 @pytest.mark.parametrize("row", BARE_DOMAIN_ROWS, ids=lambda r: f"{r['domain']}:{r['requested']}")
