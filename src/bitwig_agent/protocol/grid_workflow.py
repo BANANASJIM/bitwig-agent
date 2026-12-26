@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from bitwig_agent.protocol.annotations import EDIT, READ, SET
-from bitwig_agent.protocol.audio import wav_path
+from bitwig_agent.protocol.audio import KEY_SPEC_PATTERN, wav_path
 from bitwig_agent.protocol.base import (
     Nonempty,
     StatusArgs,
@@ -211,8 +211,8 @@ class GridProbeArgs(GridDeviceArgs):
     )
     overwrite: bool = omitted(description="With outPath: replace an existing file; refused by default.")
     key: str = omitted(
-        pattern=r"^[A-Ga-g][#b]?:(ionian|dorian|phrygian|lydian|mixolydian|aeolian|locrian|harmonic_minor)$",
-        description="bands: e.g. 'F:aeolian', adds in-key chroma share.",
+        pattern=KEY_SPEC_PATTERN,
+        description="bands: e.g. 'F:aeolian' or 'D:minor' (major/minor alias ionian/aeolian), adds in-key chroma share.",
     )
     bpm: Annotated[float, Field(ge=20, le=666)] = omitted(description="mono_pitch: adds 16th-grid positions.")
     skipSeconds: Annotated[float, Field(ge=0, le=3600)] = omitted(description="Ignore audio before this time.")

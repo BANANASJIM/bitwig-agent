@@ -24,11 +24,11 @@ from bitwig_agent.analysis.metrics import Metric
 from bitwig_agent.audio.source import Signal, WavError
 from bitwig_agent.audio.spans import Clip
 
-BASS_LOW_HZ = 41.0
+BASS_LOW_HZ = 31.0
 BASS_HIGH_HZ = 260.0
 BODY_LOW_HZ = 260.0
 BODY_HIGH_HZ = 2200.0
-SUBHARMONIC_LOW_HZ = 32.0
+SUBHARMONIC_LOW_HZ = 30.0
 TOTAL_LOW_HZ = 20.0
 TOTAL_HIGH_HZ = 6000.0
 
@@ -67,7 +67,7 @@ DEFAULT_CLASH_THRESHOLD = 0.28
 TOP_PITCH_CLASSES = 5
 
 SILENCE_NOTE = "digital silence: no key fit to measure"
-OUT_OF_BAND_NOTE = "no energy in 41-2200 Hz: no key fit to measure"
+OUT_OF_BAND_NOTE = f"no energy in {BASS_LOW_HZ:g}-{BODY_HIGH_HZ:g} Hz: no key fit to measure"
 
 _KS_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], dtype=np.float64)
 _KS_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17], dtype=np.float64)
@@ -280,13 +280,18 @@ def _extract_dual_band_chroma(y: Signal, rate: float, scale: set[int] | None) ->
         body_power += float(np.sum(power[grid.body_band]))
         total_power += float(np.sum(power[grid.total_band]))
         in_band = power[grid.valid_idx]
-        above = in_band > PEAK_BACKGROUND_RATIO * median_filter(in_band, size=background, mode="nearest")
+        # Filter on the full spectrum so notes near BASS_LOW_HZ do not pad their own median baseline.
+        above = in_band > PEAK_BACKGROUND_RATIO * median_filter(power, size=background, mode="nearest")[grid.valid_idx]
         peak_power += float(np.sum(in_band[above]))
 
         if scale is not None:
             spec, removed = _remove_harmonics(spec, grid, scale)
             harmonics_removed = harmonics_removed or removed
-        weighted = np.where(above, (spec[grid.valid_idx] / win_norm) ** MAG_EXPONENT, 0.0) * grid.weights
+        # Keep local maxima only in the bass band where a 0.75 s Hann main lobe spans adjacent semitones.
+        is_peak = np.zeros_like(power, dtype=bool)
+        is_peak[1:-1] = (power[1:-1] > power[:-2]) & (power[1:-1] >= power[2:])
+        selected = np.where(grid.bass_mask, above & is_peak[grid.valid_idx], above)
+        weighted = np.where(selected, (spec[grid.valid_idx] / win_norm) ** MAG_EXPONENT, 0.0) * grid.weights
         np.add.at(chroma_bass, grid.pcs[grid.bass_mask], weighted[grid.bass_mask])
         np.add.at(chroma_body, grid.pcs[grid.body_mask], weighted[grid.body_mask])
 

@@ -139,7 +139,13 @@ final class GridDisplayUnits {
         String token = text(row, "numericUnit");
         if (token == null) return null;
         Unit unit = UNITS.get(token);
-        if (unit != null) return unit;
+        if (unit != null) {
+            if ("hertz".equals(token)) {
+                String formula = DOMAINS.get(text(row, "numericDomain"));
+                if (formula != null) return new Unit(unit.suffixes, formula(formula, 1.0));
+            }
+            return unit;
+        }
         String formula = DOMAINS.get(text(row, "numericDomain"));
         Map<String, Double> suffixes = DOMAIN_UNITS.get(token);
         return formula == null || suffixes == null ? null : new Unit(suffixes, formula(formula, 1.0));

@@ -53,15 +53,19 @@ def test_name_vectors(row):
     assert resolve(VECTORS["nameCatalog"], str, row["query"]) == row["hits"]
 
 
-SECONDS_DOMAIN_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "seconds"]
+UNIT_DOMAIN_ROWS = [
+    r
+    for r in VECTORS["domain"]
+    if r["unit"] in {"seconds", "hertz"} and r["domain"] in display.DOMAINS and r["raw"] is not None
+]
 BARE_DOMAIN_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "none" and r["raw"] is not None]
 
 
-@pytest.mark.parametrize("row", SECONDS_DOMAIN_ROWS, ids=lambda r: f"{r['domain']}:{r['requested']}")
-def test_seconds_domain_vectors_follow_the_domain_formulas(row):
+@pytest.mark.parametrize("row", UNIT_DOMAIN_ROWS, ids=lambda r: f"{r['unit']}-{r['domain']}:{r['requested']}")
+def test_unit_domain_vectors_follow_the_domain_formulas(row):
     to_raw, to_natural = display.FORMULAS[display.DOMAINS[row["domain"]]](1.0)
-    shown = display.parse_quantity("seconds", row["display"])
-    wanted = display.parse_quantity("seconds", row["requested"])
+    shown = display.parse_quantity(row["unit"], row["display"])
+    wanted = display.parse_quantity(row["unit"], row["requested"])
     assert shown is not None
     assert wanted is not None
     assert abs(to_natural(row["value"]) - shown[0]) <= shown[1] * 1.000001
