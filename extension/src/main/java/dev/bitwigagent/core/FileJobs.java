@@ -23,11 +23,14 @@ public final class FileJobs {
                     Reason.TARGET_EXISTS,
                     file + " exists; " + method + " does not write over an existing file.",
                     "Choose a new path.");
-        Path folder = file.getParent();
-        if (createsFolders) while (!Files.exists(folder)) folder = folder.getParent();
-        if (!Files.isDirectory(folder) || !Files.isWritable(folder))
+        Path parent = file.getParent(), folder = parent;
+        if (createsFolders)
+            while (folder != null && !Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) folder = folder.getParent();
+        if (folder == null || !Files.isDirectory(folder) || !Files.isWritable(folder)) {
+            Path missing = folder != null ? folder : parent != null ? parent : file;
             throw Errors.notApplied(
-                    Reason.INVALID_TARGET, "The folder " + folder + " does not exist or is not writable.");
+                    Reason.INVALID_TARGET, "The folder " + missing + " does not exist or is not writable.");
+        }
     }
 
     /** The result when Bitwig did not report the job ended within the wait: it was started once. */

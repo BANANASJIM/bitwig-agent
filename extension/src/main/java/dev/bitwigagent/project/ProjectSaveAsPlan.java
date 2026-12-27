@@ -54,29 +54,32 @@ public final class ProjectSaveAsPlan {
                 || name.equalsIgnoreCase("template"))
             throw Errors.invalid("Project name must be 1.." + MAX_NAME
                     + " characters without leading/trailing whitespace or a leading dot, and not 'template'.");
-        for (Path part : path)
-            if (part.toString().equals(BACKUPS))
-                throw Errors.invalid("Bitwig refuses to save inside an auto-backups folder.");
+        if (hasBackupsPart(path)) throw Errors.invalid("Bitwig refuses to save inside an auto-backups folder.");
         return name;
     }
 
     static ProjectSaveAsPlan resolve(Path path, Path projectsRoot, Path home, boolean overwrite, boolean allowAnyPath) {
         String name = projectName(path);
         Path root = projectsRoot == null ? null : projectsRoot.toAbsolutePath().normalize();
+        Path realPath = null;
         if (!allowAnyPath) {
             if (root == null || !Files.isDirectory(root))
                 throw Errors.notApplied(
                         Reason.PATH_NOT_ALLOWED,
                         "Bitwig's projects folder is unknown or missing (" + root
                                 + "); pass allowAnyPath:true to save elsewhere.");
-            Path real = real(path), realRoot = real(root);
-            if (!real.startsWith(realRoot) || real.equals(realRoot))
+            realPath = real(path);
+            Path realRoot = real(root);
+            if (!realPath.startsWith(realRoot) || realPath.equals(realRoot))
                 throw Errors.notApplied(
                         Reason.PATH_NOT_ALLOWED,
                         "Path is outside Bitwig's projects folder " + root + "; use "
                                 + String.join(File.separator, root.toString(), "<Name>", "<Name>" + EXTENSION)
                                 + " or pass allowAnyPath:true.");
         }
+        if (realPath == null) realPath = real(path);
+        if (hasBackupsPart(realPath))
+            throw Errors.notApplied(Reason.INVALID_TARGET, "Bitwig refuses to save inside an auto-backups folder.");
         Path parent = path.getParent(), owner = projectFolder(parent, root, home);
         ProjectSaveAsPlan plan;
         if (owner != null) {
@@ -134,7 +137,9 @@ public final class ProjectSaveAsPlan {
                     file + " is not inside a project folder (no " + MARKER
                             + "): Bitwig would move it into a new folder.",
                     saveAs);
-        if (file.startsWith(folder.resolve(BACKUPS)))
+        if (inLexicalBackups(folder, file)
+                || inBackups(folder, real(file.getParent()))
+                || inBackups(folder, real(file)))
             throw Errors.notApplied(
                     Reason.INVALID_TARGET,
                     "The project was opened from an auto-backups copy: Bitwig would open its Save dialog.",
@@ -171,12 +176,31 @@ public final class ProjectSaveAsPlan {
      * thread (with the plan); a project folder is small, but a huge one delays that thread for the walk.
      */
     private static Set<Path> contents(Path folder) throws IOException {
-        Path backups = folder.resolve(BACKUPS);
         try (Stream<Path> walk = Files.walk(folder)) {
-            return walk.filter(
-                            path -> !path.startsWith(backups) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+            return walk.filter(path -> !inBackups(folder, path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                     .collect(Collectors.toSet());
         }
+    }
+
+    private static boolean hasBackupsPart(Path path) {
+        for (Path part : path) if (part.toString().equalsIgnoreCase(BACKUPS)) return true;
+        return false;
+    }
+
+    private static boolean inLexicalBackups(Path realFolder, Path file) {
+        for (Path p = file.toAbsolutePath().normalize(); p != null; p = p.getParent()) {
+            Path parent = p.getParent();
+            if (parent != null
+                    && p.getFileName().toString().equalsIgnoreCase(BACKUPS)
+                    && real(parent).equals(realFolder)) return true;
+        }
+        return false;
+    }
+
+    private static boolean inBackups(Path folder, Path path) {
+        return path.startsWith(folder)
+                && !path.equals(folder)
+                && folder.relativize(path).getName(0).toString().equalsIgnoreCase(BACKUPS);
     }
 
     /**
@@ -184,13 +208,15 @@ public final class ProjectSaveAsPlan {
      * two other fixed folders; a marker anywhere else above the root would be honoured, so it is refused, not guessed.
      */
     static Path projectFolder(Path start, Path root, Path home) {
-        Path homePath = home == null ? null : home.toAbsolutePath().normalize();
-        for (Path folder = start; folder != null; folder = folder.getParent()) {
+        Path startPath = start == null ? null : real(start);
+        Path rootPath = root == null ? null : real(root);
+        Path homePath = home == null ? null : real(home);
+        for (Path folder = startPath; folder != null; folder = folder.getParent()) {
             if (folder.equals(homePath)
-                    || folder.equals(root)
+                    || folder.equals(rootPath)
                     || !Files.isDirectory(folder)
                     || !Files.exists(folder.resolve(MARKER))) continue;
-            if (root != null && root.startsWith(folder))
+            if (rootPath != null && rootPath.startsWith(folder))
                 throw Errors.notApplied(
                         Reason.INVALID_TARGET,
                         "Stray " + MARKER + " in " + folder
@@ -211,13 +237,17 @@ public final class ProjectSaveAsPlan {
 
     /** Real path of the nearest existing ancestor plus the not-yet-existing remainder. */
     static Path real(Path path) {
-        Path existing = path, rest = path.getFileSystem().getPath("");
-        while (existing != null && !Files.exists(existing)) {
-            rest = existing.getFileName().resolve(rest);
+        Path normalized = path.toAbsolutePath().normalize();
+        Path existing = normalized, rest = null;
+        while (!Files.exists(existing)) {
+            Path name = existing.getFileName();
+            if (name == null) return normalized;
+            rest = rest == null ? name : name.resolve(rest);
             existing = existing.getParent();
         }
         try {
-            return existing == null ? path : existing.toRealPath().resolve(rest).normalize();
+            Path resolved = existing.toRealPath();
+            return rest == null ? resolved : resolved.resolve(rest).normalize();
         } catch (IOException error) {
             throw Errors.notApplied(Reason.INVALID_TARGET, "Cannot resolve " + path + ": " + error.getMessage());
         }

@@ -61,7 +61,8 @@ public final class MidiExportModule implements HostModule {
     @Override
     public void validate(String method, JsonObject params) {
         Params.fields(params, Set.of("path"), Set.of());
-        String name = Params.absoluteFilePath(params, "path").getFileName().toString();
+        Path fileName = Params.absoluteFilePath(params, "path").getFileName();
+        String name = fileName == null ? "" : fileName.toString();
         int dot = name.lastIndexOf('.');
         if (dot < 0 || !EXTENSIONS.contains(name.substring(dot).toLowerCase(Locale.ROOT)))
             throw Errors.invalid("path must name a .mid or .midi file.");

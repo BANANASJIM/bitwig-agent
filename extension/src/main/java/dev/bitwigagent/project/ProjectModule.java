@@ -24,6 +24,7 @@ import dev.bitwigagent.core.SharedData;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.recovery.JobsModule;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -274,10 +275,26 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
 
     /** The name Bitwig gives a project opened from this file: the file name without .bwproject. */
     static String openedName(Path file) {
-        String text = file.getFileName().toString();
+        Path fileName = file.getFileName();
+        String text = fileName == null ? "" : fileName.toString();
         if (!text.endsWith(ProjectSaveAsPlan.EXTENSION) || text.equals(ProjectSaveAsPlan.EXTENSION))
             throw Errors.invalid("path must name a " + ProjectSaveAsPlan.EXTENSION + " file.");
         return text.substring(0, text.length() - ProjectSaveAsPlan.EXTENSION.length());
+    }
+
+    /**
+     * True when both paths resolve to the same canonical path (handling symlinks, APFS/NTFS casing, and macOS NFC/NFD
+     * while keeping distinct hard links separate).
+     */
+    static boolean sameFile(Path a, Path b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b)) return true;
+        if (!Files.exists(a) || !Files.exists(b)) return false;
+        try {
+            return a.toRealPath().equals(b.toRealPath());
+        } catch (IOException error) {
+            return false;
+        }
     }
 
     /**
@@ -295,7 +312,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 bridge::execute,
                 () -> {
                     scheduler.check(op);
-                    if (file.equals(bridge.projectFile(project))) return true;
+                    if (sameFile(file, bridge.projectFile(project))) return true;
                     bridge.open(
                             file,
                             () -> {
@@ -356,7 +373,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     }
 
     private void completeSelected(HostOperation op, Path file, String name, Path selected, SaveAsAccess bridge) {
-        JsonObject result = file.equals(selected)
+        JsonObject result = sameFile(file, selected)
                 ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
                 : Errors.unknownResult(Errors.unknown(
                         Reason.READBACK_MISMATCH,
@@ -639,7 +656,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 op,
                 bridge::execute,
                 () -> bridge.projectFile(project),
-                selected -> onResult.accept(verify(current, bridge, current.plan.file.equals(selected))));
+                selected -> onResult.accept(verify(current, bridge, sameFile(current.plan.file, selected))));
     }
 
     private JsonObject verify(SaveJob current, SaveAsAccess bridge, boolean settleReady) {

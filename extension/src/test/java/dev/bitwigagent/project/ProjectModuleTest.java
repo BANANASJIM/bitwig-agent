@@ -9,6 +9,7 @@ import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.TestPaths;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.FileJobsTest;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
@@ -43,9 +44,14 @@ public final class ProjectModuleTest {
                 "/p/.hidden/.hidden.bwproject",
                 "/p/template/template.bwproject",
                 "/p/Song/auto-backups/Song/Song.bwproject",
+                TestPaths.absolute("/p/Song/Auto-Backups/Song/Song.bwproject"),
+                TestPaths.absolute("/p/Song/AUTO-BACKUPS/v2.bwproject"),
                 "/p/../Song/Song.bwproject",
                 "/Song.bwproject",
+                TestPaths.absolute("/"),
                 "~/Song/Song.bwproject")) invalid(params(bad), bad);
+        assertInvalidParams(() -> ProjectModule.validateParams("project.open", params(TestPaths.absolute("/"))));
+        assertInvalidParams(() -> ProjectModule.openedName(FileJobsTest.missingDrivePath("Z:\\")));
         invalid(new JsonObject(), "missing path");
         JsonObject extra = params("/p/Song/Song.bwproject");
         extra.addProperty("force", true);
@@ -290,18 +296,19 @@ public final class ProjectModuleTest {
                             root.resolve("link/Song/Song.bwproject"), root, home, false, false));
 
         Path existing = Files.createDirectories(root.resolve("Existing"));
+        Path realExisting = existing.toRealPath();
         Files.createFile(existing.resolve(ProjectSaveAsPlan.MARKER));
         Files.createDirectories(existing.resolve("versions"));
         plan = ProjectSaveAsPlan.resolve(existing.resolve("Alt.bwproject"), root, home, false, false);
         assertTrue(
                 plan.dispatchPath.equals(existing.resolve("Alt.bwproject"))
-                        && plan.folder.equals(existing)
+                        && plan.folder.equals(realExisting)
                         && !plan.newFolder,
                 "inside an existing project folder the file is saved where named");
         assertTrue(
                 ProjectSaveAsPlan.resolve(existing.resolve("versions/V2.bwproject"), root, home, false, false)
                         .folder
-                        .equals(existing),
+                        .equals(realExisting),
                 "subfolders belong to the nearest marked project folder");
         assertRpcError(
                 "invalid_target",
@@ -751,6 +758,79 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void openAndSaveAsMatchCanonicalPathsAcrossSymlinks() throws IOException {
+        Sim sim = new Sim();
+        Path linkRoot = sim.home.resolve("ProjectsLink");
+        org.junit.jupiter.api.Assumptions.assumeTrue(FileJobsTest.symlink(linkRoot, sim.root), "symlinks unavailable");
+        sim.canonicalizeReportedFile = true;
+        sim.openProject("Song");
+
+        Path realOther = sim.root.resolve("Other/Other.bwproject");
+        Files.createDirectories(realOther.getParent());
+        Files.write(realOther, new byte[] {1});
+        Path linkOther = linkRoot.resolve("Other/Other.bwproject");
+
+        JsonObject opened = assertOutcome("applied", sim.open(linkOther, 5000));
+        assertEquals("native_readback", opened.get("verification").getAsString());
+        assertEquals(linkOther.toString(), opened.get("file").getAsString());
+        assertEquals(
+                realOther.toRealPath().toString(), opened.get("selectedFile").getAsString());
+        assertEquals(1, sim.dispatches);
+
+        assertOutcome("already_matched", sim.open(linkOther, 5000));
+        assertEquals(1, sim.dispatches, "symlink spelling of the selected project must hit already_matched");
+
+        sim.fixture.project.child("isModified").emit(true);
+        HostOperation saveAsOp = sim.start(linkRoot.resolve("ViaLink/ViaLink.bwproject"), false);
+        sim.drain();
+        assertOutcome("applied", saveAsOp);
+        assertEquals(
+                Boolean.TRUE,
+                sim.fixture.services.projectState.readiness().ready,
+                "verifyAsync settles projectReady when Bitwig reports the canonical file path");
+
+        assertFalse(ProjectModule.sameFile(null, realOther));
+        assertFalse(ProjectModule.sameFile(realOther, null));
+        assertTrue(ProjectModule.sameFile(realOther, realOther));
+        assertTrue(ProjectModule.sameFile(linkOther, realOther.toRealPath()));
+        assertFalse(ProjectModule.sameFile(realOther, sim.root.resolve("Missing.bwproject")));
+        assertFalse(ProjectModule.sameFile(sim.root.resolve("Missing.bwproject"), realOther));
+        Path ioErrA = FileJobsTest.unresolvablePath("Y:\\", "A.bwproject");
+        Path ioErrB = FileJobsTest.unresolvablePath("Y:\\", "B.bwproject");
+        assertFalse(ProjectModule.sameFile(ioErrA, ioErrB));
+    }
+
+    @Test
+    void hardLinkedProjectsInDistinctFoldersStayDistinct() throws IOException {
+        Sim sim = new Sim();
+        Path folderA = sim.openProject("Alpha");
+        Path fileA = folderA.resolve("Alpha.bwproject");
+        Path folderB = Files.createDirectories(sim.root.resolve("Beta"));
+        Path fileB = folderB.resolve("Beta.bwproject");
+        try {
+            Files.createLink(fileB, fileA);
+        } catch (UnsupportedOperationException | FileSystemException error) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "hard links unavailable");
+        }
+        assertFalse(
+                ProjectModule.sameFile(fileA, fileB),
+                "hard links in different folders must not collapse into the same project");
+
+        JsonObject opened = assertOutcome("applied", sim.open(fileB, 5000));
+        assertEquals("Beta", opened.get("projectName").getAsString());
+        assertEquals(
+                1,
+                sim.dispatches,
+                "opening a hard-linked project in another folder must dispatch, not already_matched");
+
+        Path sameNameB = Files.createDirectories(sim.root.resolve("Clone")).resolve("Beta.bwproject");
+        Files.createLink(sameNameB, fileB);
+        sim.selects = false;
+        assertUnknown("readback_mismatch", sim.open(sameNameB, 5000));
+        assertEquals(2, sim.dispatches);
+    }
+
+    @Test
     void anOpenThatIsRefusedFailsOrIsNotSeenIsReportedAndNeverRetried() throws IOException {
         Sim sim = new Sim();
         Path other = Files.write(sim.root.resolve("Other.bwproject"), new byte[] {1});
@@ -994,7 +1074,7 @@ public final class ProjectModuleTest {
         Path dispatched, file;
         boolean[] collected;
         int dispatches;
-        boolean renames = true, silent, executeFails, throwAfter;
+        boolean renames = true, silent, executeFails, throwAfter, canonicalizeReportedFile;
         /** Whether an open selects the opened project (its file becomes the selected project's file), as natively. */
         boolean selects = true;
 
@@ -1020,7 +1100,12 @@ public final class ProjectModuleTest {
                 }
 
                 public Path projectFile(Object proxy) {
-                    return file;
+                    if (file == null || !canonicalizeReportedFile) return file;
+                    try {
+                        return file.toRealPath();
+                    } catch (IOException error) {
+                        throw new AssertionError(error);
+                    }
                 }
 
                 public void save(
