@@ -234,10 +234,11 @@ def _merge_writes(result: dict[str, Any], writes: _Writes, original_error: dict[
     if writes.unsettled:
         result.update(writes.unsettled, captureError=original_error)
     if writes.restore_failed:
+        needs_transport = bool(writes.unsettled) or "transport.get" in str(result.get("next", ""))
         result.update(
             outcome="unknown",
             restoreFailed=writes.restore_failed,
-            next=_INSPECT_BOTH if writes.unsettled else _RESTORE_SOLO,
+            next=_INSPECT_BOTH if needs_transport else _RESTORE_SOLO,
         )
 
 

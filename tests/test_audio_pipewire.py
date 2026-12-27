@@ -1475,7 +1475,10 @@ def test_check_capture_target_rejects_directories_and_dangling_symlinks_before_w
         assert not spawned
 
     dangling = tmp_path / "dangling.wav"
-    dangling.symlink_to(tmp_path / "missing-target.wav")
+    try:
+        dangling.symlink_to(tmp_path / "missing-target.wav")
+    except OSError:
+        return
     bridge, spawned, params, timeout = capture(tmp_path, monkeypatch, outPath=str(dangling), overwrite=False)
     with pytest.raises(BridgeError) as exc:
         asyncio.run(composed.run("audio.capture", bridge, params, timeout))
@@ -1490,3 +1493,63 @@ def test_check_capture_target_rejects_directories_and_dangling_symlinks_before_w
     assert result["outcome"] == "applied"
     assert dangling.is_file()
     assert not dangling.is_symlink()
+
+
+def test_publish_capture_async_runs_off_loop_and_settles_on_cancel(tmp_path, monkeypatch):
+    staged = tmp_path / "staged.wav"
+    target = tmp_path / "out.wav"
+    staged.write_bytes(b"0" * 64)
+    stats = {"sampleRate": 48000, "channels": 2, "durationSeconds": 1.0}
+    args = {"outPath": str(target), "seconds": 1.0, "overwrite": False}
+
+    def no_hardlinks(src, dst):
+        raise OSError(errno.ENOTSUP, "Operation not supported", src, None, dst)
+
+    monkeypatch.setattr(os, "link", no_hardlinks)
+    monkeypatch.setattr(checks, "_COPY_CHUNK", 8)
+
+    # Normal async publish runs on a worker thread (not the event loop thread).
+    worker_ids: list[int] = []
+    real_copy = checks._copy_exclusive
+
+    def spy_copy(src, dst, *, cancel=None):
+        worker_ids.append(threading.get_ident())
+        real_copy(src, dst, cancel=cancel)
+
+    monkeypatch.setattr(checks, "_copy_exclusive", spy_copy)
+    main_id = threading.get_ident()
+    asyncio.run(checks.publish_capture_async(str(staged), args, stats, rate=48000, label="test"))
+    assert worker_ids == [worker_ids[0]]
+    assert worker_ids[0] != main_id
+    assert target.read_bytes() == b"0" * 64
+    assert not staged.exists()
+
+    # Mid-copy cancellation aborts cleanly, settles worker thread before returning, and unlinks partial target.
+    target.unlink()
+    staged.write_bytes(b"1" * 64)
+    entered = threading.Event()
+    settled = threading.Event()
+
+    def slow_copy(src, dst, *, cancel=None):
+        try:
+            entered.set()
+            assert cancel is not None
+            cancel.wait(2.0)
+            real_copy(src, dst, cancel=cancel)
+        finally:
+            settled.set()
+
+    monkeypatch.setattr(checks, "_copy_exclusive", slow_copy)
+
+    async def cancel_mid_copy():
+        task = asyncio.create_task(checks.publish_capture_async(str(staged), args, stats, rate=48000, label="test"))
+        while not entered.is_set():
+            await asyncio.sleep(0.005)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert settled.is_set()
+
+    asyncio.run(cancel_mid_copy())
+    assert not target.exists()
+    assert not staged.exists()

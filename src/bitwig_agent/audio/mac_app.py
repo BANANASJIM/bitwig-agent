@@ -14,8 +14,10 @@ import socket
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
+from enum import StrEnum
 from pathlib import Path
 
 from bitwig_agent.errors import bridge_error
@@ -26,6 +28,7 @@ TIMEOUT = 5.0
 TERMINATE_TIMEOUT = 1.0
 MAX_SOCKET_PATH = 104
 PS_FIELDS = 2
+SIGKILL: int = getattr(signal, "SIGKILL", 9)
 HELPER_EXECUTABLE_SUFFIX = "/Bitwig Agent Audio.app/Contents/MacOS/BitwigAgentAudio"
 PERMISSION = (
     "Check System Settings > Privacy & Security > Screen & System Audio Recording for Bitwig Agent Audio. "
@@ -33,15 +36,39 @@ PERMISSION = (
 )
 
 
+class LaunchCancelledError(Exception):
+    """Raised internally when an in-flight helper build or launch is cancelled."""
+
+
+class TerminateStatus(StrEnum):
+    NOT_ATTEMPTED = "not_attempted"
+    TERMINATED = "terminated"
+    UNCONFIRMED = "unconfirmed"
+
+
+def _check_cancelled(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise LaunchCancelledError
+
+
 def pid_path(socket_path: Path) -> Path:
     return Path(f"{socket_path}.pid")
 
 
 @contextlib.contextmanager
-def _build_lock(cache: Path) -> Iterator[None]:
+def _build_lock(cache: Path, cancel: threading.Event | None = None) -> Iterator[None]:
     fcntl = importlib.import_module("fcntl")
     with (cache / "build.lock").open("a", encoding="ascii") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if cancel is None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            while True:
+                _check_cancelled(cancel)
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    cancel.wait(0.05)
         yield
 
 
@@ -56,7 +83,53 @@ def _private(path: Path) -> Path:
     return path
 
 
-def _helper() -> Path:
+def _build_helper_bundle(cache: Path, helper: Path, source: Path, info: bytes, cancel: threading.Event | None) -> None:
+    _check_cancelled(cancel)
+    subprocess.run(["/usr/bin/xcode-select", "-p"], check=True, capture_output=True, timeout=TIMEOUT)
+    _check_cancelled(cancel)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        app = Path(tmp) / helper.name
+        contents = app / "Contents"
+        binary = contents / "MacOS/BitwigAgentAudio"
+        binary.parent.mkdir(parents=True)
+        (contents / "Info.plist").write_bytes(info)
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-mmacosx-version-min=14.2",
+                "-fobjc-arc",
+                "-O2",
+                "-framework",
+                "Foundation",
+                "-framework",
+                "CoreAudio",
+                "-framework",
+                "AudioToolbox",
+                str(source),
+                "-o",
+                str(binary),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        _check_cancelled(cancel)
+        subprocess.run(
+            ["/usr/bin/codesign", "--force", "--sign", "-", str(app)],
+            check=True,
+            capture_output=True,
+            timeout=TIMEOUT,
+        )
+        _check_cancelled(cancel)
+        try:
+            app.replace(helper)
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST) or not helper.is_dir():
+                raise
+
+
+def _helper(cancel: threading.Event | None = None) -> Path:
     version = platform.mac_ver()[0]
     if not version or tuple(map(int, version.split(".")[:2])) < MINIMUM:
         raise bridge_error("unsupported_platform", "Core Audio process taps require macOS 14.2 or later.")
@@ -78,49 +151,11 @@ def _helper() -> Path:
     helper = cache / "Bitwig Agent Audio.app"
     if helper.is_dir():
         return helper
-    with _build_lock(cache):
+    with _build_lock(cache, cancel):
         if helper.is_dir():
             return helper
         try:
-            subprocess.run(["/usr/bin/xcode-select", "-p"], check=True, capture_output=True, timeout=TIMEOUT)
-            with tempfile.TemporaryDirectory(dir=cache) as tmp:
-                app = Path(tmp) / helper.name
-                contents = app / "Contents"
-                binary = contents / "MacOS/BitwigAgentAudio"
-                binary.parent.mkdir(parents=True)
-                (contents / "Info.plist").write_bytes(info)
-                subprocess.run(
-                    [
-                        "/usr/bin/xcrun",
-                        "clang",
-                        "-mmacosx-version-min=14.2",
-                        "-fobjc-arc",
-                        "-O2",
-                        "-framework",
-                        "Foundation",
-                        "-framework",
-                        "CoreAudio",
-                        "-framework",
-                        "AudioToolbox",
-                        str(source),
-                        "-o",
-                        str(binary),
-                    ],
-                    check=True,
-                    capture_output=True,
-                    timeout=30,
-                )
-                subprocess.run(
-                    ["/usr/bin/codesign", "--force", "--sign", "-", str(app)],
-                    check=True,
-                    capture_output=True,
-                    timeout=TIMEOUT,
-                )
-                try:
-                    app.replace(helper)
-                except OSError as exc:
-                    if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST) or not helper.is_dir():
-                        raise
+            _build_helper_bundle(cache, helper, source, info, cancel)
         except (OSError, subprocess.SubprocessError) as exc:
             raise bridge_error(
                 "unsupported_platform",
@@ -153,11 +188,21 @@ def locked(pid: int) -> Iterator[Path]:
         yield socket_path
 
 
-def launch(pid: int, mode: str, path: Path, control: socket.socket) -> None:
+def launch(
+    pid: int,
+    mode: str,
+    path: Path,
+    control: socket.socket,
+    *,
+    cancel: threading.Event | None = None,
+) -> None:
     validate_socket_path(path)
-    helper = _helper()
+    _check_cancelled(cancel)
+    helper = _helper() if cancel is None else _helper(cancel)
+    _check_cancelled(cancel)
     path.unlink(missing_ok=True)
     pid_path(path).unlink(missing_ok=True)
+    _check_cancelled(cancel)
     try:
         subprocess.run(
             ["/usr/bin/open", "-n", "-g", str(helper), "--args", str(pid), mode, str(path)],
@@ -169,9 +214,14 @@ def launch(pid: int, mode: str, path: Path, control: socket.socket) -> None:
         raise bridge_error("job_failed", "macOS could not launch Bitwig Agent Audio in this login session.") from exc
     deadline = time.monotonic() + TIMEOUT
     while not connect(control, path):
+        _check_cancelled(cancel)
         if time.monotonic() >= deadline:
             raise bridge_error("deadline", "Bitwig Agent Audio did not open its local control socket.")
-        time.sleep(0.05)
+        if cancel is not None:
+            cancel.wait(0.05)
+        else:
+            time.sleep(0.05)
+    _check_cancelled(cancel)
 
 
 def connect(control: socket.socket, path: Path) -> bool:
@@ -238,24 +288,26 @@ def _wait_gone(helper_pid: int, timeout: float) -> bool:
         time.sleep(0.05)
 
 
-def terminate_hung_helper(host_pid: int, socket_path: Path) -> bool:
+def terminate_hung_helper(host_pid: int, socket_path: Path) -> TerminateStatus:
     helper_pid = verified_helper_pid(host_pid, socket_path)
     if helper_pid is None:
-        return False
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        if sig == signal.SIGKILL and verified_helper_pid(host_pid, socket_path) != helper_pid:
-            return False
+        return TerminateStatus.NOT_ATTEMPTED
+    signaled = False
+    for sig in (int(signal.SIGTERM), SIGKILL):
+        if sig == SIGKILL and verified_helper_pid(host_pid, socket_path) != helper_pid:
+            return TerminateStatus.UNCONFIRMED
         try:
             os.kill(helper_pid, sig)
         except ProcessLookupError:
             break
         except OSError:
-            return False
+            return TerminateStatus.UNCONFIRMED if signaled else TerminateStatus.NOT_ATTEMPTED
+        signaled = True
         if _wait_gone(helper_pid, TERMINATE_TIMEOUT):
             break
     else:
-        return False
+        return TerminateStatus.UNCONFIRMED
     for item in (socket_path, pid_path(socket_path)):
         with contextlib.suppress(OSError):
             item.unlink(missing_ok=True)
-    return True
+    return TerminateStatus.TERMINATED

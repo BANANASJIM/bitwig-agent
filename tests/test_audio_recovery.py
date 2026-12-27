@@ -305,3 +305,24 @@ async def test_host_changed_merges_stopped_tracks_transport_unsettled_and_restor
     assert result["restoreFailed"][0]["ref"] == track_ref(T1)
     assert "transport.get" in result["next"]
     assert "tracks.set" in result["next"]
+
+    # Case 3: pre-roll seek returns unknown (writes.unsettled is empty) AND solo restore fails -> keep both hints
+    host3 = FakeBridge(solo={T1: False, T2: True})
+    inner3 = host3.call
+
+    async def seek_unknown_and_restore_fail(method, params, timeout_ms=5000):
+        if method == "transport.set" and params == SEEK:
+            return {"outcome": "unknown", "reason": "deadline", "message": "seek timed out"}
+        if method == "tracks.set" and params["target"]["id"] == T1 and params["solo"] is False:
+            raise bridge_error("deadline", "unsolo timed out")
+        return await inner3(method, params, timeout_ms)
+
+    monkeypatch.setattr(host3, "call", seek_unknown_and_restore_fail)
+    with pytest.raises(HostChanged) as caught3:
+        await live.record(host3, {**take, "soloTrack": track_ref(T1)}, 1000, recorder)
+    result3 = caught3.value.result
+    assert result3["outcome"] == "unknown"
+    assert result3["transportStopped"] is True
+    assert result3["restoreFailed"][0]["ref"] == track_ref(T1)
+    assert "transport.get" in result3["next"]
+    assert "tracks.set" in result3["next"]

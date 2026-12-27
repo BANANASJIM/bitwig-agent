@@ -542,7 +542,7 @@ class Recorder:
             raise bridge_error("job_failed", f"pw-record exited early: {self.early_exit}")
         stats = await checks.readback_levels(self.path, analysis, allow_streamed=True)
         stats.pop("allZero", None)
-        checks.publish_capture(self.path, args, stats, rate=RATE, label="PipeWire capture")
+        await checks.publish_capture_async(self.path, args, stats, rate=RATE, label="PipeWire capture")
         return stats
 
     async def stop(self) -> None:

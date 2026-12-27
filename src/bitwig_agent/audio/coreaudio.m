@@ -532,9 +532,11 @@ static bool serve(int fd, Route *route, Endpoint *endpoint) {
         return route->tap != 0;
     char command = nextCommand(fd, 5);
     if (command == 'R' && route->tap) {
-        closeEndpoint(endpoint);
         bool ok = !AudioHardwareDestroyProcessTap(route->tap);
-        route->tap = 0;
+        if (ok) {
+            route->tap = 0;
+            closeEndpoint(endpoint);
+        }
         dprintf(fd, "%s\n", ok ? "restored" : "restore_error");
         return false;
     }
