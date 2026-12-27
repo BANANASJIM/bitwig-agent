@@ -150,8 +150,8 @@ public final class DialogModuleTest {
             @Override
             public Dialogs.Dialog open() {
                 int n = polls[0]++;
-                if (n == 0) return FakeDialogs.TEMPO;
-                if (n == 1) throw new IllegalStateException("transient");
+                if (n < 2) return FakeDialogs.TEMPO;
+                if (n == 2) throw new IllegalStateException("transient");
                 return null;
             }
         });
@@ -160,7 +160,7 @@ public final class DialogModuleTest {
         HostOperation op = f.submit(m, DialogModule.METHOD, HostFixture.json("{\"button\":\"no\"}"));
         f.drain();
         assertOutcome("applied", op);
-        assertTrue(polls[0] >= 3);
+        assertTrue(polls[0] >= 4);
         assertTrue(f.services.holds.list().isEmpty());
     }
 
@@ -203,5 +203,19 @@ public final class DialogModuleTest {
         assertUnknown("internal", failed);
         assertEquals(1, f.services.holds.list().size());
         assertTrue(f.services.holds.list().get(0).ackable);
+    }
+
+    @Test
+    void requireClearDistinguishesBusyAndUnresolvedAtomically() {
+        HostOperation op = new HostOperation(f.tasks.after(1000));
+        f.services.holds.untilResult(DialogModule.HOLD, op, "active", "unresolved");
+        assertRpcError("busy", () -> f.services.holds.requireClear(DialogModule.HOLD, "busy", "unresolved", "Inspect"));
+        op.markDispatched();
+        op.result.completeExceptionally(new IllegalStateException("failed"));
+        RpcException blocked = assertRpcError(
+                "unresolved", () -> f.services.holds.requireClear(DialogModule.HOLD, "busy", "unresolved", "Inspect"));
+        assertTrue(blocked.next.contains("ack " + DialogModule.HOLD));
+        f.services.holds.ack(DialogModule.HOLD);
+        f.services.holds.requireClear(DialogModule.HOLD, "busy", "unresolved", "Inspect");
     }
 }

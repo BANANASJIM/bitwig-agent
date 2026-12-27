@@ -1008,4 +1008,28 @@ public final class TransportModuleTest {
         while (!farAhead.result.isDone() && !f.tasks.isEmpty()) f.next();
         assertUnknown("readback_mismatch", farAhead);
     }
+
+    @Test
+    void aLaterModeChangeOverridesAnInitiallyMatchedAutomationSwitch() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        FakeHost enabled = f.transport.child("isArrangerAutomationWriteEnabled");
+        f.transport.child("automationWriteMode").afterWrite = () -> enabled.emit(true);
+        HostOperation op = f.submit(
+                module,
+                "transport.set",
+                HostFixture.json("{\"arrangerAutomationWriteEnabled\":false,\"automationWriteMode\":\"touch\"}"));
+        while (!op.result.isDone()) f.next();
+        JsonObject result = assertUnknown("readback_mismatch", op);
+        JsonObject fields = result.getAsJsonObject("fields");
+        JsonObject field = fields.getAsJsonObject("arrangerAutomationWriteEnabled");
+        assertEquals("unknown", field.get("outcome").getAsString());
+        assertEquals("readback_mismatch", field.get("reason").getAsString());
+        assertTrue(field.get("observed").getAsBoolean());
+        assertTrue(result.get("arrangerAutomationWriteEnabled").getAsBoolean());
+        assertEquals(
+                "applied",
+                fields.getAsJsonObject("automationWriteMode").get("outcome").getAsString());
+        assertEquals(0, enabled.writes, "no retry of a field that initially matched");
+    }
 }

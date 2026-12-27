@@ -4,8 +4,10 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Results;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The writes that make a track and attribute it afterwards (PROTOCOL: track creation). Each holds its domain from
@@ -26,33 +28,49 @@ public final class TrackFactories {
      * ({@code unresolved}: inspect, then ack).
      */
     public static void requireAttributed(Holds holds, String refused) {
-        for (Holds.View hold : holds.list())
-            if (ALL.contains(hold.id) && !hold.ackable)
-                throw Errors.notApplied(
-                        Reason.BUSY,
-                        "A " + hold.id + " is making its track; " + refused + " is refused until it returns.");
-        for (String hold : ALL)
-            if (holds.held(hold))
-                throw holds.blocked(
-                        hold,
-                        "A prior " + hold + " operation remains unattributed; " + refused + " is refused.",
-                        "Inspect tracks.list");
+        synchronized (holds) {
+            for (Holds.View hold : holds.list())
+                if (ALL.contains(hold.id) && !hold.ackable)
+                    throw Errors.notApplied(
+                            Reason.BUSY,
+                            "A " + hold.id + " is making its track; " + refused + " is refused until it returns.");
+            for (String hold : ALL)
+                if (holds.held(hold))
+                    throw holds.blocked(
+                            hold,
+                            "A prior " + hold + " operation remains unattributed; " + refused + " is refused.",
+                            "Inspect tracks.list");
+        }
     }
 
-    /**
-     * Admits the slice {@code op} as a track factory: refused as {@link #requireAttributed} says, otherwise {@link
-     * #SLICE} is held in flight while {@code op} runs (another slice is refused busy). When {@code op} ends
-     * undispatched the hold goes; when it ends dispatched with its track unattributed (the hold not released), the
-     * hold stays and becomes ackable, whatever ended it: an unobserved track, a failed readback, or a command that
-     * threw after its dispatch.
-     */
-    public static void claim(Holds holds, HostOperation op, String method) {
-        requireAttributed(holds, method);
-        holds.inFlight(SLICE, "A clips.slice is making its track.");
-        op.result.whenComplete((r, e) -> {
-            if (!op.dispatched()) holds.release(SLICE);
-            else if (holds.held(SLICE)) holds.place(SLICE, "A prior clips.slice track remains unattributed.");
-        });
+    /** Check and reserve under the same lock, including the time a native factory waits in its queue. */
+    public static Runnable claim(Holds holds, HostOperation op, String method) {
+        synchronized (holds) {
+            requireAttributed(holds, method);
+            String active = "A " + method + " is making its track.";
+            String unresolved = "A prior " + method + " track remains unattributed.";
+            if (SLICE.equals(method)) {
+                holds.inFlight(SLICE, active);
+                op.result.whenComplete((r, e) -> {
+                    synchronized (holds) {
+                        if (!op.dispatched()) holds.release(SLICE);
+                        else if (holds.held(SLICE)) holds.place(SLICE, unresolved);
+                    }
+                });
+                return () -> holds.release(SLICE);
+            }
+            AtomicBoolean attributed = new AtomicBoolean();
+            holds.inFlight(method, op, active);
+            op.result.whenComplete((r, e) -> {
+                boolean verified =
+                        r != null && r.has("outcome") && Results.outcomeOf(r).succeeded();
+                synchronized (holds) {
+                    if (holds.release(method, op) && op.dispatched() && !attributed.get() && !verified)
+                        holds.place(method, unresolved);
+                }
+            });
+            return () -> attributed.set(true);
+        }
     }
 
     /** {@code next} of an unknown result, naming the slice's hold too while it is held. */
