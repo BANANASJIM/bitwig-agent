@@ -609,4 +609,28 @@ final class ClipCommandsTest {
         assertEquals(List.of(), strings(refused.getAsJsonArray("actions")));
         assertTrue(missing.services.holds.list().isEmpty());
     }
+
+    @Test
+    void parentExpiryAfterSelectionInLauncherTransformReleasesSelectionAndReservation() {
+        LauncherFake f = clips(ClipCommands.Kind.NOTES, 3);
+        f.selectDelayMs = 200;
+        HostOperation parent = f.start("clips.transform", params("targets", targets(f, 3), "op", "reverse"));
+        while (f.selected != 3) {
+            assertFalse(f.tasks.isEmpty());
+            f.next();
+        }
+        assertTrue(f.services.selection.held());
+        assertFalse(parent.dispatched());
+        assertTrue(f.actions.isEmpty());
+        assertTrue(((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).expire());
+        assertFalse(f.services.selection.held());
+        while (!f.tasks.isEmpty()) f.next();
+        assertTrue(f.actions.isEmpty());
+        assertTrue(f.services.holds.list().isEmpty());
+        f.selectDelayMs = 0;
+        f.onAction = id -> f.put(3, 0, 3, 67, 80, 1);
+        JsonObject followUp = transform(f, "reverse", 3);
+        assertEquals("applied", followUp.get("outcome").getAsString(), followUp.toString());
+        assertFalse(f.services.selection.held());
+    }
 }

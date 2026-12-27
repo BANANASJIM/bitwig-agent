@@ -414,6 +414,10 @@ public final class ClipCommands {
         HostOperation step = op.child();
         step.result.whenComplete((result, error) -> {
             state.releaseReservation(reservation);
+            if (op.isTerminal()) {
+                state.selection.handOff(op);
+                return;
+            }
             JsonObject out = error == null ? result : Errors.entryResult(error);
             if (reservation.hold != null
                     && out.has("outcome")

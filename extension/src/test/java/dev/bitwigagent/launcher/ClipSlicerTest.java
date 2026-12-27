@@ -431,4 +431,25 @@ final class ClipSlicerTest {
         assertFalse(arrOp.dispatched());
         assertEquals(0, arrangerFake.slices.dispatched);
     }
+
+    @Test
+    void expiredDeferredClipSliceReleasesSlotReservationAndAllowsFollowUpWrite() {
+        LauncherFake f = loop();
+        f.slices.defer = true;
+        dev.bitwigagent.core.HostOperation op = f.start(
+                new dev.bitwigagent.core.HostOperation(f.tasks.after(5000)),
+                "clips.slice",
+                params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals(1, f.slices.queued.size());
+        assertFalse(op.dispatched());
+        assertFalse(op.result.isDone());
+        assertTrue(((dev.bitwigagent.rpc.RpcServer.Expiring) op.result).expire());
+        f.slices.runQueued();
+        while (!f.tasks.isEmpty()) f.next();
+        assertEquals(0, f.slices.dispatched);
+        assertTrue(f.services.holds.list().isEmpty());
+        f.slices.defer = false;
+        JsonObject followUp = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals("applied", followUp.get("outcome").getAsString(), followUp.toString());
+    }
 }

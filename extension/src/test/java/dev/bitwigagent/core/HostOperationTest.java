@@ -111,6 +111,8 @@ public final class HostOperationTest {
         assertTrue(parent.isTerminal());
         assertTrue(child.isTerminal(), "abandoning parent fences child operations");
         assertTrue(grandchild.isTerminal(), "abandoning parent fences nested child operations");
+        assertTrue(child.result.isDone(), "abandoning parent completes child result");
+        assertTrue(grandchild.result.isDone(), "abandoning parent completes grandchild result");
     }
 
     @Test

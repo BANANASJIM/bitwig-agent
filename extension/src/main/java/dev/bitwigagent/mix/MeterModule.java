@@ -65,17 +65,24 @@ public final class MeterModule implements HostModule {
         }
     }
 
+    private void clearIfStale(int t, long epoch) {
+        if (sampleEpoch[t] == epoch) return;
+        peak[t][0] = 0;
+        peak[t][1] = 0;
+        rms[t][0] = 0;
+        rms[t][1] = 0;
+        sampleEpoch[t] = epoch;
+    }
+
     private void record(int t, int c, boolean isPeak, int value) {
-        long epoch = epochs.get(t);
-        if (sampleEpoch[t] != epoch) {
-            peak[t][0] = 0;
-            peak[t][1] = 0;
-            rms[t][0] = 0;
-            rms[t][1] = 0;
-            sampleEpoch[t] = epoch;
-        }
+        clearIfStale(t, epochs.get(t));
         (isPeak ? peak : rms)[t][c] = value;
         for (Window w : windows) w.add(t, c, isPeak, value);
+    }
+
+    private void tick(Window w) {
+        for (int t : w.slots) clearIfStale(t, epochs.get(t));
+        w.tick(rms);
     }
 
     @Override
@@ -166,20 +173,21 @@ public final class MeterModule implements HostModule {
                     Reason.INVALID_PARAMS, "timeoutMs is too short for windowMs; allow windowMs plus about 200 ms.");
         windows.removeIf(old -> old.op.result.isDone());
         long[] slotEpochs = new long[slots.length];
-        for (int i = 0; i < slots.length; i++) slotEpochs[i] = epochs.get(slots[i]);
-        Window w = new Window(op, slots, refs, slotEpochs);
         for (int i = 0; i < slots.length; i++) {
             int t = slots[i];
-            if (sampleEpoch[t] != slotEpochs[i]) continue;
+            slotEpochs[i] = epochs.get(t);
+            clearIfStale(t, slotEpochs[i]);
+        }
+        Window w = new Window(op, slots, refs, slotEpochs);
+        for (int t : slots)
             for (int c = 0; c < 2; c++) {
                 w.peakMax[t][c] = peak[t][c];
                 w.rmsMax[t][c] = rms[t][c];
             }
-        }
         windows.add(w);
         op.result.whenComplete((r, e) -> scheduler.post(() -> windows.remove(w), 0));
         Boolean playingAtStart = transportSafety.playing();
-        scheduler.sample(op, end, () -> w.tick(rms), () -> finish(op, w, windowMs, playingAtStart));
+        scheduler.sample(op, end, () -> tick(w), () -> finish(op, w, windowMs, playingAtStart));
     }
 
     private void finish(HostOperation op, Window w, int windowMs, Boolean playingAtStart) {

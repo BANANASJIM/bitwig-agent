@@ -81,6 +81,7 @@ final class ArrangerBatch {
         }
         HostOperation entry = op.child();
         entry.result.whenComplete((result, error) -> {
+            if (op.isTerminal()) return;
             if (batch.record(error == null ? result : Errors.entryResult(error)))
                 scheduler.schedule(op, () -> next(scheduler, op, refs, i + 1, batch, write, done), 0);
             else done.accept(batch.result());

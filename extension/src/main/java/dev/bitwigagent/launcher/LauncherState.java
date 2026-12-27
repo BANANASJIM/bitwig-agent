@@ -206,7 +206,6 @@ public final class LauncherState implements RenderModule.LauncherContent {
                                 + " at scene " + scene + "; nothing was changed.");
     }
 
-    /** Atomically reserves a launcher slot before enqueueing native work or invoking actions. */
     synchronized Reservation reserve(HostOperation op, Target target, String method) {
         requireResolved(target.id(), target.scene());
         Reservation reservation = new Reservation(target, method);
@@ -215,7 +214,6 @@ public final class LauncherState implements RenderModule.LauncherContent {
         return reservation;
     }
 
-    /** Promotes an in-flight slot reservation to an unresolved hold at the dispatch boundary. */
     synchronized Object promote(Reservation reservation) {
         if (reservation.hold != null) return reservation.hold;
         Object hold = hold(reservation.target, reservation.method);
@@ -224,12 +222,10 @@ public final class LauncherState implements RenderModule.LauncherContent {
         return hold;
     }
 
-    /** Drops an unpromoted slot reservation; never releases a hold already promoted after dispatch. */
     synchronized void releaseReservation(Reservation reservation) {
         reservations.remove(reservation);
     }
 
-    /** Releases a reservation and, if promoted, its unresolved hold after positive verification. */
     synchronized void release(Reservation reservation) {
         reservations.remove(reservation);
         Object hold = reservation.hold;
@@ -239,7 +235,6 @@ public final class LauncherState implements RenderModule.LauncherContent {
         }
     }
 
-    /** Re-checks the operation's declared transport requirement, when its spec requires one. */
     void recheckDeclaredTransport(HostOperation op) {
         if (op.transport != null && op.transport != MethodSpecs.Transport.ANY) transportSafety.recheck(op);
     }

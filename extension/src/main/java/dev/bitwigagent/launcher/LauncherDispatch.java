@@ -32,10 +32,6 @@ final class LauncherDispatch {
                         + "Arrange view and close any dialog, then retry.");
     }
 
-    /**
-     * Focuses the launcher, resolves every action before dispatching, promotes the slot hold via {@code beforeInvoke},
-     * then invokes each action while recording attempted action ids and runs {@code dispatched}.
-     */
     void dispatch(
             HostOperation op,
             LauncherState.Target target,

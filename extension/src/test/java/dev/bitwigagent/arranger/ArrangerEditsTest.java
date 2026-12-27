@@ -566,6 +566,31 @@ final class ArrangerEditsTest {
         assertEquals("applied", parent.result.join().get("outcome").getAsString());
     }
 
+    @Test
+    void abandoningArrangerTransformAfterDispatchReleasesPendingAndKeepsAckableQuarantine() {
+        HostOperation parent = f.start("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        while (timeline.reverses == 0) {
+            assertFalse(f.tasks.isEmpty());
+            f.next();
+        }
+        assertFalse(parent.result.isDone());
+        assertTrue(parent.dispatched());
+        assertTrue(f.services.holds.held("arranger.pending"));
+        assertTrue(f.services.holds.held("arranger.quarantine"));
+        JsonObject abandoned = ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result)
+                .abandon(dev.bitwigagent.core.Errors.of(dev.bitwigagent.core.Reason.DEADLINE, "timed out", true));
+        assertNotNull(abandoned);
+        assertEquals("unknown", abandoned.get("outcome").getAsString());
+        assertFalse(f.services.holds.held("arranger.pending"));
+        assertTrue(f.services.holds.held("arranger.quarantine"));
+        while (!f.tasks.isEmpty()) f.next();
+        assertTrue(f.services.holds.held("arranger.quarantine"));
+        JsonObject read = f.call("notes.get", params("target", verse()));
+        assertEquals(2, read.get("count").getAsInt());
+        assertNotNull(f.services.holds.ack("arranger.quarantine"));
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
     // ---- consolidate ----
 
     @Test

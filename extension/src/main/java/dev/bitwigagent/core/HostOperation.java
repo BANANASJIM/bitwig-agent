@@ -47,11 +47,17 @@ public final class HostOperation {
         this.parent = parent;
     }
 
-    /** One step of this request with its own result; its dispatch marks this operation dispatched first. */
     public HostOperation child() {
         HostOperation step = new HostOperation(deadline, inspect, this);
         step.safetyAtEnqueue = safetyAtEnqueue;
         step.transport = transport;
+        result.whenComplete((value, error) -> {
+            if (!step.result.isDone())
+                step.result.completeExceptionally(
+                        error != null
+                                ? error
+                                : Errors.of(Reason.CANCELLED, "Parent operation completed.", step.dispatched()));
+        });
         return step;
     }
 

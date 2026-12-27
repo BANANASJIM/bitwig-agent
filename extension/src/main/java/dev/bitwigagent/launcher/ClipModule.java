@@ -1597,6 +1597,7 @@ public final class ClipModule implements HostModule {
         HostOperation child = op.child();
         child.result.whenComplete((result, error) -> {
             state.selection.handOff(op);
+            if (op.isTerminal()) return;
             JsonObject entry = error == null ? result : Errors.entryResult(error);
             if (batch.record(entry)) transformNext(op, refs, i + 1, batch, command, restore);
             else op.result.complete(batch.result());

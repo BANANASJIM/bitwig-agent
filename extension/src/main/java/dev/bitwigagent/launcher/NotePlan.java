@@ -393,7 +393,6 @@ public final class NotePlan {
         return rows.values();
     }
 
-    /** Each written note against every sustaining note on its channel and pitch: none may overlap another onset. */
     private static void overlaps(
             List<Note> after, Map<Note, Integer> written, boolean ranged, String about, List<Object[]> out) {
         for (List<Note> row : rows(after)) {
