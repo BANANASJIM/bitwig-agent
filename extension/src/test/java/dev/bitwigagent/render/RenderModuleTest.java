@@ -12,15 +12,16 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.host.TrackWindow;
+import dev.bitwigagent.mix.TrackParents;
 import dev.bitwigagent.project.ProjectSaveAsPlan;
 import dev.bitwigagent.recovery.JobsModule;
 import dev.bitwigagent.rpc.RpcServer;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -97,6 +98,12 @@ public final class RenderModuleTest {
                 "com9",
                 "LPT1",
                 "lpt9",
+                "COM\u00b9",
+                "com\u00b2",
+                "COM\u00b3.mix",
+                "LPT\u00b9",
+                "lpt\u00b2",
+                "LPT\u00b3 .take",
                 "CON.mix",
                 "nul.2",
                 "COM3 .take",
@@ -279,45 +286,80 @@ public final class RenderModuleTest {
         Path dir = temp("bwa-render-publish");
         assertRpcError("invalid_params", () -> RenderPlan.export(dir, "bad:name", 1, List.of("wav"), false));
         assertRpcError("invalid_params", () -> RenderPlan.export(dir, "NUL.mix", 1, List.of("wav"), false));
+        assertRpcError("invalid_params", () -> RenderPlan.export(dir, "COM\u00b9", 1, List.of("wav"), false));
+        assertRpcError("invalid_params", () -> RenderPlan.export(dir, "LPT\u00b2.mix", 1, List.of("wav"), false));
 
         Path staged = Files.writeString(dir.resolve("staged.wav"), "new-data");
         Path existing = Files.writeString(dir.resolve("existing.wav"), "old-data");
+        RenderPlan.Mover atomicMove = (src, dst) -> Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE);
         // Atomic link rejects existing target without overwriting it.
         assertThrows(
-                FileAlreadyExistsException.class, () -> RenderPlan.publishNew(staged, existing, Files::createLink));
+                FileAlreadyExistsException.class,
+                () -> RenderPlan.publishNew(staged, existing, false, Files::createLink, atomicMove));
         assertEquals("old-data", Files.readString(existing));
 
-        // When hard links are unsupported, publishNew falls back to CREATE_NEW copy and still refuses existing targets.
+        // On POSIX where hard links are unsupported, settle refuses cleanly without streaming partial bytes to target.
         RenderPlan.Linker unsupported = (t, s) -> {
             throw new UnsupportedOperationException("no hard links");
         };
-        assertThrows(FileAlreadyExistsException.class, () -> RenderPlan.publishNew(staged, existing, unsupported));
-        assertEquals("old-data", Files.readString(existing));
-
-        Path copied = dir.resolve("copied.wav");
-        RenderPlan.publishNew(staged, copied, unsupported);
-        assertEquals("new-data", Files.readString(copied));
+        RenderPlan posixUnsupported = RenderPlan.export(dir, "NoLink", 1, List.of("wav"), false);
+        posixUnsupported.stage();
+        wav(Path.of(posixUnsupported.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 100);
+        RenderPlan.Settled posixFailed =
+                posixUnsupported.settle(24, 48000, false, false, unsupported, atomicMove, Files::deleteIfExists);
+        assertFalse(posixFailed.verified);
+        assertEquals(Reason.INVALID_TARGET, posixFailed.reason);
+        assertTrue(posixFailed.moved.isEmpty());
+        assertFalse(Files.exists(dir.resolve("NoLink.wav"), LinkOption.NOFOLLOW_LINKS));
 
         RenderPlan.Linker ioUnsupported = (t, s) -> {
             throw new IOException("Operation not supported");
         };
-        Path copied2 = dir.resolve("copied2.wav");
-        RenderPlan.publishNew(staged, copied2, ioUnsupported);
-        assertEquals("new-data", Files.readString(copied2));
+        assertThrows(
+                IOException.class,
+                () -> RenderPlan.publishNew(staged, dir.resolve("never.wav"), false, ioUnsupported, atomicMove));
+        assertFalse(Files.exists(dir.resolve("never.wav"), LinkOption.NOFOLLOW_LINKS));
 
-        // A mid-stream I/O error during CREATE_NEW copy cleans up the partial target.
-        Path partial = dir.resolve("partial.wav");
-        InputStream failing = new InputStream() {
-            int count;
+        // On Windows where hard links are unsupported, publishNew falls back to atomic move without REPLACE_EXISTING.
+        RenderPlan winMove = RenderPlan.export(dir, "WinMove", 1, List.of("wav"), false);
+        winMove.stage();
+        wav(Path.of(winMove.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 100);
+        int[] winDeletes = {0};
+        RenderPlan.Settled winOk =
+                winMove.settle(24, 48000, false, true, unsupported, atomicMove, path -> winDeletes[0]++);
+        assertTrue(winOk.verified);
+        assertEquals(List.of(dir.resolve("WinMove.wav").toString()), winOk.moved);
+        assertEquals(0, winDeletes[0], "atomic move does not leave a staged link to unlink");
 
-            @Override
-            public int read() throws IOException {
-                if (count++ < 4) return 'x';
-                throw new IOException("simulated disk full");
-            }
+        RenderPlan winRace = RenderPlan.export(dir, "WinRace", 1, List.of("wav"), false);
+        winRace.stage();
+        wav(Path.of(winRace.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 100);
+        RenderPlan.Mover winExists = (src, dst) -> {
+            throw new FileAlreadyExistsException(dst.toString());
         };
-        assertThrows(IOException.class, () -> RenderPlan.copyNew(failing, partial));
-        assertFalse(Files.exists(partial, LinkOption.NOFOLLOW_LINKS));
+        RenderPlan.Settled winRefused =
+                winRace.settle(24, 48000, false, true, unsupported, winExists, Files::deleteIfExists);
+        assertFalse(winRefused.verified);
+        assertEquals(Reason.TARGET_EXISTS, winRefused.reason);
+        assertEquals("target_exists", winRefused.rows.get(0).get("problem").getAsString());
+
+        // Staged-link deletion failure after Files.createLink does not fail publication or abort remaining files.
+        RenderPlan multi = RenderPlan.export(dir, "Keep", 2, List.of("wav"), false);
+        multi.stage();
+        wav(Path.of(multi.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 100);
+        wav(Path.of(multi.basePaths()[1] + ".wav"), 1, 2, 48000, 24, 100);
+        RenderPlan.Deleter lockedHandle = path -> {
+            throw new IOException("simulated Windows open handle");
+        };
+        RenderPlan.Settled published =
+                multi.settle(24, 48000, false, false, Files::createLink, atomicMove, lockedHandle);
+        assertTrue(published.verified);
+        assertEquals(
+                List.of(
+                        dir.resolve("Keep-01.wav").toString(),
+                        dir.resolve("Keep-02.wav").toString()),
+                published.moved);
+        assertNull(published.stagingLeft, "discard cleans up staging once handles close");
 
         // A dangling symlink that appears after staging is not overwritten when overwrite=false.
         RenderPlan linkPlan = RenderPlan.export(dir, "Link", 1, List.of("wav"), false);
@@ -1391,6 +1433,58 @@ public final class RenderModuleTest {
         parent.child("channelId").data = id;
     }
 
+    private static Sim nestedSim() throws IOException {
+        Sim sim = new Sim();
+        makeGroup(sim, 0, A);
+        makeGroup(sim, 1, B);
+        sim.fixture.addTrack(2, C, "Instrument");
+        parent(sim, 2, B);
+        sim.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, B, A));
+        return sim;
+    }
+
+    private static HostOperation startNestedPairBounce(Sim sim, boolean setInnerBounceParent) {
+        sim.finish = false;
+        HostOperation op = sim.start("tracks.bounce", newTrack(A, B), 5000);
+        sim.fixture.next();
+        sim.document.removeFirst().run();
+        sim.fixture.addTrack(3, D, "Audio");
+        sim.fixture.tracks[3].child("name").emit("^Track 1");
+        if (setInnerBounceParent) parent(sim, 3, A);
+        sim.clips.put(D, sim.newLane);
+        sim.fixture.addTrack(4, E, "Audio");
+        sim.fixture.tracks[4].child("name").emit("^Track 0");
+        sim.clips.put(E, sim.newLane);
+        sim.done = true;
+        if (!setInnerBounceParent) {
+            sim.fixture.next();
+            sim.document.removeFirst().run();
+            sim.fixture.next();
+        }
+        return op;
+    }
+
+    private static HostOperation runWithRefreshedParents(
+            Sim sim, Map<String, String> nativeParents, String method, JsonObject params) {
+        TrackParents refresher = new TrackParents(
+                sim.fixture.services.scheduler, sim.fixture.services.window, PortHandle.of(new TrackParents.Access() {
+                    @Override
+                    public void execute(Runnable work) {
+                        sim.document.add(work);
+                    }
+
+                    @Override
+                    public Map<String, String> parents(List<Object> groupProxies, List<String> groupIds) {
+                        return nativeParents;
+                    }
+                }));
+        HostOperation op = new HostOperation(sim.fixture.tasks.after(5000));
+        JsonObject filled = HostBridge.checkSchema(HostFixture.SPECS, method, params);
+        refresher.refresh(op, () -> sim.fixture.services.enqueue(op, sim.module, method, filled));
+        sim.drainUntil(op);
+        return op;
+    }
+
     @Test
     void nestedGroupsBounceToNewTrackAfterTheirFullSubtreeUsingNativeGroupParents() throws IOException {
         // Real Bitwig behavior: OuterGroup (A) -> InnerGroup (B) -> Child (C); both groups report themselves as parent.
@@ -1457,6 +1551,65 @@ public final class RenderModuleTest {
         JsonArray rows = assertOutcome("applied", op).getAsJsonArray("tracks");
         assertEquals(Refs.track(E, "^Track 0"), rows.get(0).getAsJsonObject().get("newTrack"));
         assertEquals(Refs.track(D, "^Track 1"), rows.get(1).getAsJsonObject().get("newTrack"));
+
+        // Omitting parent(3, A) makes both OuterGroup and InnerGroup match D while leaving E unmatched: must fail
+        // closed.
+        Sim missingNewParent = nestedSim();
+        HostOperation opMissing = startNestedPairBounce(missingNewParent, false);
+        assertFalse(opMissing.result.isDone(), "duplicate new-track match retries during grace while parent flushes");
+        assertFalse(missingNewParent.fixture.services.holds.held("render.quarantine"));
+        missingNewParent.drainUntil(opMissing);
+        assertTrue(assertUnknown("readback_mismatch", opMissing)
+                .get("message")
+                .getAsString()
+                .contains("duplicate_new_track_match"));
+        assertTrue(missingNewParent.fixture.services.holds.held("render.quarantine"));
+
+        // Delayed parent(3, A) arriving on Flush 2 resolves the duplicate match and succeeds.
+        Sim delayedNewParent = nestedSim();
+        HostOperation opDelayed = startNestedPairBounce(delayedNewParent, false);
+        assertFalse(opDelayed.result.isDone());
+        parent(delayedNewParent, 3, A);
+        delayedNewParent.drainUntil(opDelayed);
+        JsonArray settledRows = assertOutcome("applied", opDelayed).getAsJsonArray("tracks");
+        assertEquals(
+                Refs.track(E, "^Track 0"), settledRows.get(0).getAsJsonObject().get("newTrack"));
+        assertEquals(
+                Refs.track(D, "^Track 1"), settledRows.get(1).getAsJsonObject().get("newTrack"));
+        assertTrue(delayedNewParent.holds().isEmpty());
+
+        // Cached nested group moved out to root in Bitwig: TrackParents refresh (declared by track_parents=True on
+        // export.audio and tracks.bounce) replaces the stale B->A entry with B->root before layout() runs.
+        assertTrue(HostFixture.SPECS.get("export.audio").trackParents);
+        assertTrue(HostFixture.SPECS.get("tracks.bounce").trackParents);
+        Sim movedToRoot = nestedSim();
+        movedToRoot.newTracks = List.of(D); // Bitwig inserts ^A at slot 1 (right after empty A, before root B).
+        HostOperation bounceMoved =
+                runWithRefreshedParents(movedToRoot, Map.of(B, TrackWindow.ROOT_PARENT), "tracks.bounce", newTrack(A));
+        assertEquals(
+                Refs.track(D, "^Track 0"),
+                assertOutcome("applied", bounceMoved)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+        assertTrue(movedToRoot.holds().isEmpty());
+
+        Sim movedExport = nestedSim();
+        movedExport.launcherContent = true;
+        movedExport.clips.put(C, lanes(clip(8, 16, "Verse", "instrument")));
+        HostOperation exportMoved = runWithRefreshedParents(
+                movedExport,
+                Map.of(B, TrackWindow.ROOT_PARENT),
+                "export.audio",
+                export(movedExport.dir.toString(), "master", A));
+        assertTrue(
+                assertOutcome("applied", exportMoved)
+                        .getAsJsonArray("warnings")
+                        .get(0)
+                        .getAsString()
+                        .contains("follows the arranger"),
+                "refreshed root parent prevents stale nested group from suppressing silent-render warning");
 
         // Adjacent top-level groups: GroupA -> ChildA, GroupB -> ChildB; bounce GroupA inserts before GroupB.
         Sim siblings = new Sim();

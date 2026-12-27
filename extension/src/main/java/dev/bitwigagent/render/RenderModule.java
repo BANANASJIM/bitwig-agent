@@ -790,6 +790,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         boolean verified = true, changed = false, retryable = true;
         boolean partialCount = newTracks && listed.ids.size() < current.layout.ids.size() + current.ids.size();
         boolean layoutPending = newTracks && (partialCount || parentsLagged(current.layout, listed));
+        Set<String> matchedNewIds = new HashSet<>();
+        boolean duplicateNewTrack = false;
         for (int i = 0; i < current.ids.size(); i++) {
             String id = current.ids.get(i);
             JsonObject row = new JsonObject();
@@ -824,13 +826,31 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 row.addProperty("problem", diff.problem);
                 verified = false;
             }
+            if (diff.trackId != null && !matchedNewIds.add(diff.trackId)) {
+                duplicateNewTrack = true;
+                verified = false;
+                changed = true;
+                if (!row.has("problem")) row.addProperty("problem", "duplicate_new_track_match");
+            }
             rows.add(row);
         }
-        if (newTracks && !listed.ids.equals(current.layout.ids) && !onlyInserted(current, listed)) {
-            verified = false;
-            changed = true;
-            out.addProperty("problem", "other_tracks_changed");
-            if (!partialCount) retryable = false;
+        if (newTracks && !listed.ids.equals(current.layout.ids)) {
+            if (!onlyInserted(current, listed)) {
+                verified = false;
+                changed = true;
+                out.addProperty("problem", "other_tracks_changed");
+                if (!partialCount) retryable = false;
+            } else {
+                Set<String> insertedIds = new LinkedHashSet<>(listed.ids);
+                insertedIds.removeAll(current.layout.ids);
+                if (duplicateNewTrack
+                        || matchedNewIds.size() != current.ids.size()
+                        || !matchedNewIds.equals(insertedIds)) {
+                    verified = false;
+                    changed = true;
+                    out.addProperty("problem", duplicateNewTrack ? "duplicate_new_track_match" : "unmatched_new_track");
+                }
+            }
         }
         out.add("tracks", rows);
         out.addProperty("verified", verified);
@@ -904,6 +924,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         final boolean changed;
         final String problem;
         final boolean retryable;
+        String trackId;
         JsonObject clip, track;
 
         Diff(boolean changed, String problem, boolean retryable) {
@@ -958,6 +979,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         JsonObject clip = lane.rows.size() == 1 ? lane.rows.get(0).getAsJsonObject() : null;
         boolean ok = clip != null && bounced(current, clip);
         Diff diff = new Diff(true, ok ? null : "new_track_lacks_one_audio_clip_at_range", ok || lane.rows.isEmpty());
+        diff.trackId = now.ids.get(at);
         diff.track = now.refs.get(at);
         if (diff.problem == null) diff.clip = clip;
         return diff;

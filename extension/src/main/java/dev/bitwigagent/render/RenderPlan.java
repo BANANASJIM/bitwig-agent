@@ -4,8 +4,8 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.project.ProjectSaveAsPlan;
+import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -44,8 +44,34 @@ final class RenderPlan {
 
     private static final String ILLEGAL_NAME_CHARS = "/\\<>:\"|?*";
     private static final Set<String> WINDOWS_RESERVED_NAMES = Set.of(
-            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
-            "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9");
+            "CON",
+            "PRN",
+            "AUX",
+            "NUL",
+            "COM1",
+            "COM2",
+            "COM3",
+            "COM4",
+            "COM5",
+            "COM6",
+            "COM7",
+            "COM8",
+            "COM9",
+            "COM\u00b9",
+            "COM\u00b2",
+            "COM\u00b3",
+            "LPT1",
+            "LPT2",
+            "LPT3",
+            "LPT4",
+            "LPT5",
+            "LPT6",
+            "LPT7",
+            "LPT8",
+            "LPT9",
+            "LPT\u00b9",
+            "LPT\u00b2",
+            "LPT\u00b3");
 
     private static boolean hasIllegalNameChar(String name) {
         for (int i = 0; i < name.length(); i++) {
@@ -152,6 +178,24 @@ final class RenderPlan {
      * move carries the staged file's facts under {@code staged}. Run once per export.
      */
     Settled settle(int bitDepth, int sampleRate, boolean overwrite) {
+        return settle(
+                bitDepth,
+                sampleRate,
+                overwrite,
+                File.separatorChar == '\\',
+                Files::createLink,
+                (src, dst) -> Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE),
+                Files::deleteIfExists);
+    }
+
+    Settled settle(
+            int bitDepth,
+            int sampleRate,
+            boolean overwrite,
+            boolean windows,
+            Linker linker,
+            Mover mover,
+            Deleter deleter) {
         Settled out = new Settled();
         List<JsonObject> inspected = new ArrayList<>();
         for (int i = 0; i < files.size(); i++) {
@@ -162,25 +206,35 @@ final class RenderPlan {
         List<Path> staged = files.stream().map(this::inStaging).collect(java.util.stream.Collectors.toList());
         for (int i = 0; i < files.size() && out.verified; i++) {
             Path target = files.get(i);
+            boolean linked = false;
             try {
                 if (overwrite)
                     Files.move(
                             staged.get(i), target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                else publishNew(staged.get(i), target, Files::createLink);
+                else linked = publishNew(staged.get(i), target, windows, linker, mover);
                 out.moved.add(target.toString());
-                if (!overwrite) Files.deleteIfExists(staged.get(i));
-                continue;
             } catch (FileAlreadyExistsException error) {
                 out.reason = overwrite ? Reason.INVALID_TARGET : Reason.TARGET_EXISTS;
                 inspected
                         .get(i)
                         .addProperty("problem", overwrite ? "move_failed: " + error.getMessage() : "target_exists");
+                inspected.get(i).addProperty("valid", false);
+                out.verified = false;
+                continue;
             } catch (IOException error) {
                 out.reason = Reason.INVALID_TARGET;
                 inspected.get(i).addProperty("problem", "move_failed: " + error.getMessage());
+                inspected.get(i).addProperty("valid", false);
+                out.verified = false;
+                continue;
             }
-            inspected.get(i).addProperty("valid", false);
-            out.verified = false;
+            if (linked) {
+                try {
+                    deleter.delete(staged.get(i));
+                } catch (IOException ignored) {
+                    // Target is already published; discard() retries cleanup and reports stagingLeft if needed.
+                }
+            }
         }
         out.stagingLeft = discard();
         for (int i = 0; i < files.size(); i++) {
@@ -198,37 +252,37 @@ final class RenderPlan {
         void link(Path target, Path staged) throws IOException;
     }
 
+    @FunctionalInterface
+    interface Mover {
+        void move(Path staged, Path target) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Deleter {
+        void delete(Path path) throws IOException;
+    }
+
     /**
-     * Publishes {@code staged} at {@code target} without replacing an existing entry: atomically via a hard link first,
-     * falling back to a {@code CREATE_NEW} copy only when hard links are unsupported by the filesystem.
+     * Publishes {@code staged} at {@code target} atomically without replacing an existing entry and without streaming
+     * partial bytes into {@code target}. Returns {@code true} when published via hard link (leaving {@code staged} to
+     * be unlinked) and {@code false} when published via atomic move.
      */
-    static void publishNew(Path staged, Path target, Linker linker) throws IOException {
+    static boolean publishNew(Path staged, Path target, boolean windows, Linker linker, Mover mover)
+            throws IOException {
         try {
             linker.link(target, staged);
+            return true;
         } catch (FileAlreadyExistsException exists) {
             throw exists;
         } catch (UnsupportedOperationException | IOException linkError) {
-            copyNew(staged, target);
-        }
-    }
-
-    static void copyNew(Path staged, Path target) throws IOException {
-        try (InputStream in = Files.newInputStream(staged)) {
-            copyNew(in, target);
-        }
-    }
-
-    static void copyNew(InputStream in, Path target) throws IOException {
-        boolean failed = false;
-        try (var out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            try {
-                in.transferTo(out);
-            } catch (IOException error) {
-                failed = true;
-                throw error;
-            }
-        } finally {
-            if (failed) Files.deleteIfExists(target);
+            if (!windows)
+                throw linkError instanceof IOException
+                        ? (IOException) linkError
+                        : new IOException(linkError.getMessage(), linkError);
+            // On Windows, ATOMIC_MOVE without REPLACE_EXISTING uses MoveFileEx without MOVEFILE_REPLACE_EXISTING,
+            // refusing an existing target atomically with FileAlreadyExistsException.
+            mover.move(staged, target);
+            return false;
         }
     }
 

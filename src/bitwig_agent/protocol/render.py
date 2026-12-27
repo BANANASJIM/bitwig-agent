@@ -26,7 +26,20 @@ RENDER_MAX_BEATS = MAX_BEAT
 RENDER_MAX_LENGTH = 65536
 _BASE_NAME_ILLEGAL_CHARS = frozenset('/\\<>:"|?*')
 _WINDOWS_RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+        "COM\u00b9",
+        "COM\u00b2",
+        "COM\u00b3",
+        "LPT\u00b9",
+        "LPT\u00b2",
+        "LPT\u00b3",
+    }
 )
 
 
@@ -168,6 +181,7 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=STOPPED,
+        track_parents=True,
     ),
     "tracks.bounce": ToolSpec(
         TracksBounceArgs,
@@ -179,5 +193,6 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=STOPPED,
+        track_parents=True,
     ),
 }

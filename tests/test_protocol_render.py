@@ -153,6 +153,12 @@ def test_export_base_name_rejects_windows_illegal_chars_and_reserved_names():
         "com9",
         "LPT1",
         "lpt9",
+        "COM\u00b9",
+        "com\u00b2",
+        "COM\u00b3.mix",
+        "LPT\u00b9",
+        "lpt\u00b2",
+        "LPT\u00b3 .take",
         "CON.mix",
         "nul.2",
         "COM3 .take",
@@ -161,3 +167,5 @@ def test_export_base_name_rejects_windows_illegal_chars_and_reserved_names():
             validate_call("export.audio", base | {"baseName": reserved})
     for allowed in ("Console", "Aux Bus", "Nullify", "COM10", "LPT0", "NUL1", "track.con", "Mix.v2"):
         assert validate_call("export.audio", base | {"baseName": allowed})[0]["baseName"] == allowed
+    assert TOOLS["export.audio"].track_parents is True
+    assert TOOLS["tracks.bounce"].track_parents is True
