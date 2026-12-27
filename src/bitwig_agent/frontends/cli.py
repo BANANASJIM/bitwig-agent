@@ -431,12 +431,12 @@ class Progress:
 
 
 async def run(method: str, arguments: dict[str, Any], progress: Progress) -> Envelope:
-    is_write = not (views.read_only(method) or progress.read_only) and views.effect(method) == "writes"
+    is_write = not (views.read_only(method) or progress.read_only)
     progress.inflight = method if is_write else None
     progress.last_write = method if is_write else None
     envelope = await invoke(method, arguments, read_only=progress.read_only)
     progress.inflight = None
-    if isinstance(envelope, Error):
+    if isinstance(envelope, Error) or (isinstance(envelope, Result) and "outcome" not in envelope.result):
         progress.last_write = None
     progress.completed += 1
     return envelope

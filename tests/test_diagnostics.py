@@ -399,6 +399,9 @@ def test_benign_notification_progress_banners_excluded_while_alerts_and_warnings
         + line(t, "notifications", "info", "Opening project Bitwig Agent...: ")
         + line(t, "notifications", "info", "Saving project Bitwig Agent...: ")
         + line(t, "notifications", "info", "Exporting audio...: ")
+        + line(t, "notifications", "info", "Saving project failed: disk full")
+        + line(t, "notifications", "info", "Scanning plug-ins: java.lang.IllegalStateException")
+        + line(t, "notifications", "info", "Saving project...: disk full")
         + line(t, "notifications", "info", "Update Available - v6.1.5: A new release is available.")
         + line(t, "notifications", "warn", "Loading samples...: missing audio file")
         + line(t, "notifications", "error", "Opening project Foo: corrupt file"),
@@ -406,7 +409,54 @@ def test_benign_notification_progress_banners_excluded_while_alerts_and_warnings
     )
     events = run()["events"]
     assert [(e["category"], e["level"], e["message"]) for e in events] == [
+        ("dialog", "info", "Saving project failed: disk full"),
+        ("dialog", "info", "Scanning plug-ins: java.lang.IllegalStateException"),
+        ("dialog", "info", "Saving project...: disk full"),
         ("dialog", "info", "Update Available - v6.1.5: A new release is available."),
         ("dialog", "warn", "Loading samples...: missing audio file"),
         ("dialog", "error", "Opening project Foo: corrupt file"),
     ]
+
+
+def test_read_back_scans_linearly_and_preserves_headers_split_across_chunks(log, monkeypatch):
+    monkeypatch.setattr(diagnostics, "CHUNK", 128)
+    old = NOW - timedelta(minutes=20)
+    current = NOW - timedelta(seconds=30)
+    prefix = line(old - timedelta(hours=1), "x", "info", "ancient " + "z" * 180)
+    content = (
+        prefix
+        + header(old)
+        + line(old, "x", "info", "L" * 300)  # single line longer than CHUNK (tests nl < 0 carry)
+        + "".join(line(old, "x", "info", f"filler-{i:03d} " + "a" * 40) for i in range(80))
+        + header(current)
+        + line(current, "x", "error", "current event")
+    )
+    log.write_text(content, encoding="utf-8")
+    size = log.stat().st_size
+
+    scanned_bytes = 0
+    seen_chunks = 0
+
+    def spy_done(chunk: bytes) -> bool:
+        nonlocal scanned_bytes, seen_chunks
+        scanned_bytes += len(chunk)
+        seen_chunks += 1
+        for match in diagnostics.HEADER.finditer(chunk):
+            when = diagnostics.header_time(match.group(0))
+            if when is not None and when <= current - diagnostics.START_TOLERANCE:
+                return True
+        return False
+
+    base, data, capped = diagnostics.read_back(log, size, spy_done)
+    assert capped is False
+    assert base > 0
+    assert header(old).encode("utf-8") in data
+    assert b"current event" in data
+    assert seen_chunks > 20
+    assert scanned_bytes <= size
+
+    monkeypatch.setattr(diagnostics.sys, "platform", "linux")
+    monkeypatch.setattr(diagnostics, "process_start", lambda pid: current)
+    result = run({"sinceSeconds": 600})
+    assert [e["message"] for e in result["events"]] == ["current event"]
+    assert result["attribution"]["certain"] is True

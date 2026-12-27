@@ -1712,6 +1712,50 @@ async def test_notes_get_grid_value_error_exits_usage_not_unknown_write(host, mo
     assert "no write ran" in internal_err["message"]
 
 
+@pytest.mark.parametrize(
+    ("method", "argv"),
+    [
+        ("project.open", ["project", "open", "--path=/tmp/demo.bwproject"]),
+        ("dialog.answer", ["dialog", "answer", "--button=ok", '--expect={"title":"Confirm"}']),
+        ("launcher.stop", ["launcher", "stop", "--target=all"]),
+        ("ack", ["ack", "--id=routing.quarantine"]),
+    ],
+)
+async def test_state_changing_calls_stay_fail_closed_on_interrupt_and_post_dispatch_error(
+    host, monkeypatch, method, argv
+):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+
+    async def abort_invoke(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "invoke", abort_invoke)
+    progress = cli.Progress()
+    with pytest.raises(KeyboardInterrupt):
+        await cli.execute(argv, progress=progress)
+    interrupted = cli.interrupted(progress)
+    assert (interrupted.code, interrupted.stderr) == (cli.EXIT_INTERRUPTED, "")
+    interrupted_payload = json.loads(interrupted.stdout)
+    assert (interrupted_payload["outcome"], interrupted_payload["reason"], interrupted_payload["method"]) == (
+        "unknown",
+        "cancelled",
+        method,
+    )
+
+    monkeypatch.undo()
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    reply_with(host, {"outcome": "applied", "verification": "api_readback"})
+    monkeypatch.setattr(cli, "respond", lambda *_args: (_ for _ in ()).throw(RuntimeError("post-dispatch boom")))
+    failed = await cli.execute(argv)
+    assert (failed.code, failed.stderr) == (cli.EXIT_UNKNOWN, "")
+    failed_payload = json.loads(failed.stdout)
+    assert (failed_payload["outcome"], failed_payload["reason"], failed_payload["method"]) == (
+        "unknown",
+        "internal",
+        method,
+    )
+
+
 def test_space_separated_negative_numbers_parse_on_non_string_flags_and_reject_strings():
     assert args_of("clips.gain", ["--deltaDb", "-3"]) == {"deltaDb": -3}
     assert args_of("clips.pitch", ["--semitones", "-12"]) == {"semitones": -12}
