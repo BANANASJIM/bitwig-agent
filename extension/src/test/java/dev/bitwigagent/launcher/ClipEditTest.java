@@ -1214,4 +1214,77 @@ public final class ClipEditTest {
         assertEquals(0, tight.transposes, "no blind dispatch when observation budget is already exhausted");
         assertTrue(tight.services.holds.list().isEmpty());
     }
+
+    @Test
+    void gridOpAndTransformRefuseBeforeDispatchIfSlotIsReplacedEmptiedOrRenamedDuringBind() {
+        LauncherFake replaced = riff();
+        replaced.selected = 5;
+        replaced.selectDelayMs = 400;
+        HostOperation repOp = replaced.start(
+                new HostOperation(replaced.tasks.after(5000)),
+                "clips.transpose",
+                params("target", replaced.clip(0), "semitones", 2));
+        replaced.tasks.schedule(
+                () -> {
+                    replaced.observeContent(0, false);
+                    replaced.observeContent(0, true);
+                },
+                150);
+        replaced.drain(repOp);
+        assertRpcError("target_changed", repOp);
+        assertEquals(0, replaced.transposes);
+        assertTrue(replaced.services.holds.list().isEmpty());
+
+        LauncherFake renamed = riff();
+        renamed.selected = 5;
+        renamed.selectDelayMs = 400;
+        HostOperation renOp = renamed.start(
+                new HostOperation(renamed.tasks.after(5000)),
+                "clips.quantize",
+                params("target", renamed.clip(0), "amount", 1));
+        renamed.tasks.schedule(() -> renamed.slots[0].name = "Other", 150);
+        renamed.drain(renOp);
+        assertRpcError("target_changed", renOp);
+        assertEquals(0, renamed.quantizes);
+        assertTrue(renamed.services.holds.list().isEmpty());
+
+        LauncherFake emptied = riff();
+        emptied.selected = 5;
+        emptied.selectDelayMs = 400;
+        HostOperation empOp = emptied.start(
+                new HostOperation(emptied.tasks.after(5000)),
+                "clips.transpose",
+                params("target", emptied.clip(0), "semitones", 2));
+        emptied.tasks.schedule(() -> emptied.observeContent(0, false), 150);
+        emptied.drain(empOp);
+        assertRpcError("target_changed", empOp);
+        assertEquals(0, emptied.transposes);
+        assertTrue(emptied.services.holds.list().isEmpty());
+
+        LauncherFake dbl = riff();
+        dbl.selected = 5;
+        dbl.selectDelayMs = 400;
+        HostOperation dblOp = dbl.start(
+                new HostOperation(dbl.tasks.after(5000)),
+                "clips.transform",
+                params("targets", clips(dbl, 0), "op", "doubleContent"));
+        dbl.tasks.schedule(
+                () -> {
+                    dbl.observeContent(0, false);
+                    dbl.observeContent(0, true);
+                },
+                150);
+        dbl.drain(dblOp);
+        JsonObject batch = dblOp.result.join();
+        assertEquals("not_applied", batch.get("outcome").getAsString(), batch.toString());
+        assertEquals(
+                "target_changed",
+                batch.getAsJsonArray("entries")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("reason")
+                        .getAsString());
+        assertEquals(0, dbl.duplicates);
+        assertTrue(dbl.services.holds.list().isEmpty());
+    }
 }

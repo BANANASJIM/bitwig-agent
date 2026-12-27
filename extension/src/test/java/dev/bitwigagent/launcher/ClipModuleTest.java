@@ -1483,4 +1483,90 @@ public final class ClipModuleTest {
         assertTrue(delFake.tasks.now() - delStart >= 1_200_000_000L);
         assertTrue(delFake.services.holds.list().isEmpty());
     }
+
+    @Test
+    void insertFailsClosedWithHoldIfCreatedClipIsReplacedOrRemovedDuringSelection() {
+        LauncherFake replaced = new LauncherFake();
+        replaced.selected = 5;
+        replaced.selectDelayMs = 400;
+        HostOperation repOp = replaced.start(
+                new HostOperation(replaced.tasks.after(5000)),
+                "clips.insert",
+                insertAt(replaced.slot(0), 4, "Created"));
+        replaced.tasks.schedule(
+                () -> {
+                    replaced.observeContent(0, false);
+                    replaced.slots[0].name = "Foreign";
+                    replaced.observeContent(0, true);
+                },
+                150);
+        replaced.drain(repOp);
+        assertUnknown("target_changed", repOp);
+        assertEquals(0, replaced.nameWrites, "replacement clip is never renamed");
+        assertEquals(0, replaced.stopWrites, "replacement clip playStop is never mutated");
+        assertEquals("Foreign", replaced.slots[0].name);
+        assertEquals(1, replaced.services.holds.list().size());
+
+        LauncherFake removed = new LauncherFake();
+        removed.selected = 5;
+        removed.selectDelayMs = 400;
+        HostOperation remOp = removed.start(
+                new HostOperation(removed.tasks.after(5000)), "clips.insert", insertAt(removed.slot(0), 4, "Created"));
+        removed.tasks.schedule(() -> removed.observeContent(0, false), 150);
+        removed.drain(remOp);
+        assertUnknown("target_changed", remOp);
+        assertEquals(0, removed.nameWrites);
+        assertEquals(0, removed.stopWrites);
+        assertEquals(1, removed.services.holds.list().size());
+
+        LauncherFake nativeReplaced = LauncherFake.withNativeNotes();
+        nativeReplaced.selected = 5;
+        nativeReplaced.selectDelayMs = 400;
+        HostOperation natOp = nativeReplaced.start(
+                new HostOperation(nativeReplaced.tasks.after(5000)),
+                "clips.insert",
+                insertAt(nativeReplaced.slot(0), 4, "CreatedNative"));
+        nativeReplaced.tasks.schedule(
+                () -> {
+                    nativeReplaced.observeContent(0, false);
+                    nativeReplaced.observeContent(0, true);
+                },
+                150);
+        nativeReplaced.drain(natOp);
+        assertUnknown("target_changed", natOp);
+        assertEquals(1, nativeReplaced.services.holds.list().size());
+    }
+
+    @Test
+    void copyFailsClosedWithHoldIfCopiedClipDisappearsOrIsReplacedDuringNameGrace() {
+        LauncherFake vanished = new LauncherFake();
+        occupy(vanished, 0, "Riff");
+        vanished.copyName = "Riff copy";
+        HostOperation vanOp = vanished.start(
+                new HostOperation(vanished.tasks.after(5000)),
+                "clips.copy",
+                params("from", vanished.clip(0), "to", vanished.slot(1)));
+        vanished.tasks.schedule(() -> vanished.observeContent(1, false), 150);
+        vanished.drain(vanOp);
+        assertUnknown("target_changed", vanOp);
+        assertEquals(1, vanished.services.holds.list().size());
+
+        LauncherFake replaced = new LauncherFake();
+        occupy(replaced, 0, "Riff");
+        replaced.copyName = "Riff copy";
+        HostOperation repOp = replaced.start(
+                new HostOperation(replaced.tasks.after(5000)),
+                "clips.copy",
+                params("from", replaced.clip(0), "to", replaced.slot(1)));
+        replaced.tasks.schedule(
+                () -> {
+                    replaced.observeContent(1, false);
+                    replaced.slots[1].name = "Riff";
+                    replaced.observeContent(1, true);
+                },
+                150);
+        replaced.drain(repOp);
+        assertUnknown("target_changed", repOp);
+        assertEquals(1, replaced.services.holds.list().size());
+    }
 }

@@ -474,6 +474,7 @@ public final class TrackLifecycleModule implements HostModule {
         String[] candidate = {null};
         boolean[] missing = {false};
         long[] missingUntil = {0L};
+        Set<String> seenAdded = new HashSet<>();
         scheduler.conclude(
                 op,
                 scheduler.deadlineUntil(op),
@@ -481,6 +482,11 @@ public final class TrackLifecycleModule implements HostModule {
                     Creation after = snapshot.get();
                     if (after.offset != before.offset)
                         return unknown(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed", hold);
+                    for (String id : after.ids) if (!before.ids.contains(id)) seenAdded.add(id);
+                    if (after.total > before.total + 1
+                            || after.ids.size() > before.ids.size() + 1
+                            || seenAdded.size() > 1)
+                        return unknown(op, p, Reason.SIDE_EFFECT, "ambiguous_added_tracks", hold);
                     if (!after.ids.containsAll(before.ids)) {
                         candidate[0] = null;
                         if (!missing[0]) {
@@ -493,8 +499,6 @@ public final class TrackLifecycleModule implements HostModule {
                         return null;
                     }
                     missing[0] = false;
-                    if (after.ids.size() > before.ids.size() + 1 || after.total > before.total + 1)
-                        return unknown(op, p, Reason.SIDE_EFFECT, "ambiguous_added_tracks", hold);
                     String id = TrackFactories.added(before.ids, after.ids);
                     String found = null;
                     if (after.complete && after.total == before.total + 1 && id != null) {

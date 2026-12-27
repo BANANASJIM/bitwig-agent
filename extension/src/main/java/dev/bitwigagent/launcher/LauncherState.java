@@ -308,16 +308,33 @@ public final class LauncherState implements RenderModule.LauncherContent {
      */
     void bind(
             HostOperation op, Target target, boolean dispatches, Supplier<NoteGrid.Window> grid, long end, Bound then) {
-        guard(op, target);
-        if (dispatches) op.markDispatched();
-        target.slot.api.select();
-        scheduler.schedule(op, () -> awaitBinding(op, target, grid, end, then), 40);
+        bind(op, target, dispatches, () -> {}, grid, end, then);
     }
 
-    private void awaitBinding(HostOperation op, Target target, Supplier<NoteGrid.Window> grid, long end, Bound then) {
+    /** {@link #bind} with an extra continuity check run before selecting, on every bind poll, and before {@code then}. */
+    void bind(
+            HostOperation op,
+            Target target,
+            boolean dispatches,
+            Runnable check,
+            Supplier<NoteGrid.Window> grid,
+            long end,
+            Bound then) {
+        guard(op, target);
+        check.run();
+        if (dispatches) op.markDispatched();
+        target.slot.api.select();
+        scheduler.schedule(op, () -> awaitBinding(op, target, check, grid, end, then), 40);
+    }
+
+    private void awaitBinding(
+            HostOperation op, Target target, Runnable check, Supplier<NoteGrid.Window> grid, long end, Bound then) {
         awaitGuarded(
                 op,
-                () -> guard(op, target),
+                () -> {
+                    guard(op, target);
+                    check.run();
+                },
                 end,
                 () -> bound(target.id(), target.slot),
                 () -> {
@@ -329,7 +346,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
                     }
                     scheduler.schedule(
                             op,
-                            () -> settledBinding(op, target, grid, w, end, then),
+                            () -> settledBinding(op, target, check, grid, w, end, then),
                             w != null ? NOTE_GRID_SETTLE_MS : Scheduler.POLL_MS);
                 },
                 () -> {
@@ -341,10 +358,17 @@ public final class LauncherState implements RenderModule.LauncherContent {
     }
 
     private void settledBinding(
-            HostOperation op, Target target, Supplier<NoteGrid.Window> grid, NoteGrid.Window w, long end, Bound then) {
+            HostOperation op,
+            Target target,
+            Runnable check,
+            Supplier<NoteGrid.Window> grid,
+            NoteGrid.Window w,
+            long end,
+            Bound then) {
         guard(op, target);
+        check.run();
         if (!bound(target.id(), target.slot)) {
-            awaitBinding(op, target, grid, end, then);
+            awaitBinding(op, target, check, grid, end, then);
             return;
         }
         // API exposes no grid-configuration acknowledgement. This is settling, not a proven data barrier.

@@ -1896,6 +1896,68 @@ public final class TrackLifecycleModuleTest {
     }
 
     @Test
+    void ambiguousAdditionsDuringSlotShiftSettleAreRejectedAndRetainHold() {
+        // Two distinct non-baseline tracks appear while baseline track A is missing: must not enter grace period.
+        HostFixture twoDuringMissing = new HostFixture();
+        TrackLifecycleModule m1 = lifecycle(twoDuringMissing);
+        twoDuringMissing.create = factory -> {
+            twoDuringMissing.tracks[0].child("channelId").emit(HostFixture.C);
+            twoDuringMissing.tracks[0].child("trackType").emit("Audio");
+            twoDuringMissing.addTrack(2, D, "Audio");
+        };
+        HostOperation op1 =
+                twoDuringMissing.submit(m1, "tracks.insert", create("audio", 0), twoDuringMissing.tasks.after(5000));
+        JsonObject res1 = settle(twoDuringMissing, op1);
+        assertEquals("unknown", res1.get("outcome").getAsString(), res1.toString());
+        assertEquals("side_effect", res1.get("reason").getAsString());
+        assertEquals("ambiguous_added_tracks", res1.get("detail").getAsString());
+        assertTrue(twoDuringMissing.tasks.now() < 100 * MS);
+        assertEquals(0, twoDuringMissing.tracks[0].child("name").writes);
+        assertEquals(0, twoDuringMissing.tracks[2].child("name").writes);
+        assertFalse(twoDuringMissing.services.holds.list().isEmpty());
+
+        // Flush 1 sees new track C (while A is missing); flush 2 settles with a different new track D -> ambiguous.
+        HostFixture cumulative = new HostFixture();
+        TrackLifecycleModule m2 = lifecycle(cumulative);
+        cumulative.create = factory -> {
+            cumulative.tracks[0].child("channelId").emit(HostFixture.C);
+            cumulative.tracks[0].child("trackType").emit("Audio");
+            cumulative.tracks[0].child("position").emit(0);
+            cumulative.tasks.schedule(
+                    () -> {
+                        cumulative.tracks[0].child("channelId").emit(D);
+                        cumulative.tracks[1].child("channelId").emit(HostFixture.A);
+                        cumulative.tracks[1].child("position").emit(1);
+                        cumulative.addTrack(2, HostFixture.B, "Audio");
+                        mix(cumulative).flush();
+                    },
+                    60);
+        };
+        HostOperation op2 = cumulative.submit(m2, "tracks.insert", create("audio", 0), cumulative.tasks.after(5000));
+        JsonObject res2 = settle(cumulative, op2);
+        assertEquals("unknown", res2.get("outcome").getAsString(), res2.toString());
+        assertEquals("side_effect", res2.get("reason").getAsString());
+        assertEquals("ambiguous_added_tracks", res2.get("detail").getAsString());
+        assertEquals(0, cumulative.tracks[0].child("name").writes);
+        assertFalse(cumulative.services.holds.list().isEmpty());
+
+        // Bank itemCount jumping past before.total + 1 during a missing-ID poll fails immediately.
+        HostFixture countJump = new HostFixture();
+        TrackLifecycleModule m3 = lifecycle(countJump);
+        countJump.create = factory -> {
+            countJump.tracks[0].child("channelId").emit(HostFixture.C);
+            countJump.bank.child("itemCount").emit(4);
+        };
+        HostOperation op3 = countJump.submit(m3, "tracks.insert", create("audio", 0), countJump.tasks.after(5000));
+        JsonObject res3 = settle(countJump, op3);
+        assertEquals("unknown", res3.get("outcome").getAsString(), res3.toString());
+        assertEquals("side_effect", res3.get("reason").getAsString());
+        assertEquals("ambiguous_added_tracks", res3.get("detail").getAsString());
+        assertTrue(countJump.tasks.now() < 100 * MS);
+        assertFalse(countJump.services.holds.list().isEmpty());
+    }
+
+    @Test
     void creationAndGroupingAreBusyWhileTheNewTrackIsBeingNamed() {
         HostFixture f = new HostFixture();
         TrackLifecycleModule module = lifecycle(f);

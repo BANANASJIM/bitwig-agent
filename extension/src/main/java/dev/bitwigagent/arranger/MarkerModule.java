@@ -253,6 +253,7 @@ public final class MarkerModule implements HostModule {
      */
     private void awaitInserted(HostOperation op, JsonObject p, Snapshot before, double playhead) {
         Runnable finish = () -> {
+            transportSafety.recheck(op);
             transport.setPosition(playhead);
             Snapshot now = read();
             Marker created = gained(now, before);
@@ -274,6 +275,7 @@ public final class MarkerModule implements HostModule {
                 op,
                 scheduler.deadlineUntil(op),
                 () -> {
+                    transportSafety.recheck(op);
                     Snapshot now = read();
                     return gained(now, before) != null
                             || now.total > before.total + 1

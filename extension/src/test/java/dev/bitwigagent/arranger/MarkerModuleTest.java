@@ -506,4 +506,37 @@ public final class MarkerModuleTest {
         assertTrue(slowDel.tasks.now() >= 1_200_000_000L);
         assertTrue(slowDel.services.holds.list().isEmpty());
     }
+
+    @Test
+    void playbackOrRecordingStartingDuringAwaitInsertedFailsClosedWithoutMutatingOrSeeking() {
+        for (String flag : List.of("isArrangerRecordEnabled", "isPlaying")) {
+            HostFixture f = new HostFixture();
+            Bank bank = new Bank(f);
+            bank.add("Intro", 0);
+            f.transport.child("playPosition").data = 16.0;
+            f.addMarker = () -> {
+                double playhead = ((Number) f.transport.child("playPosition").data).doubleValue();
+                f.tasks.schedule(() -> f.transport.child(flag).emit(true), 100);
+                f.tasks.schedule(
+                        () -> {
+                            bank.model.add(new Mk("Marker " + (++bank.created), playhead));
+                            bank.refresh();
+                        },
+                        300);
+            };
+            MarkerModule m = module(f);
+            HostOperation op =
+                    f.submit(m, "markers.insert", json("{\"beat\":8,\"name\":\"Verse\"}"), f.tasks.after(5000));
+            JsonObject out = run(f, op);
+            assertEquals("unknown", out.get("outcome").getAsString(), flag + ": " + out);
+            assertEquals("unsafe_state", out.get("reason").getAsString(), flag + ": " + out);
+            assertEquals(1, f.services.holds.list().size(), "markers.unresolved stays held");
+            assertEquals(
+                    1,
+                    f.transport.calls("setPosition"),
+                    "must not seek actively playing/recording transport back to original playhead");
+            while (!f.tasks.isEmpty()) f.next();
+            assertEquals(List.of("Intro@0.0", "Marker 1@8.0"), bank.view(), "new marker is never renamed");
+        }
+    }
 }
