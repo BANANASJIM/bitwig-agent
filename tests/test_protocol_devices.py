@@ -49,6 +49,21 @@ def test_file_insertion_preserves_path_and_omits_id():
     assert params == args
 
 
+def test_relative_preset_roots_give_absolute_insert_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BITWIG_PRESET_ROOTS", "Library/../Library")
+    root = tmp_path / "Library"
+    root.mkdir()
+    preset = root / "Warm Room.bwpreset"
+    preset.touch()
+    result = search({})
+    assert result["roots"] == [str(root)]
+    (hit,) = result["presets"]
+    assert hit["path"] == str(preset)
+    params, _ = validate_call("devices.insert", {"to": TRACK_REF, "insert": hit["insert"]})
+    assert params["insert"]["path"] == str(preset)
+
+
 def test_a_presets_search_hit_inserts_unchanged(tmp_path):
     preset = tmp_path / "Warm Pad.bwpreset"
     preset.write_bytes(b"")

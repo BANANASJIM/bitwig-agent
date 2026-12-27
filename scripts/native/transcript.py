@@ -26,7 +26,7 @@ POLL_SECONDS = 0.05
 SECRET_KEY = re.compile(r"(?i)licen[cs]e|activation|serial|e-?mail")
 SCRUBBED = "<scrubbed>"
 USER = "<user>"
-ABSOLUTE_PATH = re.compile(r"(?:^|[\s\"'=(])/[^/\s]+/|\b[A-Za-z]:\\\\")
+ABSOLUTE_PATH = re.compile(r"(?:^|[\s\"'=(])/[^\s/\"]|\b[A-Za-z]:(?:\\\\|/)")
 """In the JSON text: a POSIX path at the start of a token or a Windows drive path; scrubbed ones start with <...> or ~."""
 
 

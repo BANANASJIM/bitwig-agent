@@ -129,6 +129,29 @@ def test_classifies_and_dedups(log):
     assert "Dashboard" in result["dialogs"]
 
 
+def test_only_identical_full_messages_merge_before_display_truncation(log):
+    prefix = "x" * 300
+    start = NOW - timedelta(seconds=10)
+    ready = prefix + " isEngineReadyChanged(false->true)"
+    log.write_text(
+        header(start)
+        + line(start, "audio", "warn", prefix + " one")
+        + line(start, "audio", "warn", prefix + " two")
+        + line(start, "audio", "info", prefix + " isEngineReadyChanged(true->false)")
+        + line(start, "audio", "info", ready)
+        + line(NOW, "audio", "info", f"  {ready}  "),
+        encoding="utf-8",
+    )
+    result = run()
+    events = result["events"]
+    assert [event["message"] for event in events] == [prefix] * 4
+    assert [event["count"] for event in events] == [1, 1, 1, 2]
+    assert [event["engineReady"] for event in events[-2:]] == [False, True]
+    assert events[-1]["lastTime"] == NOW.isoformat(timespec="milliseconds")
+    assert result["summary"]["engineReady"] is True
+    assert result["summary"]["totalEvents"] == 5
+
+
 def test_window_and_max_events(log):
     log.write_text(
         header(NOW - timedelta(hours=2))

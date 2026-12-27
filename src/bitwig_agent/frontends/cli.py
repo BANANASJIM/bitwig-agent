@@ -523,7 +523,7 @@ async def call(method: str, rest: list[str], inputs: Inputs, pretty: bool, progr
 
 def parse_batch(text: str) -> list[tuple[int, str, dict[str, Any]]]:
     calls = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:

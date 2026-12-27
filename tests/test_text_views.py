@@ -2,6 +2,7 @@
 
 import copy
 import re
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -275,7 +276,16 @@ def test_an_empty_arrangement_and_a_malformed_row():
         arranger_timeline.render({"clips": [{"start": 0, "end": 4}]})
 
 
-@pytest.mark.parametrize("signature", [None, "4", "a/4", "0/4", "4/0", "4/4/4"])
+def test_grouped_meter_sets_exact_bar_width_and_marker_positions():
+    assert arranger_timeline.bar_beats("3+3+2/8") == Fraction(4)
+    assert arranger_timeline.bar_beats("2+3/8") == Fraction(5, 2)
+    assert arranger_timeline.bar_beats("1+1/3") == Fraction(8, 3)
+    result = {**SONG, "timeSignature": "2+3/8", "markers": [{"beat": 5, "name": "intro"}]}
+    text = arranger_timeline.render(result)
+    assert text.startswith("tempo 128  2+3/8  cell = 1 bar (2.5 beats)\nmarkers: 3 intro\n")
+
+
+@pytest.mark.parametrize("signature", [None, "4", "a/4", "0/4", "4/0", "4/4/4", "2++3/8", "2+0/8", "+3/8", "2+3/0"])
 def test_a_time_signature_that_is_not_n_over_d_is_not_observed(signature):
     assert arranger_timeline.bar_beats(signature) is None
 

@@ -141,9 +141,10 @@ def _entry(source: str, path: Path, parts: tuple[str, ...]) -> dict[str, Any]:
 
 def scan(roots: list[tuple[str, Path]]) -> tuple[list[dict[str, Any]], list[str]]:
     entries, searched = [], []
-    for source, root in roots:
-        if not root.is_dir():
+    for source, candidate in roots:
+        if not candidate.is_dir():
             continue
+        root = Path(os.path.abspath(candidate))
         searched.append(str(root))
         # installed-packages holds one folder per Bitwig version, then creator/package/...
         bases = (

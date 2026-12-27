@@ -17,6 +17,7 @@ from typing import Any
 from bitwig_agent.core import rows
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.core.text_cells import blocks, join_entries, label, number, on_grid, one_line, quoted, ruler, width
+from bitwig_agent.protocol.song import TIME_SIGNATURE
 
 LETTERS = string.ascii_uppercase + string.ascii_lowercase + string.digits
 OVERFLOW = "*"
@@ -57,13 +58,11 @@ def parse(record: dict[str, Any]) -> Clip:
 
 
 def bar_beats(signature: Any) -> Fraction | None:
-    """Beats (quarter notes) in one bar of "n/d"; None when it is not observed."""
-    if not isinstance(signature, str) or signature.count("/") != 1:
+    """Quarter notes per bar, adding numerator groups such as 2+3 in 2+3/8."""
+    if not isinstance(signature, str) or not TIME_SIGNATURE.fullmatch(signature):
         return None
     top, bottom = signature.split("/")
-    if not (top.isdigit() and bottom.isdigit()) or int(top) == 0 or int(bottom) == 0:
-        return None
-    return Fraction(int(top) * 4, int(bottom))
+    return Fraction(sum(map(int, top.split("+"))) * 4, int(bottom))
 
 
 def lettered(clips: list[Clip]) -> list[Clip]:

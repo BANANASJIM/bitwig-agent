@@ -705,6 +705,7 @@ def finished_run(run: Path, **overrides) -> Path:
     }
     evidence.update_run(run, **{**data, **overrides})
     (run / "mountinfo.txt").write_text("41 36 0:3 / /home/u/.java rw - ext4 /dev/a rw\n", encoding="utf-8")
+    evidence.write_snapshot(run / "real-before.tsv.gz", [])
     evidence.write_snapshot(run / "real-after.tsv.gz", [])
     (run / "real.diff").write_text("", encoding="utf-8")
     (run / "monitor.log").write_text(
@@ -723,6 +724,18 @@ def test_summary_passes_a_clean_run(tmp_path):
     assert text.startswith("run r: host 6.1.7 port 61174 extension sha256 e\n")
     assert text.count("PASS") == 10
     assert "PASS  run closed by its native-down\n" in text
+
+
+@pytest.mark.parametrize("missing", ["real-before.tsv.gz", "real-after.tsv.gz", "real.diff"])
+def test_missing_directory_evidence_cannot_prove_a_clean_run(tmp_path, missing):
+    run = finished_run(tmp_path / "r")
+    (run / missing).unlink()
+    passed, text = evidence.summary(run)
+    assert not passed
+    assert f"missing {missing}" in text
+    assert "0 diff lines" not in text
+    with pytest.raises(SystemExit, match="does not pass"):
+        record.make_record(run)
 
 
 def test_summary_fails_each_broken_proof(tmp_path):
@@ -1646,12 +1659,13 @@ def test_entry_point_records_verdicts_of_the_current_run(tmp_path, desktop, monk
     assert capsys.readouterr().out == f"{tmp_path / 'verification' / RUN_ID}.json\n"
 
 
-def test_a_pass_is_refused_for_a_method_the_run_never_called_successfully(tmp_path, monkeypatch):
+@pytest.mark.parametrize("help_flag", ["-h", "--help"])
+def test_a_pass_is_refused_for_a_method_the_run_never_called_successfully(tmp_path, monkeypatch, help_flag):
     run = recordable_run(tmp_path, monkeypatch)
     (run / "cli.log").write_text(
         f"$ bitwig-agent status  # 12:00:01 port=61174 rc=0\n{STATUS}\n\n"
         "$ bitwig-agent project key get  # 12:00:02 port=61174 rc=0\n{}\n\n"
-        "$ bitwig-agent project key set --help  # 12:00:03 port=61174 rc=0\nusage\n\n"
+        f"$ bitwig-agent project key set {help_flag}  # 12:00:03 port=61174 rc=0\nusage\n\n"
         "$ bitwig-agent project key set '--key=\"D\"'  # 12:00:04 port=61174 rc=1\n{}\n\n"
         "$ bitwig-agent project key set\n",  # output that only looks like a call
         encoding="utf-8",
@@ -1823,6 +1837,12 @@ def test_committed_scenarios_load():
         ({"op": "present"}, None, True),
         ({"op": "absent"}, scenario.MISSING, True),
         ({"op": "equals", "value": [1]}, [1], True),
+        ({"op": "equals", "value": True}, 1, False),
+        ({"op": "equals", "value": 0}, False, False),
+        ({"op": "equals", "value": {"a": [1, {"b": False}]}}, {"a": [1, {"b": 0.0}]}, False),
+        ({"op": "equals", "value": {"a": [1], "b": True}}, {"b": True, "a": [1.0]}, True),
+        ({"op": "equals", "value": [True]}, [True, 1], False),
+        ({"op": "equals", "value": None}, scenario.MISSING, False),
     ],
 )
 def test_expectations(expect, value, held):

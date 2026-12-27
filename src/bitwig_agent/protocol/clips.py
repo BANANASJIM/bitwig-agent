@@ -1785,6 +1785,7 @@ SPECS: dict[str, ToolSpec] = {
         NotesSetArgs,
         NOTES_SET_DESCRIPTION,
         False,
+        annotations=EDIT,
         examples=(
             {"target": CLIP_REF, "notes": [_NOTE]},
             {
