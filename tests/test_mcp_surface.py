@@ -190,7 +190,7 @@ async def test_surface_lists_exposed_tools_with_help_and_no_timeout(mcp_session)
     assert analysis.annotations.read_only_hint is False
     assert analysis.annotations.destructive_hint is True
     assert analysis.annotations.open_world_hint is False
-    assert TOOLS["audio.analyze"].read_only is True  # No project write or write outcome.
+    assert TOOLS["audio.analyze"].read_only is True
     assert by_name["actions.invoke"].annotations.open_world_hint is True
     assert by_name["tracks.list"].annotations.open_world_hint is False
 

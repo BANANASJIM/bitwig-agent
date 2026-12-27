@@ -61,7 +61,7 @@ def bar_beats(signature: Any) -> Fraction | None:
     """Quarter notes per bar, adding numerator groups such as 2+3 in 2+3/8."""
     if not isinstance(signature, str) or not TIME_SIGNATURE.fullmatch(signature):
         return None
-    top, bottom = signature.split("/")
+    top, bottom = signature.split(",", 1)[0].split("/")
     return Fraction(sum(map(int, top.split("+"))) * 4, int(bottom))
 
 

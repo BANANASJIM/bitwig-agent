@@ -22,7 +22,7 @@ from bitwig_agent.protocol.base import (
 )
 from bitwig_agent.protocol.sections import Beat
 
-TIME_SIGNATURE = re.compile(r"^[1-9][0-9]?(?:\+[1-9][0-9]?)*/[1-9][0-9]?$")
+TIME_SIGNATURE = re.compile(r"^[1-9][0-9]?(?:\+[1-9][0-9]?)*/[1-9][0-9]?(?:,[1-9][0-9]?)?$")
 MAX_NAMED_TRACKS = 64
 BAR_SPAN = re.compile(r"(-?\d{1,5})(?:-(-?\d{1,5}))?")
 MAX_BAR = 65536
