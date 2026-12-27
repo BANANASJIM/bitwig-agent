@@ -186,6 +186,33 @@ public final class DialogsTest {
     }
 
     @Test
+    void annotateBindsLazilyWithFreshDeadlineWhenOperationAlreadyExpired() {
+        fake.shown = FakeDialogs.TEMPO;
+        long[] seenDeadline = {0L};
+        Dialogs checked = new Dialogs(f.services.scheduler, op -> {
+            seenDeadline[0] = op.deadline;
+            f.services.scheduler.check(op);
+            return fake;
+        });
+        HostOperation op = new HostOperation(f.tasks.after(100));
+        f.tasks.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250));
+        assertTrue(f.services.scheduler.expired(op.deadline), "request deadline is already in the past");
+        long nowAtFail = f.tasks.now();
+        op.witness = checked::annotate;
+        op.markDispatched();
+        op.fail(Errors.of(Reason.DEADLINE, "deadline expired", true));
+        f.drain();
+        assertEquals(
+                nowAtFail + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Dialogs.ANNOTATE_TIMEOUT_MS),
+                seenDeadline[0],
+                "lazy port binding gets a fresh bounded annotate deadline");
+        JsonObject result = op.result.join();
+        assertEquals("unknown", result.get("outcome").getAsString());
+        assertEquals("deadline", result.get("reason").getAsString());
+        assertEquals(FakeDialogs.TEMPO.json(), result.get("dialog"));
+    }
+
+    @Test
     void errorsFromPortOpenExecuteJsonAndSchedulerStillDeliverUnknownOnce() {
         Dialogs portError = new Dialogs(f.services.scheduler, op -> {
             throw new AssertionError("binding error");

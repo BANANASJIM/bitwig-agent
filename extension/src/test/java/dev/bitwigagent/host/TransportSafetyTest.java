@@ -132,6 +132,26 @@ public final class TransportSafetyTest {
     }
 
     @Test
+    void childOperationDetectsEnqueueToDispatchEpochChange() {
+        HostFixture f = new HostFixture();
+        TransportSafety safety = f.services.transportSafety;
+        HostOperation parent = op(Transport.NOT_RECORDING);
+        parent.safetyAtEnqueue = safety.observation();
+        f.transport.child("isPlaying").emit(true);
+        f.transport.child("isPlaying").emit(false);
+        HostOperation child = parent.child();
+        assertRpcError("unsafe_state", () -> safety.atLeast(child, Transport.STOPPED));
+
+        HostOperation stoppedParent = op(Transport.STOPPED);
+        stoppedParent.safetyAtEnqueue = safety.observation();
+        HostOperation stoppedChild = stoppedParent.child();
+        Runnable guard = safety.atLeast(stoppedChild, Transport.STOPPED);
+        f.transport.child("isPlaying").emit(true);
+        f.transport.child("isPlaying").emit(false);
+        assertRpcError("unsafe_state", guard);
+    }
+
+    @Test
     void everyChangeOpensANewEpoch() {
         HostFixture f = new HostFixture();
         TransportSafety safety = f.services.transportSafety;

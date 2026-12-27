@@ -28,6 +28,12 @@ public final class RpcServer implements AutoCloseable {
     public interface Expiring {
         /** True when the operation had not dispatched and now never will; false when it already dispatched. */
         boolean expire();
+
+        /**
+         * Called when the grace period after the deadline ends and the transport delivers {@code error} itself;
+         * settles the operation's future so holds and leases wired to it transition with the wire response.
+         */
+        default void abandon(RpcException error) {}
     }
 
     /** One cap for requests and responses (protocol limits.py). */
@@ -229,6 +235,7 @@ public final class RpcServer implements AutoCloseable {
             if (delivered.get()) return;
             if (pending instanceof Expiring && ((Expiring) pending).expire()) {
                 deliverError(
+                        null,
                         id,
                         spec,
                         Errors.notApplied(
@@ -239,6 +246,7 @@ public final class RpcServer implements AutoCloseable {
             schedule(
                     graceTask,
                     () -> deliverError(
+                            pending,
                             id,
                             spec,
                             Errors.of(
@@ -249,11 +257,16 @@ public final class RpcServer implements AutoCloseable {
                     TimeUnit.MILLISECONDS);
         }
 
-        private void deliverError(String id, MethodSpecs.Spec spec, RpcException error) {
+        private void deliverError(
+                CompletableFuture<JsonObject> abandon, String id, MethodSpecs.Spec spec, RpcException error) {
             if (!delivered.compareAndSet(false, true)) return;
             cancel(deadlineTask);
             cancel(graceTask);
-            submitReply(() -> sendBounded(socket, id, errorEnvelope(id, error, spec), !spec.readOnly, spec));
+            try {
+                if (abandon instanceof Expiring) ((Expiring) abandon).abandon(error);
+            } finally {
+                submitReply(() -> sendBounded(socket, id, errorEnvelope(id, error, spec), !spec.readOnly, spec));
+            }
         }
 
         private void writeCompleted(String id, MethodSpecs.Spec spec, JsonObject result, Throwable error) {
@@ -449,6 +462,12 @@ public final class RpcServer implements AutoCloseable {
 
     private static ByteArrayOutputStream encode(JsonObject response) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream() {
+            @Override
+            public void write(int b) {
+                if ((long) count + 1 > MAX_MESSAGE_BYTES) throw new ResponseTooLarge();
+                super.write(b);
+            }
+
             @Override
             public void write(byte[] b, int off, int len) {
                 if ((long) count + len > MAX_MESSAGE_BYTES) throw new ResponseTooLarge();

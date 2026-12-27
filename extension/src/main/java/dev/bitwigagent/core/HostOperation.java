@@ -49,7 +49,10 @@ public final class HostOperation {
 
     /** One step of this request with its own result; its dispatch marks this operation dispatched first. */
     public HostOperation child() {
-        return new HostOperation(deadline, inspect, this);
+        HostOperation step = new HostOperation(deadline, inspect, this);
+        step.safetyAtEnqueue = safetyAtEnqueue;
+        step.transport = transport;
+        return step;
     }
 
     private final class Result extends CompletableFuture<JsonObject> implements RpcServer.Expiring {
@@ -89,6 +92,20 @@ public final class HostOperation {
             super.completeExceptionally(
                     Errors.notApplied(Reason.DEADLINE, "Nothing was dispatched before the deadline; nothing changed."));
             return true;
+        }
+
+        @Override
+        public void abandon(RpcException error) {
+            synchronized (HostOperation.this) {
+                if (isDone()) return;
+                terminal = true;
+                witness = null;
+            }
+            if (dispatched || error.unknown) {
+                JsonObject unknown = Errors.unknownResult(error, inspect);
+                if (job != null) unknown.add("job", job);
+                super.complete(unknown);
+            } else super.completeExceptionally(error);
         }
     }
 

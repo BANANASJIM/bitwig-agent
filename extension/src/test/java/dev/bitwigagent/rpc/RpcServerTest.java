@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.google.gson.*;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Reason;
@@ -13,6 +14,8 @@ import dev.bitwigagent.grid.GridConnectionWriter;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.grid.GridParameterWriter;
 import dev.bitwigagent.grid.GridSnapshotReaderTest;
+import dev.bitwigagent.host.SelectionLease;
+import dev.bitwigagent.host.TrackFactories;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -387,6 +390,72 @@ public final class RpcServerTest {
         }
     }
 
+    /** A minimal Expiring that refuses expiry without overriding abandon; exercises the default no-op hook. */
+    private static final class SilentDispatched extends CompletableFuture<JsonObject> implements RpcServer.Expiring {
+        @Override
+        public boolean expire() {
+            return false;
+        }
+    }
+
+    @Test
+    void graceTimeoutAbandonsDispatchedOperationAndPromotesHoldsAndReleasesLeases() throws Exception {
+        Holds holds = new Holds();
+        SelectionLease lease = new SelectionLease();
+        AtomicBoolean renderReturned = new AtomicBoolean();
+        AtomicBoolean renderRunning = new AtomicBoolean(true);
+        AtomicBoolean witnessed = new AtomicBoolean();
+        AtomicReference<HostOperation> captured = new AtomicReference<>();
+        holds.job(
+                "render.job",
+                () -> renderRunning.get() ? "rendering" : null,
+                renderReturned::get,
+                () -> renderRunning.set(false));
+
+        try (RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
+            if (method.equals("ack")) return new SilentDispatched();
+            HostOperation op = new HostOperation(until, SPECS.get(method).inspect);
+            op.witness = (seen, u, deliver) -> {
+                witnessed.set(true);
+                deliver.run();
+            };
+            op.markDispatched();
+            op.job = dev.bitwigagent.recovery.JobsModule.job("render:42", method, "unknown");
+            op.result.whenComplete((r, e) -> renderReturned.set(true));
+            TrackFactories.claim(holds, op, "clips.slice");
+            holds.inFlight("routing.pending", op, "routing write pending");
+            op.result.whenComplete((r, e) -> holds.release("routing.pending", op));
+            lease.acquire(op);
+            captured.set(op);
+            return op.result;
+        })) {
+            server.start();
+            JsonObject response = call(server, request("stuck", "{}", "100").replace("status", "export.audio"));
+            unknown(response, "deadline");
+
+            HostOperation op = captured.get();
+            assertNotNull(op);
+            assertTrue(op.result.isDone(), "grace timeout must settle HostOperation.result");
+            assertFalse(op.result.isCancelled(), "abandonment must not mark the future cancelled");
+            assertTrue(op.isTerminal());
+            assertFalse(witnessed.get(), "grace abandonment must bypass witness annotation");
+            JsonObject settled = op.result.join();
+            assertEquals("unknown", settled.get("outcome").getAsString());
+            assertEquals("deadline", settled.get("reason").getAsString());
+            assertEquals("render:42", settled.getAsJsonObject("job").get("id").getAsString());
+            assertFalse(lease.held(), "SelectionLease releases when op.result completes");
+            assertFalse(holds.held("routing.pending"), "in-flight pending hold releases on abandonment");
+            assertTrue(renderReturned.get(), "job hold marks request returned");
+            assertEquals("rendering", holds.ack("render.job"), "render.job is ackable instead of busy");
+            assertEquals(
+                    "A prior clips.slice track remains unattributed.",
+                    holds.ack(TrackFactories.SLICE),
+                    "clips.slice promoted to ackable");
+
+            unknown(call(server, request("default-hook", "{}", "100").replace("status", "ack")), "deadline");
+        }
+    }
+
     private static JsonObject unknownResult() {
         JsonObject result = new JsonObject();
         result.addProperty("outcome", "unknown");
@@ -482,6 +551,60 @@ public final class RpcServerTest {
                     "Read error must not emit write warning: " + readMessage);
             JsonObject writeResponse =
                     call(server, request("large-write", "{}", null).replace("status", "ack"));
+            unknown(writeResponse, "out_of_bounds");
+            assertEquals(
+                    "status",
+                    writeResponse.getAsJsonObject("result").get("next").getAsString());
+        }
+    }
+
+    @Test
+    void responseLimitEnforcesNewlineByteAtExactMaxMessageBytesBoundary() throws Exception {
+        Gson gson = new GsonBuilder().serializeNulls().create();
+        int[] targetJsonBytes = {RpcServer.MAX_MESSAGE_BYTES - 1};
+        String[] currentId = {"fit"};
+        try (RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
+            JsonObject base = new JsonObject();
+            base.addProperty("id", currentId[0]);
+            JsonObject result = ok();
+            result.addProperty("pad", "");
+            base.add("result", result);
+            int overhead = gson.toJson(base).getBytes(StandardCharsets.UTF_8).length;
+            result.addProperty("pad", "x".repeat(targetJsonBytes[0] - overhead));
+            assertEquals(targetJsonBytes[0], gson.toJson(base).getBytes(StandardCharsets.UTF_8).length);
+            return CompletableFuture.completedFuture(result);
+        })) {
+            server.start();
+            try (Socket socket = connect(server)) {
+                socket.getOutputStream().write(request("fit", "{}", null).getBytes(StandardCharsets.UTF_8));
+                socket.getOutputStream().flush();
+                byte[] wire = socket.getInputStream().readAllBytes();
+                assertEquals(RpcServer.MAX_MESSAGE_BYTES, wire.length, "JSON + newline exactly fits cap");
+                assertEquals('\n', wire[wire.length - 1]);
+                JsonObject fit = JsonParser.parseString(new String(wire, StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+                assertEquals(
+                        "applied", fit.getAsJsonObject("result").get("outcome").getAsString());
+            }
+
+            targetJsonBytes[0] = RpcServer.MAX_MESSAGE_BYTES;
+            currentId[0] = "exact";
+            try (Socket socket = connect(server)) {
+                socket.getOutputStream().write(request("exact", "{}", null).getBytes(StandardCharsets.UTF_8));
+                socket.getOutputStream().flush();
+                byte[] wire = socket.getInputStream().readAllBytes();
+                assertTrue(
+                        wire.length <= RpcServer.MAX_MESSAGE_BYTES,
+                        "Response including newline must never exceed MAX_MESSAGE_BYTES");
+                error(
+                        JsonParser.parseString(new String(wire, StandardCharsets.UTF_8))
+                                .getAsJsonObject(),
+                        "out_of_bounds");
+            }
+
+            currentId[0] = "exact-w";
+            JsonObject writeResponse =
+                    call(server, request("exact-w", "{}", null).replace("status", "ack"));
             unknown(writeResponse, "out_of_bounds");
             assertEquals(
                     "status",

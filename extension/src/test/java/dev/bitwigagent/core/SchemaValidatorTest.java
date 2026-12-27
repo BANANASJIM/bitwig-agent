@@ -76,6 +76,67 @@ public final class SchemaValidatorTest {
     }
 
     @Test
+    void hugeIntegerLiteralsAreRejectedAsNumbersButAllowedAsIntegers() {
+        // Use non-zero digits: Gson 2.10's JsonReader drops to non-number after 64 trailing zeros (long overflow to 0).
+        String huge = "9".repeat(311);
+        String negHuge = "-" + huge;
+        String finiteHuge = "1" + "9".repeat(307);
+
+        JsonObject parsedHuge = object("{\"v\":" + huge + "}");
+        assertTrue(parsedHuge.get("v").getAsJsonPrimitive().isNumber(), "fixture must parse as a JSON number");
+        assertTrue(Double.isInfinite(parsedHuge.get("v").getAsDouble()), "fixture must overflow double to Infinity");
+
+        SchemaValidator number = field("{\"type\":\"number\"}");
+        accepts(number, finiteHuge);
+        rejects(number, huge, "not the number");
+        rejects(number, negHuge, "not the number");
+
+        SchemaValidator nonNegNumber = field("{\"type\":\"number\",\"minimum\":0}");
+        rejects(nonNegNumber, huge, "not the number");
+
+        SchemaValidator integer = field("{\"type\":\"integer\"}");
+        accepts(integer, huge);
+        accepts(integer, negHuge);
+
+        SchemaValidator boundedInt = field("{\"type\":\"integer\",\"maximum\":100}");
+        rejects(boundedInt, huge, "at most 100");
+
+        SchemaValidator nullableNumber = field("{\"anyOf\":[{\"type\":\"number\",\"minimum\":0},{\"type\":\"null\"}]}");
+        rejects(nullableNumber, huge, "not the number");
+
+        SchemaValidator nullableInt = field("{\"anyOf\":[{\"type\":\"integer\"},{\"type\":\"null\"}]}");
+        accepts(nullableInt, huge);
+        rejects(nullableInt, "1e999", "none of the allowed forms");
+
+        SchemaValidator referenced = compile("{\"$defs\":{\"N\":{\"type\":\"number\"},\"I\":{\"type\":\"integer\"}},"
+                + "\"type\":\"object\",\"additionalProperties\":false,"
+                + "\"properties\":{\"n\":{\"$ref\":\"#/$defs/N\"},\"i\":{\"$ref\":\"#/$defs/I\"}}}");
+        referenced.apply(object("{\"i\":" + huge + "}"));
+        assertTrue(assertThrows(SchemaValidator.Violation.class, () -> referenced.apply(object("{\"n\":" + huge + "}")))
+                .getMessage()
+                .contains("not the number"));
+
+        SchemaValidator untypedBound = field("{\"minimum\":0}");
+        rejects(untypedBound, huge, "finite number");
+        rejects(untypedBound, "1e999", "finite number");
+
+        String pos = reject("transport.set", "{\"position\":" + huge + "}");
+        assertTrue(pos.contains("params.position") && pos.contains("not the number"), pos);
+        String launch = reject(
+                "clips.launch",
+                "{\"target\":{\"kind\":\"clip\",\"track\":{\"kind\":\"track\","
+                        + "\"id\":\"12345678-1234-1234-1234-123456789abc\",\"name\":\"T\"},"
+                        + "\"slot\":{\"scene\":{\"kind\":\"scene\",\"index\":0,\"name\":null}},"
+                        + "\"name\":\"C\"},\"at\":" + huge + "}");
+        assertTrue(launch.contains("params.at") && launch.contains("not the number"), launch);
+        String shift = reject(
+                "automation.points.set",
+                "{\"target\":{\"kind\":\"parameter\",\"owner\":{\"kind\":\"transport\"},\"id\":\"tempo\"},"
+                        + "\"shift\":{\"range\":{\"start\":0,\"end\":4},\"offset\":" + negHuge + "}}");
+        assertTrue(shift.contains("params.shift.offset") && shift.contains("not the number"), shift);
+    }
+
+    @Test
     void integerBoundsAreExactAtAndBeyond() {
         SchemaValidator bounded = field("{\"type\":\"integer\",\"minimum\":-5,\"maximum\":15}");
         for (String ok : new String[] {"-5", "15", "0"}) accepts(bounded, ok);

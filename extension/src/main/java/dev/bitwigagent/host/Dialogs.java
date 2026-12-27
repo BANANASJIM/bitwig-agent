@@ -9,6 +9,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -98,7 +99,7 @@ public final class Dialogs {
     }
 
     public void annotate(HostOperation op, JsonObject unknown, Runnable deliver) {
-        Access port = port(new HostOperation(op.deadline));
+        Access port = port(new HostOperation(scheduler.now() + TimeUnit.MILLISECONDS.toNanos(ANNOTATE_TIMEOUT_MS)));
         if (port == null) {
             deliver.run();
             return;

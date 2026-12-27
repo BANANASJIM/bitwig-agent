@@ -174,7 +174,10 @@ public final class DeviceSources {
         public Boolean exists, plugin;
         public String name, type;
         public Integer position;
-        public long epoch, revision, nameSequence;
+        /** Volatile: native document callbacks read revision across threads through {@link RequestSnapshot}. */
+        public volatile long epoch, revision;
+
+        public long nameSequence;
         final AtomicLong rootReadEpoch = new AtomicLong();
         public boolean established;
         // Legacy root direct callbacks can precede Value callbacks. This getter snapshot
