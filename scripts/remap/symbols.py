@@ -6,6 +6,7 @@ from typing import Any
 
 from .classfile import ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC, ACC_STATIC, Member
 from .classmap import MEMBER_FLAGS, ClassMap, is_obfuscated_member, mask_member
+from .hierarchy import Hierarchy
 from .inventory import CLASS_KINDS, Symbol
 from .members import Key, Members, keyed, ordered
 
@@ -27,6 +28,18 @@ def symbol_key(s: Symbol) -> str:
     return f"{java(s.owner)}.{s.name}" + (":" + s.desc if s.kind == "CONST" else s.desc)
 
 
+def resolve_field(hierarchy: Hierarchy, owner: str, name: str, desc: str) -> tuple[str | None, Key | None]:
+    """The declaring class and field key reached on `owner`, matching by descriptor when given or by name alone."""
+    if desc:
+        decl = hierarchy.declaring(owner, name, desc, field=True)
+        return decl, ("f", name, desc) if decl else None
+    for n in hierarchy.field_order(owner):
+        found = next((f.desc for f in hierarchy.jar[n].fields if f.name == name), None)
+        if found is not None:
+            return n, ("f", name, found)
+    return None, None
+
+
 class Mapper:
     def __init__(self, cm: ClassMap, members: Members) -> None:
         self.cm, self.members = cm, members
@@ -34,18 +47,10 @@ class Mapper:
 
     def resolve(self, s: Symbol) -> tuple[str | None, Key | None]:
         """The old declaring class and member a lookup of `s` reaches."""
-        old = self.cm.old
         if s.kind == "CONST":
-            if s.desc:
-                decl = self.members.old.declaring(s.owner, s.name, s.desc, field=True)
-                return decl, ("f", s.name, s.desc) if decl else None
-            for n in self.members.old.field_order(s.owner):
-                desc = next((f.desc for f in old[n].fields if f.name == s.name), None)
-                if desc is not None:
-                    return n, ("f", s.name, desc)
-            return None, None
+            return resolve_field(self.members.old, s.owner, s.name, s.desc)
         if s.kind in ("CTOR", "DECLARED"):
-            found = any(m.name == s.name and m.desc == s.desc for m in old[s.owner].methods)
+            found = any(m.name == s.name and m.desc == s.desc for m in self.cm.old[s.owner].methods)
             return s.owner, ("m", s.name, s.desc) if found else None
         decl, m = self.members.old.public_method(s.owner, s.name, s.desc)
         return decl, ("m", s.name, m.desc) if m else None
@@ -132,11 +137,13 @@ class Mapper:
         if s.owner not in self.cm.forward:
             return f"owner {java(s.owner)} unmapped"
         new_owner = self.cm.forward[s.owner]
-        hit = (
-            self.members.new.declaring(new_owner, kb[1], kb[2], field=True)
-            if s.kind == "CONST"
-            else self.members.new.public_method(new_owner, kb[1], kb[2])[0]
-        )
+        if s.kind == "CONST":
+            hit, found = resolve_field(self.members.new, new_owner, kb[1], kb[2] if s.desc else "")
+            if (hit, found) != (bd, kb):
+                target = f"{hit}.{found[1]}:{found[2]}" if hit and found else str(hit)
+                return f"RESOLUTION via {java(new_owner)} hits {target}"
+            return None
+        hit = self.members.new.public_method(new_owner, kb[1], kb[2])[0]
         return None if hit == bd else f"RESOLUTION via {java(new_owner)} hits {hit}"
 
     def mapped(self, s: Symbol, decl: str, ka: Key, kb: Key, rec: Record) -> Record:

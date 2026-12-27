@@ -1352,3 +1352,31 @@ def test_const_resolution_uses_jvms_field_order_and_fails_closed_on_unmapped_or_
     )
     assert shadow_map["com.acme.Child.gG:J"]["status"] == "uncertain"
     assert "RESOLUTION via com.acme.Child hits com/acme/Iface" in shadow_map["com.acme.Child.gG:J"]["evidence"]
+
+    # Empty-desc CONST validates name-only resolution on new_owner: a differently-typed field of the same name shadows.
+    name_shadow_old = classfile.read_jar(
+        write_jar(
+            tmp_path / "name_shadow_old.jar",
+            [Spec("com/acme/Base", fields=[(0x19, "aA", "I")]), Spec("com/acme/Child", super="com/acme/Base")],
+        )
+    )
+    name_shadow_new = classfile.read_jar(
+        write_jar(
+            tmp_path / "name_shadow_new.jar",
+            [
+                Spec("com/acme/Base", fields=[(0x19, "xA", "I")]),
+                Spec("com/acme/Child", super="com/acme/Base", fields=[(0x19, "xA", "J")]),
+            ],
+        )
+    )
+    cm_name = classmap.build(name_shadow_old, name_shadow_new)
+    name_map = Mapper(cm_name, Members(cm_name, use_order=False)).map_all(
+        [
+            inventory.Symbol("CONST", "com/acme/Child", "aA", "", "harness"),
+            inventory.Symbol("CONST", "com/acme/Child", "aA", "I", "harness"),
+        ]
+    )
+    assert name_map["com.acme.Child.aA:"]["status"] == "uncertain"
+    assert "RESOLUTION via com.acme.Child hits com/acme/Child.xA:J" in name_map["com.acme.Child.aA:"]["evidence"]
+    assert name_map["com.acme.Child.aA:I"]["status"] == "exact"
+    assert name_map["com.acme.Child.aA:I"]["new"] == "com.acme.Base.xA:I"
