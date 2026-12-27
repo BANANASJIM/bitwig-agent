@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, cast
 
 from bitwig_agent.grid import raw_scales
@@ -95,18 +96,39 @@ class _ModulePlanner:
             )
         return want
 
-    def _check_kind(self, pid: str, lp: dict[str, Any]) -> None:
+    def _check_kind(self, pid: str, want: dict[str, Any], lp: dict[str, Any]) -> None:
         info = self.resolved.info
         if info is None:
             return
         known = next(p for p in info["parameters"] if p["parameterId"] == pid)
         if known["kind"] != lp["kind"]:
             raise SpecError([f"{self.name!r}: {pid} is {lp['kind']} live but {known['kind']} in the bundled schema"])
+        live_domain, bundled_domain = lp.get("numericDomain"), known.get("numericDomain")
+        if (
+            "shown" in want
+            and (self.resolved.type_name, pid) not in raw_scales.RAW_SCALES
+            and live_domain is not None
+            and bundled_domain is not None
+            and live_domain != bundled_domain
+        ):
+            raise SpecError(
+                [
+                    f"{self.name!r}: {pid} has live numericDomain {live_domain!r}, "
+                    f"conflicting with bundled {bundled_domain!r}; write the raw value instead"
+                ]
+            )
 
     def _recheck_display(self, pid: str, want: dict[str, Any], lp: dict[str, Any]) -> None:
         recorded = "shown" in want and (self.resolved.type_name, pid) in raw_scales.RAW_SCALES
         if ("display" in want or "shown" in want) and not recorded:
-            self._checked_display(pid, cast(str, want.get("display", want.get("shown"))), lp)
+            live_raw = self._checked_display(pid, cast(str, want.get("display", want.get("shown"))), lp)
+            if "shown" in want and not math.isclose(live_raw, want["value"], rel_tol=1e-5, abs_tol=1e-9):
+                raise SpecError(
+                    [
+                        f"{self.name!r}: {pid} display {want['shown']!r} converts to raw {live_raw:.4g} "
+                        f"on the live row, conflicting with bundled raw {want['value']:.4g}; write the raw value instead"
+                    ]
+                )
 
     def _live_write(self, pid: str, spec: ParamSpec) -> dict[str, Any] | None:
         """The write for one parameter, or None when the live value already matches."""
@@ -121,7 +143,7 @@ class _ModulePlanner:
             return (
                 None if write is None else {"module": self.name, "parameterId": pid, "to": spec.written, "write": write}
             )
-        self._check_kind(pid, lp)
+        self._check_kind(pid, want, lp)
         ctrl = raw_scales.controlling_enum(self.resolved.type_name, pid)
         if value_matches(lp["kind"], want, lp, raw_only=ctrl in self.changed_enums):
             return None

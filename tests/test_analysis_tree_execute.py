@@ -1490,6 +1490,8 @@ def test_project_dir_sanitizes_windows_reserved_names_macos_nfd_and_long_cjk(tmp
         folder = cache.project_dir(tmp_path, reserved)
         assert folder.name.split(".", 1)[0].upper() not in cache._WINDOWS_RESERVED
         folder.mkdir(exist_ok=True)
+    assert cache.project_dir(tmp_path, "AUX") != cache.project_dir(tmp_path, "project_AUX")
+    assert cache.project_dir(tmp_path, "aux.v1") != cache.project_dir(tmp_path, "project_aux.v1")
     assert cache.project_dir(tmp_path, "aux_bus").name == "aux_bus"
 
     nfc = unicodedata.normalize("NFC", "ベース")
@@ -1510,7 +1512,7 @@ def test_project_dir_sanitizes_windows_reserved_names_macos_nfd_and_long_cjk(tmp
     long_reserved = "AUX." + "x" * 200
     dir_res = cache.project_dir(tmp_path, long_reserved)
     assert dir_res.name.split(".", 1)[0].upper() not in cache._WINDOWS_RESERVED
-    assert len(dir_res.name.encode("utf-8")) <= 140
+    assert len(dir_res.name.encode("utf-8")) <= 120
 
 
 def test_cache_size_and_prune_tolerate_concurrent_removals(tmp_path, monkeypatch):

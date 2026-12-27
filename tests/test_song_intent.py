@@ -276,6 +276,30 @@ def test_negative_bar_ranges_round_trip_through_intent_and_diff():
     assert result["findings"] == []
 
 
+def test_non_contiguous_negative_bars_stay_separate_ranges_and_self_diff_cleanly():
+    from bitwig_agent.song import diff  # noqa: PLC0415
+
+    host = SongHost()
+    # Keep only Pad with notes at beat 4 (bar -3) and beat 12 (bar -1) under originBeat=20; bar -2 (beat 8) is silent.
+    host.rows = [r for r in host.rows if r["ref"]["id"] == "p"]
+    host.clips = [c for c in host.clips if c["name"] == "Pad"]
+    host.notes = {
+        "Pad": [
+            {"beat": 0, "pitch": 60, "velocity": 90, "duration": 4},
+            {"beat": 8, "pitch": 60, "velocity": 90, "duration": 4},
+        ]
+    }
+    _, out = run(host, level=1, originBeat=20)
+    assert [(r["from"], r["to"]) for r in out["bars"] if r["from"] < 0] == [(-3, -3), (-1, -1)]
+    exported_doc = intent.export(out)
+    Intent.model_validate(exported_doc)
+    assert "-3" in exported_doc["bars"]
+    assert "-1" in exported_doc["bars"]
+    assert "-3--1" not in exported_doc["bars"]
+    result, _ = diff.diff(exported_doc, out)
+    assert result["findings"] == []
+
+
 def test_ambiguous_tracks_are_omitted_from_bars_layers_and_self_diff_is_clean():
     from bitwig_agent.song import diff  # noqa: PLC0415
 

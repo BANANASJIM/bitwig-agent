@@ -324,7 +324,12 @@ def bar_grid(
             else chord_of(harmony.get(row["bar"])),
             "onsetsPerBeat": row["onsetsPerBeat"],
         }
-        if ranges and ranges[-1]["section"] == section and ranges[-1]["layers"] == layers:
+        if (
+            ranges
+            and row["bar"] == ranges[-1]["to"] + 1
+            and ranges[-1]["section"] == section
+            and ranges[-1]["layers"] == layers
+        ):
             ranges[-1]["to"] = row["bar"]
             ranges[-1]["perBar"].append(per_bar)
         else:

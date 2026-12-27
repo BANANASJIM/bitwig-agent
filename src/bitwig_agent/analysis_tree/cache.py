@@ -77,12 +77,13 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
 def project_dir(parent: Path, project: str) -> Path:
     normalized = unicodedata.normalize("NFC", project)
     slug = re.sub(r"[^\w.-]+", "_", normalized).strip("._") or "project"
-    if len(slug.encode("utf-8")) > _MAX_PROJECT_BYTES:
+    reserved = slug.split(".", 1)[0].upper() in _WINDOWS_RESERVED
+    if reserved:
+        slug = f"project_{slug}"
+    if reserved or len(slug.encode("utf-8")) > _MAX_PROJECT_BYTES:
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
         prefix = _truncate_utf8(slug, _MAX_PROJECT_BYTES - len(digest) - 1).rstrip("._")
         slug = f"{prefix}_{digest}" if prefix else f"project_{digest}"
-    if slug.split(".", 1)[0].upper() in _WINDOWS_RESERVED:
-        slug = f"project_{slug}"
     return parent / slug
 
 
