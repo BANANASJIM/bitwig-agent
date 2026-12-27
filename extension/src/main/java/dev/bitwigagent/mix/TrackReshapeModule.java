@@ -178,7 +178,7 @@ public final class TrackReshapeModule implements HostModule {
                     Track track = window.at(slot);
                     scheduler.poll(
                             op,
-                            scheduler.observeUntil(op),
+                            scheduler.deadlineUntil(op),
                             () -> !window.trackMatches(target.id, track)
                                     || to.equalsIgnoreCase(track.trackType().get()),
                             done -> {

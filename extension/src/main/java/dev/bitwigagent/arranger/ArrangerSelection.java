@@ -139,10 +139,10 @@ public final class ArrangerSelection implements HostModule {
                 selected -> {
                     JsonObject out = json(s, selected);
                     if (set) {
+                        boolean matched = took(out, clips, time);
                         JsonObject result = Results.outcome(
-                                took(out, clips, time) ? Outcome.APPLIED : Outcome.UNKNOWN,
-                                Verification.NATIVE_READBACK);
-                        if (!took(out, clips, time)) {
+                                matched ? Outcome.APPLIED : Outcome.UNKNOWN, Verification.NATIVE_READBACK);
+                        if (!matched) {
                             result.addProperty("reason", Reason.READBACK_MISMATCH.wire());
                             result.addProperty("note", "the selection did not read back as set; nothing is held");
                         }
@@ -184,18 +184,54 @@ public final class ArrangerSelection implements HostModule {
 
     /** Whether the read-back selection is what was set: the same clip refs, or the same range and tracks. */
     private static boolean took(JsonObject out, JsonArray clips, JsonObject time) {
-        if (clips != null) {
-            Set<JsonElement> wanted = new HashSet<>(), got = new HashSet<>();
-            for (JsonElement c : clips) wanted.add(c);
-            for (JsonElement row : out.getAsJsonArray("clips"))
-                got.add(row.getAsJsonObject().get("ref"));
-            return wanted.equals(got);
-        }
+        if (clips != null) return sameClips(clips, out.getAsJsonArray("clips"));
         if (out.get("time").isJsonNull()) return false;
         JsonObject read = out.getAsJsonObject("time");
-        return read.get("start").getAsDouble() == time.get("start").getAsDouble()
-                && read.get("end").getAsDouble() == time.get("end").getAsDouble()
-                && new HashSet<>(read.getAsJsonArray("tracks").asList())
-                        .equals(new HashSet<>(time.getAsJsonArray("tracks").asList()));
+        return near(read.get("start").getAsDouble(), time.get("start").getAsDouble())
+                && near(read.get("end").getAsDouble(), time.get("end").getAsDouble())
+                && trackIds(read.getAsJsonArray("tracks")).equals(trackIds(time.getAsJsonArray("tracks")));
+    }
+
+    private static boolean sameClips(JsonArray requested, JsonArray readRows) {
+        List<JsonObject> wanted = new ArrayList<>();
+        for (JsonElement element : requested) {
+            JsonObject ref = element.getAsJsonObject();
+            if (wanted.stream().noneMatch(existing -> sameClip(existing, ref))) wanted.add(ref);
+        }
+        List<JsonObject> got = new ArrayList<>();
+        for (JsonElement row : readRows) got.add(row.getAsJsonObject().getAsJsonObject("ref"));
+        if (wanted.size() != got.size()) return false;
+        boolean[] matched = new boolean[got.size()];
+        for (JsonObject w : wanted) {
+            int found = -1;
+            for (int i = 0; i < got.size(); i++)
+                if (!matched[i] && sameClip(w, got.get(i))) {
+                    found = i;
+                    break;
+                }
+            if (found < 0) return false;
+            matched[found] = true;
+        }
+        return true;
+    }
+
+    private static boolean sameClip(JsonObject a, JsonObject b) {
+        return trackId(a.getAsJsonObject("track")).equals(trackId(b.getAsJsonObject("track")))
+                && a.get("name").getAsString().equals(b.get("name").getAsString())
+                && near(a.get("start").getAsDouble(), b.get("start").getAsDouble());
+    }
+
+    private static boolean near(double a, double b) {
+        return Math.abs(a - b) <= ArrangerNotes.EPS;
+    }
+
+    private static Set<String> trackIds(JsonArray tracks) {
+        Set<String> ids = new HashSet<>();
+        for (JsonElement track : tracks) ids.add(trackId(track.getAsJsonObject()));
+        return ids;
+    }
+
+    private static String trackId(JsonObject track) {
+        return track.get("id").getAsString();
     }
 }

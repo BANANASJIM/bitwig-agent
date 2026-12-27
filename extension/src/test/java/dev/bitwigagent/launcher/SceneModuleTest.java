@@ -683,4 +683,48 @@ public final class SceneModuleTest {
         f.drain(clipDeleted);
         assertRpcError("target_not_found", clipDeleted);
     }
+
+    @Test
+    void slowSceneInsertDuplicateAndDeleteAreObservedPastObserveWindowBeforeDeadline() {
+        LauncherFake insertFake = world(0);
+        insertFake.sceneDelayMs = 1200;
+        long insStart = insertFake.tasks.now();
+        JsonObject inserted = insertFake
+                .startAndDrain(new HostOperation(insertFake.tasks.after(5000)), "scenes.insert", params("count", 40))
+                .result
+                .join();
+        assertEquals("applied", outcome(inserted));
+        assertEquals(40, inserted.get("sceneCount").getAsInt());
+        assertTrue(insertFake.tasks.now() - insStart >= 1_200_000_000L);
+
+        LauncherFake dupFake = world(3, "Intro", "Verse", "Outro");
+        dupFake.slots[1].content = true;
+        dupFake.sceneDelayMs = 1200;
+        long dupStart = dupFake.tasks.now();
+        JsonObject duplicated = dupFake.startAndDrain(
+                        new HostOperation(dupFake.tasks.after(5000)),
+                        "scenes.duplicate",
+                        params("target", dupFake.scene(1)))
+                .result
+                .join();
+        assertEquals("applied", outcome(duplicated));
+        assertEquals(4, duplicated.get("sceneCount").getAsInt());
+        assertEquals(2, refIndex(duplicated));
+        assertTrue(dupFake.tasks.now() - dupStart >= 1_200_000_000L);
+
+        LauncherFake delFake = world(3, "Intro", "Verse", "Outro");
+        delFake.slots[1].content = true;
+        delFake.sceneDelayMs = 1200;
+        long delStart = delFake.tasks.now();
+        JsonObject deleted = delFake.startAndDrain(
+                        new HostOperation(delFake.tasks.after(5000)),
+                        "scenes.delete",
+                        params("target", delFake.scene(1)))
+                .result
+                .join();
+        assertEquals("applied", outcome(deleted));
+        assertEquals(2, deleted.get("sceneCount").getAsInt());
+        assertEquals("Verse", deleted.get("deletedName").getAsString());
+        assertTrue(delFake.tasks.now() - delStart >= 1_200_000_000L);
+    }
 }

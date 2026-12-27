@@ -166,6 +166,25 @@ public final class TrackReshapeModuleTest {
         assertEquals("Audio", unknown.getAsJsonObject("type").get("after").getAsString());
     }
 
+    @Test
+    void convertObservedPastObserveWindowBeforeDeadlineIsApplied() {
+        HostFixture f = new HostFixture();
+        f.tracks[1].child("trackType").emit("Instrument");
+        FakeCommands commands = new FakeCommands();
+        commands.effect =
+                () -> f.tasks.schedule(() -> f.tracks[1].child("trackType").emit("Hybrid"), 1200);
+        HostOperation op = f.submit(
+                module(f, commands),
+                "tracks.convert",
+                convert(HostFixture.B, "Track 1", "hybrid"),
+                f.tasks.after(5000));
+        JsonObject result = finish(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("Hybrid", result.getAsJsonObject("type").get("after").getAsString());
+        assertTrue(f.tasks.now() >= 1_200_000_000L, "waited past the 750ms observe window up to the request deadline");
+        assertFalse(f.services.selection.held());
+    }
+
     /** Converts hybrid track B to {@code to} with the given content; the effect sets the new type. */
     private static JsonObject convertHybrid(String to, boolean audio, boolean notes, FakeCommands commands) {
         HostFixture f = new HostFixture();

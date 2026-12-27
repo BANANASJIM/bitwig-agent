@@ -1402,4 +1402,171 @@ public final class ClipModuleTest {
         assertRpcError("outside_window", f.startAndDrain("clips.insert", insertAt(far, 4, "X")));
         assertEquals(0, f.creates);
     }
+
+    @Test
+    void slowInsertCopyAndDeleteAreObservedPastObserveWindowBeforeDeadline() {
+        LauncherFake pubInsert = new LauncherFake();
+        pubInsert.selected = 5;
+        pubInsert.createDelayMs = 400;
+        pubInsert.selectDelayMs = 400;
+        pubInsert.nameDelayMs = 400;
+        long pubStart = pubInsert.tasks.now();
+        JsonObject insOut = pubInsert
+                .startAndDrain(
+                        new HostOperation(pubInsert.tasks.after(5000)),
+                        "clips.insert",
+                        insertAt(pubInsert.slot(0), 4, "Slow"))
+                .result
+                .join();
+        assertEquals("applied", insOut.get("outcome").getAsString(), insOut.toString());
+        assertEquals("Slow", pubInsert.slots[0].name);
+        assertTrue(pubInsert.tasks.now() - pubStart >= 1_200_000_000L);
+        assertTrue(pubInsert.services.holds.list().isEmpty());
+
+        LauncherFake nativeInsert = LauncherFake.withNativeNotes();
+        nativeInsert.selected = 5;
+        nativeInsert.emitCreateContent = false;
+        nativeInsert.selectDelayMs = 500;
+        long natStart = nativeInsert.tasks.now();
+        HostOperation natOp = nativeInsert.start(
+                new HostOperation(nativeInsert.tasks.after(5000)),
+                "clips.insert",
+                insertAt(nativeInsert.slot(0), 4, "SlowNative"));
+        nativeInsert.tasks.schedule(() -> nativeInsert.observeContent(0, true), 500);
+        nativeInsert.drain(natOp);
+        assertEquals("applied", natOp.result.join().get("outcome").getAsString());
+        assertTrue(nativeInsert.tasks.now() - natStart >= 1_000_000_000L);
+        assertTrue(nativeInsert.services.holds.list().isEmpty());
+
+        LauncherFake copyFake = new LauncherFake();
+        occupy(copyFake, 0, "Riff");
+        copyFake.copyDelayMs = 1200;
+        long copyStart = copyFake.tasks.now();
+        JsonObject copied = copyFake.startAndDrain(
+                        new HostOperation(copyFake.tasks.after(5000)),
+                        "clips.copy",
+                        params("from", copyFake.clip(0), "to", copyFake.slot(1)))
+                .result
+                .join();
+        assertEquals("applied", copied.get("outcome").getAsString(), copied.toString());
+        assertTrue(copyFake.tasks.now() - copyStart >= 1_200_000_000L);
+        assertTrue(copyFake.services.holds.list().isEmpty());
+
+        LauncherFake renamedCopy = new LauncherFake();
+        occupy(renamedCopy, 0, "Riff");
+        renamedCopy.copyDelayMs = 1200;
+        renamedCopy.copyName = "Riff copy";
+        long renamedStart = renamedCopy.tasks.now();
+        JsonObject renamedOut = renamedCopy
+                .startAndDrain(
+                        new HostOperation(renamedCopy.tasks.after(5000)),
+                        "clips.copy",
+                        params("from", renamedCopy.clip(0), "to", renamedCopy.slot(1)))
+                .result
+                .join();
+        assertEquals("applied", renamedOut.get("outcome").getAsString(), renamedOut.toString());
+        assertEquals(
+                "Riff copy", renamedOut.getAsJsonObject("nameChanged").get("to").getAsString());
+        long renamedElapsed = renamedCopy.tasks.now() - renamedStart;
+        assertTrue(renamedElapsed >= 1_900_000_000L && renamedElapsed < 2_500_000_000L, "elapsed=" + renamedElapsed);
+        assertTrue(renamedCopy.services.holds.list().isEmpty());
+
+        LauncherFake delFake = new LauncherFake();
+        occupy(delFake, 0, "Riff");
+        delFake.deleteDelayMs = 1200;
+        long delStart = delFake.tasks.now();
+        JsonObject deleted = delFake.startAndDrain(
+                        new HostOperation(delFake.tasks.after(5000)), "clips.delete", clipParams(delFake, 0))
+                .result
+                .join();
+        assertEquals("applied", deleted.get("outcome").getAsString(), deleted.toString());
+        assertTrue(delFake.tasks.now() - delStart >= 1_200_000_000L);
+        assertTrue(delFake.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void insertFailsClosedWithHoldIfCreatedClipIsReplacedOrRemovedDuringSelection() {
+        LauncherFake replaced = new LauncherFake();
+        replaced.selected = 5;
+        replaced.selectDelayMs = 400;
+        HostOperation repOp = replaced.start(
+                new HostOperation(replaced.tasks.after(5000)),
+                "clips.insert",
+                insertAt(replaced.slot(0), 4, "Created"));
+        replaced.tasks.schedule(
+                () -> {
+                    replaced.observeContent(0, false);
+                    replaced.slots[0].name = "Foreign";
+                    replaced.observeContent(0, true);
+                },
+                150);
+        replaced.drain(repOp);
+        assertUnknown("target_changed", repOp);
+        assertEquals(0, replaced.nameWrites, "replacement clip is never renamed");
+        assertEquals(0, replaced.stopWrites, "replacement clip playStop is never mutated");
+        assertEquals("Foreign", replaced.slots[0].name);
+        assertEquals(1, replaced.services.holds.list().size());
+
+        LauncherFake removed = new LauncherFake();
+        removed.selected = 5;
+        removed.selectDelayMs = 400;
+        HostOperation remOp = removed.start(
+                new HostOperation(removed.tasks.after(5000)), "clips.insert", insertAt(removed.slot(0), 4, "Created"));
+        removed.tasks.schedule(() -> removed.observeContent(0, false), 150);
+        removed.drain(remOp);
+        assertUnknown("target_changed", remOp);
+        assertEquals(0, removed.nameWrites);
+        assertEquals(0, removed.stopWrites);
+        assertEquals(1, removed.services.holds.list().size());
+
+        LauncherFake nativeReplaced = LauncherFake.withNativeNotes();
+        nativeReplaced.selected = 5;
+        nativeReplaced.selectDelayMs = 400;
+        HostOperation natOp = nativeReplaced.start(
+                new HostOperation(nativeReplaced.tasks.after(5000)),
+                "clips.insert",
+                insertAt(nativeReplaced.slot(0), 4, "CreatedNative"));
+        nativeReplaced.tasks.schedule(
+                () -> {
+                    nativeReplaced.observeContent(0, false);
+                    nativeReplaced.observeContent(0, true);
+                },
+                150);
+        nativeReplaced.drain(natOp);
+        assertUnknown("target_changed", natOp);
+        assertEquals(1, nativeReplaced.services.holds.list().size());
+    }
+
+    @Test
+    void copyFailsClosedWithHoldIfCopiedClipDisappearsOrIsReplacedDuringNameGrace() {
+        LauncherFake vanished = new LauncherFake();
+        occupy(vanished, 0, "Riff");
+        vanished.copyName = "Riff copy";
+        HostOperation vanOp = vanished.start(
+                new HostOperation(vanished.tasks.after(5000)),
+                "clips.copy",
+                params("from", vanished.clip(0), "to", vanished.slot(1)));
+        vanished.tasks.schedule(() -> vanished.observeContent(1, false), 150);
+        vanished.drain(vanOp);
+        assertUnknown("target_changed", vanOp);
+        assertEquals(1, vanished.services.holds.list().size());
+
+        LauncherFake replaced = new LauncherFake();
+        occupy(replaced, 0, "Riff");
+        replaced.copyName = "Riff copy";
+        HostOperation repOp = replaced.start(
+                new HostOperation(replaced.tasks.after(5000)),
+                "clips.copy",
+                params("from", replaced.clip(0), "to", replaced.slot(1)));
+        replaced.tasks.schedule(
+                () -> {
+                    replaced.observeContent(1, false);
+                    replaced.slots[1].name = "Riff";
+                    replaced.observeContent(1, true);
+                },
+                150);
+        replaced.drain(repOp);
+        assertUnknown("target_changed", repOp);
+        assertEquals(1, replaced.services.holds.list().size());
+    }
 }

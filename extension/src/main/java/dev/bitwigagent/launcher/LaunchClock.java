@@ -144,6 +144,7 @@ public final class LaunchClock {
 
     private void requireInsideLoop(double at) {
         if (!flag("loopEnabled")) return;
+        requireObserved("loopStart", "loopLength");
         double start = number("loopStart"), end = start + number("loopLength");
         if (at < start || at >= end)
             throw Errors.notApplied(
@@ -164,10 +165,7 @@ public final class LaunchClock {
     /** The default launch quantization, once the transport state that scheduling reads is observed and usable. */
     private String quantization() {
         safety.observation().requirePlaying();
-        for (String key :
-                new String[] {"position", "tempo", "timeSignature", "defaultLaunchQuantization", "loopEnabled"})
-            if (transport.observed(key) == null)
-                throw Errors.notApplied(Reason.NOT_READY, "Transport field not observed: " + key + ".");
+        requireObserved("position", "tempo", "timeSignature", "defaultLaunchQuantization", "loopEnabled");
         String value = text("defaultLaunchQuantization");
         if (NO_QUANTIZATION.equals(value))
             throw Errors.notApplied(
@@ -175,6 +173,12 @@ public final class LaunchClock {
                     "The default launch quantization is none, so a launch cannot be placed on a beat; set"
                             + " transport.set defaultLaunchQuantization (for example \"1\"). Nothing was sent.");
         return value;
+    }
+
+    private void requireObserved(String... keys) {
+        for (String key : keys)
+            if (transport.observed(key) == null)
+                throw Errors.notApplied(Reason.NOT_READY, "Transport field not observed: " + key + ".");
     }
 
     private double position() {
@@ -200,10 +204,28 @@ public final class LaunchClock {
     }
 
     static double beatsPerBar(String signature) {
-        String[] parts = signature.split("/");
-        double numerator = 0;
-        for (String part : parts[0].split("\\+")) numerator += Integer.parseInt(part.trim());
-        return numerator * 4 / Integer.parseInt(parts[1].trim());
+        if (signature == null) throw Errors.notApplied(Reason.NOT_READY, "Time signature is not readable: null.");
+        String[] withTicks = signature.split(",", -1);
+        if (withTicks.length > 2)
+            throw Errors.notApplied(Reason.NOT_READY, "Time signature is not readable: " + signature + ".");
+        String[] parts = withTicks[0].split("/", -1);
+        if (parts.length != 2)
+            throw Errors.notApplied(Reason.NOT_READY, "Time signature is not readable: " + signature + ".");
+        try {
+            if (withTicks.length == 2 && Integer.parseInt(withTicks[1].trim()) <= 0)
+                throw new NumberFormatException("non-positive ticks");
+            double numerator = 0;
+            for (String part : parts[0].split("\\+", -1)) {
+                int group = Integer.parseInt(part.trim());
+                if (group <= 0) throw new NumberFormatException("non-positive numerator");
+                numerator += group;
+            }
+            int denominator = Integer.parseInt(parts[1].trim());
+            if (denominator <= 0) throw new NumberFormatException("non-positive denominator");
+            return numerator * 4 / denominator;
+        } catch (NumberFormatException invalid) {
+            throw Errors.notApplied(Reason.NOT_READY, "Time signature is not readable: " + signature + ".");
+        }
     }
 
     static double fraction(String bars) {

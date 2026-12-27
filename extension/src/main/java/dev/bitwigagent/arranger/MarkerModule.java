@@ -211,7 +211,7 @@ public final class MarkerModule implements HostModule {
         transport.setPosition(beat);
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> stillStopped(op, playhead) && at(beat),
                 () -> {
                     transport.addCueMarkerAtPlaybackPosition();
@@ -253,6 +253,7 @@ public final class MarkerModule implements HostModule {
      */
     private void awaitInserted(HostOperation op, JsonObject p, Snapshot before, double playhead) {
         Runnable finish = () -> {
+            transportSafety.recheck(op);
             transport.setPosition(playhead);
             Snapshot now = read();
             Marker created = gained(now, before);
@@ -272,8 +273,9 @@ public final class MarkerModule implements HostModule {
         };
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> {
+                    transportSafety.recheck(op);
                     Snapshot now = read();
                     return gained(now, before) != null
                             || now.total > before.total + 1
@@ -305,7 +307,7 @@ public final class MarkerModule implements HostModule {
             BooleanSupplier also) {
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> {
                     Snapshot now = read();
                     return now.complete && same(now.multiset(), expected) && also.getAsBoolean();
