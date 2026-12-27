@@ -399,3 +399,42 @@ def test_median_row_handles_mixed_silent_empty_and_normal_spectral_rows():
     assert median["thirdOctaveDb"] == [-10.0, -5.0]
     assert median["bandShares"] == {"low": 0.5, "high": 0.5}
     assert hits._median_row([{}]) == {}
+
+
+def test_t0_and_early_unclean_hits_keep_difference_spectral_resolution(tmp_path):
+    t = np.arange(RATE) / RATE
+    kick_100hz = 0.2 * np.sin(2 * math.pi * 100.0 * t) * np.exp(-t / 0.2)
+    hat = burst(-1, 8000.0, tau=0.02, seconds=0.5)
+
+    # hit.onset == 0 (refineMs=0) cut by next hit: must not collapse Welch nperseg to 1 and drop the pad.
+    x0 = train(1.0, (0.0, kick_100hz), (0.06, hat))
+    out0 = measure(tmp_path, x0, [{"seconds": 0.0, "key": 36}, {"seconds": 0.06, "key": 42}], refineMs=0)
+    assert out0["hits"][0]["endedBy"] == "next"
+    assert not out0["hits"][0]["clean"]
+    pad0 = {p["key"]: p for p in out0["pads"]}[36]
+    assert pad0["method"] == "difference"
+    assert pad0["features"]["centroidHz"] == pytest.approx(100.0, abs=60.0)
+
+    # 1 <= hit.onset < DIFFERENCE_SEGMENT (100 Hz sine kick at t=0 with default refineMs=20): keeps full resolution.
+    out_early = measure(tmp_path, x0, [{"seconds": 0.0, "key": 36}, {"seconds": 0.06, "key": 42}])
+    assert out_early["hits"][0]["endedBy"] == "next"
+    assert not out_early["hits"][0]["clean"]
+    assert out_early["hits"][0]["offsetMs"] > 0
+    pad_early = {p["key"]: p for p in out_early["pads"]}[36]
+    assert pad_early["method"] == "difference"
+    assert pad_early["features"]["centroidHz"] == pytest.approx(100.0, abs=60.0)
+
+
+def test_sharp_transient_off_hop_grid_never_reports_negative_attack_ms(tmp_path):
+    x = np.zeros(RATE)
+    onset = 4820  # 4820 % 48 == 20 (midway inside a 1 ms hop at 48 kHz)
+    n = RATE - onset
+    t = np.arange(n) / RATE
+    x[onset:] = 0.8 * np.cos(2 * math.pi * 1000.0 * t) * np.exp(-t / 0.015)
+    for refine_ms in (0, 20):
+        out = measure(tmp_path, x, [{"seconds": onset / RATE, "key": 36}], refineMs=refine_ms)
+        row = out["hits"][0]
+        assert row["detected"]
+        assert row["attackMs"] >= 0.0
+        assert row["decayMs"] is not None
+        assert row["decayMs"] <= row["windowMs"]

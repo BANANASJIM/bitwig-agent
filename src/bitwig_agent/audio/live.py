@@ -208,10 +208,15 @@ async def apply_solo(
             want = tid == target
             if previous.solo[tid] != want:
                 changed.append(tid)
-                require_success(
-                    "tracks.set",
-                    await bridge.call("tracks.set", {"target": previous.refs[tid], "solo": want}, timeout_ms),
-                )
+                try:
+                    require_success(
+                        "tracks.set",
+                        await bridge.call("tracks.set", {"target": previous.refs[tid], "solo": want}, timeout_ms),
+                    )
+                except HostChanged as exc:
+                    if exc.result.get("outcome") == "not_applied":
+                        changed.pop()
+                    raise
                 if tid != target:
                     block["unsoloed"].append(previous.refs[tid])
     except BaseException:
@@ -220,23 +225,40 @@ async def apply_solo(
     return changed, block
 
 
+_INSPECT_TRANSPORT = "Inspect playback with transport.get before another change."
+_RESTORE_SOLO = "Inspect tracks.list and restore the listed solo states with tracks.set."
+_INSPECT_BOTH = "Inspect playback with transport.get and tracks.list; restore the listed solo states with tracks.set."
+
+
+def _merge_writes(result: dict[str, Any], writes: _Writes, original_error: dict[str, Any]) -> None:
+    if writes.unsettled:
+        result.update(writes.unsettled, captureError=original_error)
+    if writes.restore_failed:
+        needs_transport = bool(writes.unsettled) or "transport.get" in str(result.get("next", ""))
+        result.update(
+            outcome="unknown",
+            restoreFailed=writes.restore_failed,
+            next=_INSPECT_BOTH if needs_transport else _RESTORE_SOLO,
+        )
+
+
 async def record(bridge: Any, args: dict[str, Any], timeout_ms: int, recorder: Recorder) -> dict[str, Any]:
     writes = _Writes()
     try:
         return await _record(bridge, args, timeout_ms, writes, recorder)
     except BridgeError as exc:
-        if not (writes.stopped or writes.transport or writes.restore_failed):
+        if not writes.recorded:
             raise
         changed = changed_before(exc, stoppedTracks=writes.stopped, transportStopped=writes.transport)
-        if writes.unsettled:
-            changed.result.update(writes.unsettled, captureError=exc.error)
-        if writes.restore_failed:
-            changed.result.update(
-                outcome="unknown",
-                restoreFailed=writes.restore_failed,
-                next="Inspect tracks.list and restore the listed solo states with tracks.set.",
-            )
+        _merge_writes(changed.result, writes, exc.error)
         raise changed from exc
+    except HostChanged as exc:
+        if not writes.recorded:
+            raise
+        original = dict(exc.result)
+        result = {**original, "stoppedTracks": writes.stopped, "transportStopped": writes.transport}
+        _merge_writes(result, writes, original)
+        raise HostChanged(result) from exc
 
 
 @dataclass
@@ -249,8 +271,9 @@ class _Writes:
     unsettled: dict[str, Any] = field(default_factory=dict)
     restore_failed: list[dict[str, Any]] = field(default_factory=list)
 
-
-_INSPECT_TRANSPORT = "Inspect playback with transport.get before another change."
+    @property
+    def recorded(self) -> bool:
+        return bool(self.stopped or self.transport or self.unsettled or self.restore_failed)
 
 
 async def _play_from_start(bridge: Any, timeout_ms: int, writes: _Writes) -> None:
@@ -319,7 +342,7 @@ async def _record(
         unsettled = unknown_result(
             "job_failed",
             "A solo state this capture changed could not be put back (restoreFailed).",
-            "Inspect tracks.list and restore the listed solo states with tracks.set.",
+            _RESTORE_SOLO,
         )
     return {
         "outcome": "applied",

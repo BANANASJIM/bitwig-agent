@@ -184,7 +184,7 @@ def _close_window(stem: Stem, hit: Hit, next_onset: int | None) -> None:
     )
     if len(below):
         stop, ended = min(stop, (peak_k + int(below[0])) * hop + hop), "decay"
-    hit.end, hit.ended_by, hit.peak_at = stop, ended, peak_k * hop
+    hit.end, hit.ended_by, hit.peak_at = stop, ended, max(hit.onset, peak_k * hop)
     hit.peak = float(np.max(np.abs(x[hit.onset : stop]))) if stop > hit.onset else 0.0
 
 
@@ -239,7 +239,9 @@ def _difference(stem: Stem, hit: Hit) -> dict[str, Any]:
     x, p = stem.x, stem.p
     n = hit.end - hit.onset
     before = x[max(0, hit.onset - n) : hit.onset]
-    segment = min(DIFFERENCE_SEGMENT, n, max(len(before), 1))
+    segment = min(DIFFERENCE_SEGMENT, n)
+    if len(before) >= _ms(MIN_WINDOW_MS, p.rate):
+        segment = min(segment, len(before))
     window = welch(x[hit.onset : hit.end], p.rate, nperseg=segment, nfft=MIN_FFT)[1]
     pre = welch(before, p.rate, nperseg=segment, nfft=MIN_FFT)[1] if len(before) >= segment else 0.0
     return _spectral(np.maximum(window - pre, 0.0), p.rate, stem.centers, stem.bands)

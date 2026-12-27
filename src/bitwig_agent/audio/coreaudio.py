@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
+import inspect
 import os
 import socket
 import struct
 import tempfile
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, TypeVar
 
 from bitwig_agent.audio import checks, mac_app
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
@@ -22,6 +23,8 @@ MAX_RESPONSE = 128
 PREPARE_TIMEOUT = 120
 TAP_FIELDS = 3
 RESTORE = "Inspect audio.route mode=status on this Bitwig instance before making another change."
+_SHUT_RDWR = socket.SHUT_RDWR
+_T = TypeVar("_T")
 
 
 def host_pid(status: dict[str, Any]) -> int:
@@ -42,13 +45,47 @@ def check_target(before: dict[str, Any], after: dict[str, Any]) -> None:
         raise bridge_error("not_ready", "The Bitwig project changed while setting up audio.")
 
 
+def _shutdown_socket(control: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        control.shutdown(getattr(socket, "SHUT_RDWR", _SHUT_RDWR))
+
+
+def _close_control(control: socket.socket) -> None:
+    _shutdown_socket(control)
+    control.close()
+
+
 @contextlib.contextmanager
 def _control_socket() -> Iterator[socket.socket]:
     if not hasattr(socket, "AF_UNIX"):
         raise bridge_error("unsupported_platform", "Core Audio needs Unix domain sockets to control the helper.")
     with socket.socket(socket.AF_UNIX) as control:
         control.settimeout(mac_app.TIMEOUT)
-        yield control
+        try:
+            yield control
+        finally:
+            _shutdown_socket(control)
+
+
+async def _run_control(
+    control: socket.socket,
+    fn: Callable[..., _T],
+    *args: Any,
+    cancel: threading.Event | None = None,
+) -> _T:
+    def on_cancel() -> None:
+        if cancel is not None:
+            cancel.set()
+        _shutdown_socket(control)
+
+    return await checks.run_cancellable(fn, *args, on_cancel=on_cancel, settle_timeout=mac_app.TIMEOUT + 1.0)
+
+
+def _launch_helper(pid: int, mode: str, path: Path, control: socket.socket, cancel: threading.Event | None) -> None:
+    if cancel is not None and "cancel" in inspect.signature(mac_app.launch).parameters:
+        mac_app.launch(pid, mode, path, control, cancel=cancel)
+    else:
+        mac_app.launch(pid, mode, path, control)
 
 
 def _exchange(control: socket.socket, command: bytes, expected: str) -> list[str]:
@@ -101,30 +138,60 @@ def _change(control: socket.socket, pid: int, mute: bool) -> None:
         raise HostChanged(unknown_result(exc.error["reason"], exc.error["message"], RESTORE)) from exc
 
 
+def _unlink_route_files(path: Path) -> None:
+    for item in (path, mac_app.pid_path(path)):
+        with contextlib.suppress(OSError):
+            item.unlink(missing_ok=True)
+
+
+def _recover_hung(control: socket.socket, pid: int, path: Path, reason: object, message: str) -> bool:
+    if reason != "deadline":
+        return False
+    _close_control(control)
+    status = mac_app.terminate_hung_helper(pid, path)
+    if status == mac_app.TerminateStatus.TERMINATED:
+        return True
+    if status == mac_app.TerminateStatus.UNCONFIRMED:
+        raise HostChanged(
+            unknown_result(
+                "deadline",
+                f"Signaled hung Core Audio helper for host {pid} after {message}, but could not confirm exit.",
+                RESTORE,
+            )
+        )
+    return False
+
+
 def _restore(control: socket.socket, pid: int, path: Path) -> None:
     stale = False
     try:
         _inspect(control, pid, True)
     except BridgeError as exc:
+        if _recover_hung(control, pid, path, exc.error["reason"], exc.error["message"]):
+            return
         if exc.error["reason"] != "not_ready":
             raise
         stale = True
-    control.close()
+    _close_control(control)
     with _control_socket() as release:
         if mac_app.connect(release, path):
-            _change(release, pid, False)
+            try:
+                _change(release, pid, False)
+            except HostChanged as exc:
+                if _recover_hung(release, pid, path, exc.result.get("reason"), str(exc.result.get("message", ""))):
+                    return
+                raise
         elif not stale:
             raise bridge_error("not_ready", "The Core Audio route disappeared before restore.", RESTORE)
-    with contextlib.suppress(OSError):
-        path.unlink(missing_ok=True)
+    _unlink_route_files(path)
 
 
-def _route(pid: int, mode: str) -> dict[str, Any]:
+def _route(pid: int, mode: str, cancel: threading.Event | None = None) -> dict[str, Any]:
     with mac_app.locked(pid) as path, _control_socket() as control:
         active = mac_app.connect(control, path)
         changed = False
         if not active and mode == "silent":
-            mac_app.launch(pid, mode, path, control)
+            _launch_helper(pid, mode, path, control, cancel)
             active = changed = True
         result: dict[str, Any] = {"mode": mode, "hostPid": pid, "backend": "coreaudio", "links": []}
         if active and mode == "restore":
@@ -148,8 +215,11 @@ def _route(pid: int, mode: str) -> dict[str, Any]:
 
 async def route(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     pid = host_pid(await bridge.call("status", {}, timeout_ms))
+    cancel = threading.Event()
     try:
-        return await asyncio.to_thread(_route, pid, args["mode"])
+        return await checks.run_cancellable(
+            _route, pid, args["mode"], cancel, on_cancel=cancel.set, settle_timeout=mac_app.TIMEOUT + 1.0
+        )
     except OSError as exc:
         raise bridge_error("job_failed", f"Cannot open the Core Audio helper: {exc}") from exc
 
@@ -182,19 +252,19 @@ class Recorder:
         self.control.settimeout(mac_app.TIMEOUT)
 
     async def start(self) -> None:
-        await asyncio.to_thread(_exchange, self.control, b"G", "recording")
+        await _run_control(self.control, _exchange, self.control, b"G", "recording")
         self.recording = True
 
     async def stop(self) -> None:
         if self.recording:
             try:
-                await asyncio.to_thread(_exchange, self.control, b"F", "done")
+                await _run_control(self.control, _exchange, self.control, b"F", "done")
             finally:
                 self.recording = False
 
     async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]:
         stats = await checks.readback_levels(self.path, analysis)
-        checks.publish_capture(self.path, args, stats, rate=self.rate, label="Core Audio")
+        await checks.publish_capture_async(self.path, args, stats, rate=self.rate, label="Core Audio")
         return stats
 
 
@@ -216,14 +286,18 @@ async def tap(pid: int, path: str, allow_audible: bool) -> AsyncIterator[Recorde
         try:
             endpoint = stack.enter_context(mac_app.locked(pid))
             control = stack.enter_context(_control_socket())
-            muted = await asyncio.to_thread(mac_app.connect, control, endpoint)
+            muted = await _run_control(control, mac_app.connect, control, endpoint)
             if not muted:
                 if not allow_audible:
                     raise bridge_error("not_isolated", "Run audio.route mode=silent first or pass allowAudible:true.")
-                await asyncio.to_thread(mac_app.launch, pid, "audible", endpoint, control)
+                launch_cancel = threading.Event()
+                await _run_control(
+                    control, _launch_helper, pid, "audible", endpoint, control, launch_cancel, cancel=launch_cancel
+                )
             directory = stack.enter_context(tempfile.TemporaryDirectory(dir=Path(path).parent))
+            stack.callback(_shutdown_socket, control)
             recorder = Recorder(control, 0, muted, str(Path(directory) / "take.wav"))
-            await asyncio.to_thread(recorder.prepare, pid)
+            await _run_control(control, recorder.prepare, pid)
         except OSError as exc:
             raise bridge_error("job_failed", f"Cannot prepare the Core Audio capture: {exc}") from exc
         yield recorder
