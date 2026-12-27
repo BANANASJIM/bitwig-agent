@@ -46,7 +46,7 @@ public final class AckModule implements HostModule {
             grid.ackTopology(operation, device);
             return;
         }
-        String released = holds.ack(id);
+        String released = holds.ack(id, operation::markDispatched);
         JsonObject result = Results.released();
         result.addProperty("id", id);
         result.addProperty("released", released);

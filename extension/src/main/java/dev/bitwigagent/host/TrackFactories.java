@@ -39,20 +39,25 @@ public final class TrackFactories {
                         "Inspect tracks.list");
     }
 
-    /**
-     * Admits the slice {@code op} as a track factory: refused as {@link #requireAttributed} says, otherwise {@link
-     * #SLICE} is held in flight while {@code op} runs (another slice is refused busy). When {@code op} ends
-     * undispatched the hold goes; when it ends dispatched with its track unattributed (the hold not released), the
-     * hold stays and becomes ackable, whatever ended it: an unobserved track, a failed readback, or a command that
-     * threw after its dispatch.
-     */
+    /** Check and reserve under the same lock, including the time a native factory waits in its queue. */
     public static void claim(Holds holds, HostOperation op, String method) {
-        requireAttributed(holds, method);
-        holds.inFlight(SLICE, "A clips.slice is making its track.");
-        op.result.whenComplete((r, e) -> {
-            if (!op.dispatched()) holds.release(SLICE);
-            else if (holds.held(SLICE)) holds.place(SLICE, "A prior clips.slice track remains unattributed.");
-        });
+        synchronized (holds) {
+            requireAttributed(holds, method);
+            String active = "A " + method + " is making its track.";
+            String unresolved = "A prior " + method + " track remains unattributed.";
+            if (!SLICE.equals(method)) {
+                holds.untilResult(method, op, active, unresolved);
+                return;
+            }
+            // Slicing attributes its track explicitly, independently of the subsequent clip result.
+            holds.inFlight(SLICE, active);
+            op.result.whenComplete((r, e) -> {
+                synchronized (holds) {
+                    if (!op.dispatched()) holds.release(SLICE);
+                    else if (holds.held(SLICE)) holds.place(SLICE, unresolved);
+                }
+            });
+        }
     }
 
     /** {@code next} of an unknown result, naming the slice's hold too while it is held. */

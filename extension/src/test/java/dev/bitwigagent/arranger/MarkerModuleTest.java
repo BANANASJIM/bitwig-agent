@@ -392,8 +392,8 @@ public final class MarkerModuleTest {
         assertTrue(
                 f.transport.calls("addCueMarkerAtPlaybackPosition") == 0
                         && bank.view().isEmpty()
-                        && seeks.equals(List.of(8.0, 2.0)),
-                "no add; the playhead is sent back: " + seeks);
+                        && seeks.equals(List.of(8.0)),
+                "no add or restore during playback: " + seeks);
     }
 
     @Test
@@ -537,6 +537,82 @@ public final class MarkerModuleTest {
                     "must not seek actively playing/recording transport back to original playhead");
             while (!f.tasks.isEmpty()) f.next();
             assertEquals(List.of("Intro@0.0", "Marker 1@8.0"), bank.view(), "new marker is never renamed");
+        }
+    }
+
+    @Test
+    void aSingleUnrelatedGainIsNeverRenamedOrMoved() {
+        HostFixture f = new HostFixture();
+        Bank bank = new Bank(f);
+        bank.add("Start", 0);
+        f.addMarker = () -> bank.add("User", 12);
+        MarkerModule m = module(f);
+        HostOperation op = f.submit(m, "markers.insert", json("{\"beat\":8,\"name\":\"Verse\"}"), f.tasks.after(300));
+        run(f, op);
+        assertUnknown("not_observed", op);
+        assertEquals(List.of("Start@0.0", "User@12.0"), bank.view());
+        assertEquals(0, bank.node.item(1).child("name").writes);
+        assertEquals(0, bank.node.item(1).child("position").writes);
+        assertEquals(0.0, f.transport.child("playPosition").data);
+        assertTrue(f.services.holds.list().get(0).ackable);
+        assertRpcError("unresolved", f.start(m, "markers.insert", json("{\"beat\":8}")));
+    }
+
+    @Test
+    void aGainWithinToleranceKeepsItsObservedBeatEvenAcrossARoundingBoundary() {
+        HostFixture f = new HostFixture();
+        Bank bank = new Bank(f);
+        double observed = 8 + 0.75 * MarkerModule.BEAT_TOLERANCE;
+        f.addMarker = () -> bank.add("Marker", observed);
+        HostOperation op =
+                f.submit(module(f), "markers.insert", json("{\"beat\":8,\"name\":\"Verse\"}"), f.tasks.after(300));
+        JsonObject result = run(f, op);
+        assertOutcome("applied", op);
+        assertEquals(observed, result.getAsJsonObject("ref").get("beat").getAsDouble());
+        assertEquals("Verse", bank.model.get(0).name);
+        assertEquals(0, bank.node.item(0).child("position").writes);
+    }
+
+    @Test
+    void recordingStartingDuringRestorePreventsTheRename() {
+        HostFixture f = new HostFixture();
+        Bank bank = new Bank(f);
+        f.transport.on("setPosition", args -> {
+            f.transport.child("playPosition").emit(args[0]);
+            if (args[0].equals(0.0))
+                f.transport.child("isArrangerRecordEnabled").emit(true);
+            return null;
+        });
+        HostOperation op = f.submit(module(f), "markers.insert", json("{\"beat\":8,\"name\":\"Verse\"}"));
+        run(f, op);
+        assertUnknown("unsafe_state", op);
+        assertEquals(List.of("Marker 1@8.0"), bank.view());
+        assertTrue(f.services.holds.list().get(0).ackable);
+    }
+
+    @Test
+    void activeMarkerWritesRejectAckUntilObservationTimesOut() {
+        for (String method : List.of("markers.insert", "markers.set", "markers.delete")) {
+            HostFixture f = new HostFixture();
+            Bank bank = new Bank(f);
+            bank.add("A", 0);
+            f.addMarker = () -> {};
+            bank.node.item(0).child("name").on("set", args -> null);
+            bank.node.item(0).on("deleteObject", args -> null);
+            String request = method.equals("markers.insert")
+                    ? "{\"beat\":8}"
+                    : method.equals("markers.set") ? set(0, "A", 0, "B") : target(0, "A", 0);
+            MarkerModule markers = module(f);
+            HostOperation op = f.submit(markers, method, json(request), f.tasks.after(300));
+            f.next();
+            assertTrue(op.dispatched());
+            assertFalse(op.result.isDone(), method);
+            assertRpcError("busy", () -> f.services.holds.ack("markers.unresolved"));
+            assertRpcError("busy", f.start(markers, "markers.insert", json("{\"beat\":16}")));
+            run(f, op);
+            assertUnknown("not_observed", op);
+            f.services.holds.ack("markers.unresolved");
+            assertTrue(f.services.holds.list().isEmpty());
         }
     }
 }

@@ -8,6 +8,7 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.grid.GridTopologyQuarantine;
 import dev.bitwigagent.project.DiscoveryModule;
 import dev.bitwigagent.recovery.AckModule;
+import dev.bitwigagent.rpc.RpcServer;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -221,5 +222,70 @@ public final class HoldsTest {
                         () -> "x",
                         v -> {}));
         assertFalse(holds.held("routing.pending"));
+    }
+
+    @Test
+    void expiryDuringTheLastLookupPreservesOrdinaryAndJobHolds() {
+        for (boolean job : List.of(false, true)) {
+            HostFixture f = new HostFixture();
+            Holds holds = f.services.holds;
+            HostOperation op = new HostOperation(f.tasks.after(500));
+            Runnable expire = () -> ((RpcServer.Expiring) op.result).expire();
+            if (job) {
+                holds.job(
+                        "write",
+                        () -> "job",
+                        () -> {
+                            expire.run();
+                            return true;
+                        },
+                        () -> fail("expired ack abandoned the job"));
+            } else {
+                holds.place("write", "write", () -> {
+                    expire.run();
+                    return "unresolved";
+                });
+            }
+            AckModule ack = f.services.ack(null);
+            assertRpcError("deadline", () -> ack.dispatch(op, "ack", HostFixture.json("{\"id\":\"write\"}")));
+            assertFalse(op.dispatched());
+            assertRpcError("deadline", op);
+            assertTrue(holds.held("write"));
+        }
+    }
+
+    @Test
+    void onlyAnAcceptedAckMarksDispatchAndItDoesSoBeforeAbandonment() {
+        HostFixture f = new HostFixture();
+        AckModule ack = f.services.ack(null);
+        JsonObject id = HostFixture.json("{\"id\":\"job\"}");
+        Holds holds = f.services.holds;
+        HostOperation op = new HostOperation(f.tasks.after(100));
+        assertRpcError("unknown_hold", () -> ack.dispatch(op, "ack", id));
+        holds.inFlight("job", "pending");
+        assertRpcError("busy", () -> ack.dispatch(op, "ack", id));
+        assertFalse(op.dispatched());
+        holds.job("job", () -> "finished", () -> true, () -> {
+            assertTrue(op.dispatched());
+            assertFalse(((RpcServer.Expiring) op.result).expire());
+        });
+        ack.dispatch(op, "ack", id);
+        assertOutcome("applied", op);
+    }
+
+    @Test
+    void abandonmentPromotesOnlyTheDispatchedOwnerEvenIfItsCallbackArrivesLate() {
+        Holds holds = new Holds();
+        HostOperation op = new HostOperation(Long.MAX_VALUE);
+        holds.untilResult("write", op, "working", "unverified");
+        op.markDispatched();
+        ((RpcServer.Expiring) op.result).abandon(Errors.unknown(Reason.DEADLINE, "late"));
+        assertEquals("unverified", holds.ack("write"));
+        HostOperation next = new HostOperation(Long.MAX_VALUE);
+        holds.untilResult("write", next, "new", "unknown");
+        assertFalse(op.result.complete(Results.alreadyMatched()));
+        assertRpcError("busy", () -> holds.ack("write"));
+        assertTrue(((RpcServer.Expiring) next.result).expire());
+        assertTrue(holds.list().isEmpty());
     }
 }

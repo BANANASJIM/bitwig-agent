@@ -504,11 +504,10 @@ public final class TransportModule implements HostModule {
             if (before == null) {
                 outcome = Outcome.NOT_APPLIED;
                 why = Reason.NOT_REACHED;
-            } else if (before == -1) outcome = Outcome.ALREADY_MATCHED;
-            else if (actual.sequence <= before) {
+            } else if (before != -1 && actual.sequence <= before) {
                 outcome = Outcome.UNKNOWN;
                 why = Reason.NOT_OBSERVED;
-            } else if (verified(request, key)) outcome = Outcome.APPLIED;
+            } else if (verified(request, key)) outcome = before == -1 ? Outcome.ALREADY_MATCHED : Outcome.APPLIED;
             else {
                 outcome = Outcome.UNKNOWN;
                 why = Reason.READBACK_MISMATCH;

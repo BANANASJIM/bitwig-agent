@@ -10,6 +10,7 @@ import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.TestServices;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -655,10 +656,60 @@ public final class ArrangerModuleTest {
         Fixture x = new Fixture("Instrument");
         HostOperation op = x.start("clips.insert", x.insert(0, 4));
         x.f.next();
-        assertFalse(x.f.services.holds.held("arranger.quarantine"));
+        assertTrue(x.f.services.holds.held("arranger.quarantine"));
         x.play(true);
         x.drain(op);
         assertEquals("applied", op.result.join().get("outcome").getAsString());
         assertTrue(x.f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void losingTheTrackAfterNativeReadbackKeepsQuarantineUntilAck() {
+        Fixture x = new Fixture("Instrument");
+        HostOperation op = x.start("clips.insert", x.insert(0, 4));
+        x.f.next();
+        assertEquals(1, x.lane.writes);
+        Holds holds = x.f.services.holds;
+        assertRpcError("busy", () -> holds.ack("arranger.quarantine"));
+        x.f.observeTrackId("22222222-2222-2222-2222-222222222222");
+        x.drain(op);
+        assertUnknown("target_changed", op);
+        assertFalse(holds.held("arranger.pending"));
+        assertRpcError("unresolved", x.start("clips.insert", x.insert(8, 4)));
+        holds.ack("arranger.quarantine");
+        assertTrue(holds.list().isEmpty());
+    }
+
+    @Test
+    void aMalformedOrOversizedClipRowCannotReleaseQuarantine() {
+        for (boolean malformed : List.of(true, false)) {
+            Fixture x = new Fixture("Instrument");
+            JsonObject row = x.lane.listed.get(0);
+            if (malformed) row.remove("start");
+            else row.addProperty("name", "x".repeat(HostLimits.RESPONSE_CHARS));
+            HostOperation op = x.start("clips.insert", x.insert(0, 4));
+            x.drain(op);
+            assertUnknown(malformed ? "internal" : "out_of_bounds", op);
+            assertEquals(1, x.lane.writes);
+            x.f.services.holds.ack("arranger.quarantine");
+        }
+    }
+
+    @Test
+    void sessionReadbackAloneDoesNotReleaseQuarantineOnALateFailure() {
+        Fixture x = new Fixture("Instrument");
+        HostOperation op = x.later();
+        ArrangerModule.Session session = x.list.open(op, arrangerClip(x.f.track(), 8, "Verse"), true);
+        session.beforeWrite.run();
+        session.settled();
+        assertTrue(session.held());
+        Holds holds = x.f.services.holds;
+        assertRpcError("busy", () -> holds.ack("arranger.quarantine"));
+        JsonObject failed = session.finish(null, new IllegalStateException("malformed clip"));
+        op.result.complete(failed);
+        assertUnknown("internal", op);
+        assertTrue(failed.get("next").getAsString().contains("ack arranger.quarantine"));
+        holds.ack("arranger.quarantine");
+        assertTrue(holds.list().isEmpty());
     }
 }

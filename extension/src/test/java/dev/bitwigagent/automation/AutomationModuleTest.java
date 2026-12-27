@@ -1394,10 +1394,38 @@ public final class AutomationModuleTest {
         Fixture f = new Fixture(false);
         HostOperation op = f.start("automation.points.set", set(points(point(0, 0.5, "hold"))));
         f.host.next();
-        assertFalse(f.host.services.holds.held("automation.quarantine"));
+        assertTrue(f.host.services.holds.held("automation.quarantine"));
         f.host.transport.child("isPlaying").emit(true);
         f.drain();
         assertEquals("applied", op.result.join().get("outcome").getAsString());
         assertTrue(f.host.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aTargetLostBetweenNativeWriteAndControllerReadbackKeepsQuarantine() {
+        Fixture f = new Fixture(false);
+        HostOperation op = f.start("automation.points.set", set(points(point(0, 0.5, "hold"))));
+        f.host.next();
+        assertEquals(1, f.lane.writes);
+        Holds holds = f.host.services.holds;
+        assertRpcError("busy", () -> holds.ack("automation.quarantine"));
+        f.host.tracks[0].child("exists").data = false;
+        f.drain();
+        assertUnknown("target_changed", op);
+        assertFalse(holds.held("automation.pending"));
+        assertRpcError("unresolved", f.start("automation.points.set", set(new JsonArray())));
+        holds.ack("automation.quarantine");
+        assertTrue(holds.list().isEmpty());
+    }
+
+    @Test
+    void aSerializationFailureAfterAutomationReadbackRetainsTheHold() {
+        Fixture f = new Fixture(false);
+        f.lane.afterWrite = ignored -> f.lane.lastTarget.ref.addProperty("name", "a".repeat(HostLimits.RESPONSE_CHARS));
+        HostOperation op = f.start("automation.points.set", set(points(point(1, 0.25, "hold"))));
+        f.drain();
+        assertUnknown("out_of_bounds", op);
+        assertEquals(1, f.lane.writes);
+        f.host.services.holds.ack("automation.quarantine");
     }
 }

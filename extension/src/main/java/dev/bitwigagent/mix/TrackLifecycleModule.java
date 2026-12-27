@@ -69,7 +69,6 @@ public final class TrackLifecycleModule implements HostModule {
     private final PortHandle<GroupAccess> groupAccess;
     private final Holds holds;
     private final MixModule mix;
-    private HostOperation inserting;
 
     public TrackLifecycleModule(
             Scheduler scheduler,
@@ -137,8 +136,6 @@ public final class TrackLifecycleModule implements HostModule {
 
     private void requireNoPending(String refused) {
         TrackFactories.requireAttributed(holds, refused);
-        if (inserting != null && !inserting.result.isDone())
-            throw Errors.notApplied(Reason.BUSY, "Another track insertion or grouping awaits observations.");
         if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
     }
 
@@ -164,10 +161,9 @@ public final class TrackLifecycleModule implements HostModule {
         Place place = place(p.get("position"), type.equals("effect"), before.tree);
         int position = place.index;
         InsertionPoint point = file != null ? between(place, before.tree, file) : null;
-        inserting = op;
         scheduler.check(op);
+        TrackFactories.claim(holds, op, INSERTION);
         op.markDispatched();
-        holds.place(INSERTION, "A prior tracks.insert factory remains unattributed.");
         if (file != null) point.insertFile(file);
         else if (place.parent != null) createInGroup(place, type, before.tree);
         else
@@ -350,7 +346,7 @@ public final class TrackLifecycleModule implements HostModule {
         String name = p.has("name") ? p.get("name").getAsString() : null;
         // The native operation selects the new group: hold the selection lease like other selection-moving calls.
         selection.acquire(op);
-        inserting = op;
+        TrackFactories.claim(holds, op, GROUP);
         Runnable check = () -> {
             scheduler.check(op);
             transportSafety.recheck(op);
@@ -360,7 +356,6 @@ public final class TrackLifecycleModule implements HostModule {
                 JsonObject nativeInfo = access.group(proxies, ordered, groupProxies, groupIds, name, check, () -> {
                     check.run();
                     op.markDispatched();
-                    holds.place(GROUP, "A prior tracks.group operation remains unattributed.");
                 });
                 Map<String, String> reported = TrackTree.reportedParents(nativeInfo);
                 scheduler.schedule(
@@ -400,7 +395,6 @@ public final class TrackLifecycleModule implements HostModule {
 
     private void groupAttributed(
             HostOperation op, JsonObject p, List<String> ids, String parent, JsonObject nativeInfo, String found) {
-        holds.release(GROUP);
         JsonObject info = nativeInfo.deepCopy();
         JsonArray children = new JsonArray();
         for (String id : ids) children.add(trackRefs.ref(window.trackSlot(id)));
@@ -618,10 +612,9 @@ public final class TrackLifecycleModule implements HostModule {
                     "Only Audio, Instrument, Hybrid and Effect tracks can be duplicated; this track is " + source.type
                             + "; nothing changed.");
         int devices = window.devices(source.slot).itemCount().get();
-        inserting = op;
         scheduler.check(op);
+        TrackFactories.claim(holds, op, DUPLICATE);
         op.markDispatched();
-        holds.place(DUPLICATE, "A prior tracks.duplicate copy remains unattributed.");
         window.at(source.slot).duplicate();
         attributeTrack(
                 op,
@@ -646,7 +639,6 @@ public final class TrackLifecycleModule implements HostModule {
     }
 
     private void duplicateAttributed(HostOperation op, TrackTree.Node source, int devices, String copy) {
-        holds.release(DUPLICATE);
         JsonObject result = Results.outcome(Outcome.APPLIED, Verification.API_READBACK);
         result.add("ref", trackRefs.ref(window.trackSlot(copy)));
         result.add("source", trackRefs.ref(window.trackSlot(source.id)));
@@ -682,7 +674,6 @@ public final class TrackLifecycleModule implements HostModule {
 
     private void insertionAttributed(
             HostOperation op, JsonObject p, Creation before, String id, String type, Place place) {
-        holds.release(INSERTION);
         Track track = window.at(window.trackSlot(id));
         JsonObject info = new JsonObject();
         info.addProperty("identityScope", "observed_addition_not_factory_return_identity");

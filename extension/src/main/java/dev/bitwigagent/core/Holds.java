@@ -72,6 +72,22 @@ public final class Holds {
         put(domain, owner, domain, () -> description, () -> false, null, WAIT_NEXT);
     }
 
+    /**
+     * Reserve a write through its final result. An undispatched refusal or a verified result frees it.
+     * Otherwise replace only this owner's reservation with an ackable hold, without an admission gap.
+     */
+    public void untilResult(String domain, HostOperation op, String active, String unresolved) {
+        inFlight(domain, op, active);
+        op.result.whenComplete((result, error) -> {
+            boolean verified = result != null
+                    && result.has("outcome")
+                    && Results.outcomeOf(result).succeeded();
+            synchronized (this) {
+                if (release(domain, op) && op.dispatched() && !verified) place(domain, unresolved);
+            }
+        });
+    }
+
     public void job(String domain, Supplier<String> description, BooleanSupplier returned, Runnable abandon) {
         put(domain, domain, description, returned, abandon);
     }
@@ -141,11 +157,17 @@ public final class Holds {
     }
 
     /** Releases the unresolved hold {@code id} and returns its description. */
-    public synchronized String ack(String id) {
+    public String ack(String id) {
+        return ack(id, () -> {});
+    }
+
+    /** The dispatch guard checks expiry after even a slow job lookup, immediately before the mutation. */
+    public synchronized String ack(String id, Runnable beforeRelease) {
         for (Hold hold : holds) {
             String text = hold.description.get();
             if (!hold.id.equals(id) || text == null) continue;
             if (!hold.ackable.getAsBoolean()) throw Errors.notApplied(Reason.BUSY, text, hold.waitNext);
+            beforeRelease.run();
             if (hold.abandon == null) holds.remove(hold);
             else hold.abandon.run();
             return text;
