@@ -139,10 +139,11 @@ public final class DisplayScale {
     public static boolean reads(String requested, String shown) {
         Quantity x = quantity(requested), y = quantity(shown);
         if (x == null || y == null) return requested.trim().equalsIgnoreCase(shown.trim());
-        if (x.unit.isEmpty())
+        if (x.unit.isEmpty() && !RATIO_UNIT.equals(y.unit))
             return y.value > MINUS_INF
                     && Math.abs(number(requested) - number(shown)) <= Math.max(tolerance(requested), tolerance(shown));
-        return x.unit.equals(y.unit) && Math.abs(x.value - y.value) <= Math.max(x.resolution, y.resolution);
+        return (x.unit.isEmpty() || x.unit.equals(y.unit))
+                && Math.abs(x.value - y.value) <= Math.max(x.resolution, y.resolution);
     }
 
     private static double number(String bare) {

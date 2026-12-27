@@ -1092,6 +1092,106 @@ public final class MixModuleTest {
     }
 
     @Test
+    void repeatedMinusInfDisplayWritesAreAlreadyMatchedOnTracksAndSends() {
+        HostFixture f = new HostFixture();
+        FakeHost volumeParam = f.tracks[0].child("volume");
+        FakeHost volume = volumeParam.child("value");
+        FakeHost volumeDisplay = volumeParam.child("displayedValue");
+        volume.afterWrite = () -> {
+            double v = ((Number) volume.data).doubleValue();
+            volumeDisplay.emit(
+                    v <= 0 ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v) + 6));
+        };
+        FakeHost send = f.tracks[0].child("sendBank").item(0);
+        FakeHost sendValue = send.child("value");
+        FakeHost sendDisplay = send.child("displayedValue");
+        sendValue.afterWrite = () -> {
+            double v = ((Number) sendValue.data).doubleValue();
+            sendDisplay.emit(v <= 0 ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v)));
+        };
+        MixModule module = f.services.mix();
+
+        JsonObject trackReq = set(HostFixture.A, "{\"volume\":{\"display\":\"-inf dB\"}}");
+        JsonObject firstTrack = f.settle(module, "tracks.set", trackReq);
+        assertEquals("applied", firstTrack.get("outcome").getAsString(), firstTrack.toString());
+        assertEquals("applied", outcome(firstTrack, "volume"));
+        int trackWrites = volume.writes;
+        assertTrue(trackWrites >= 1);
+
+        JsonObject secondTrack = f.settle(module, "tracks.set", trackReq);
+        assertEquals("already_matched", secondTrack.get("outcome").getAsString(), secondTrack.toString());
+        assertEquals("already_matched", outcome(secondTrack, "volume"));
+        assertEquals(
+                0,
+                secondTrack
+                        .getAsJsonObject("displayWrite")
+                        .getAsJsonObject("volume")
+                        .get("probes")
+                        .getAsInt());
+        assertEquals(trackWrites, volume.writes, "no-op -inf dB track write dispatches nothing");
+
+        JsonObject sendRef = Refs.send(HostFixture.track(HostFixture.A), 0, "Reverb");
+        JsonObject sendReq = HostFixture.json("{\"value\":{\"display\":\"-inf dB\"}}");
+        sendReq.add("target", sendRef);
+        JsonObject firstSend = f.settle(module, "tracks.sends.set", sendReq);
+        assertEquals("applied", firstSend.get("outcome").getAsString(), firstSend.toString());
+        assertEquals("applied", outcome(firstSend, "value"));
+        int sendWrites = sendValue.writes;
+        assertTrue(sendWrites >= 1);
+
+        JsonObject secondSend = f.settle(module, "tracks.sends.set", sendReq);
+        assertEquals("already_matched", secondSend.get("outcome").getAsString(), secondSend.toString());
+        assertEquals("already_matched", outcome(secondSend, "value"));
+        assertEquals(
+                0,
+                secondSend
+                        .getAsJsonObject("displayWrite")
+                        .getAsJsonObject("value")
+                        .get("probes")
+                        .getAsInt());
+        assertEquals(sendWrites, sendValue.writes, "no-op -inf dB send write dispatches nothing");
+    }
+
+    @Test
+    void failedSecondDisplaySolveRestoresOneTickMinusInfVolumeChange() {
+        double oneTick = 1.0 / (dev.bitwigagent.core.HostLimits.RESOLUTION - 1);
+        HostFixture f = new HostFixture();
+        FakeHost volumeParam = f.tracks[0].child("volume");
+        FakeHost volume = volumeParam.child("value");
+        FakeHost volumeDisplay = volumeParam.child("displayedValue");
+        volume.emit(oneTick);
+        volumeDisplay.emit("-Inf dB");
+        volume.afterWrite = () -> {
+            double v = ((Number) volume.data).doubleValue();
+            volumeDisplay.emit(
+                    v <= oneTick ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v) + 6));
+        };
+        FakeHost panParam = f.tracks[0].child("pan");
+        FakeHost pan = panParam.child("value");
+        FakeHost panDisplay = panParam.child("displayedValue");
+        pan.afterWrite = () -> {
+            double p = (((Number) pan.data).doubleValue() - 0.5) * 200.0;
+            panDisplay.emit(Math.abs(p) < 0.5 ? "0.00 %" : String.format(java.util.Locale.ROOT, "%.0f %%", p));
+        };
+        MixModule module = f.services.mix();
+
+        JsonObject req = set(HostFixture.A, "{\"volume\":{\"display\":\"-inf dB\"},\"pan\":{\"display\":\"500% R\"}}");
+        JsonObject failed = f.settle(module, "tracks.set", req);
+        assertEquals("not_applied", failed.get("outcome").getAsString(), failed.toString());
+        assertFalse(failed.get("otherFieldsApplied").getAsBoolean(), failed.toString());
+        assertEquals(oneTick, ((Number) volume.data).doubleValue(), 1e-12, "1-tick volume change must be restored");
+
+        volume.afterWrite = () -> {
+            double v = ((Number) volume.data).doubleValue();
+            if (v > 0) volume.emit(0.0);
+            volumeDisplay.emit("-Inf dB");
+        };
+        JsonObject stuck = f.settle(module, "tracks.set", req);
+        assertEquals("unknown", stuck.get("outcome").getAsString(), stuck.toString());
+        assertTrue(stuck.get("otherFieldsApplied").getAsBoolean(), stuck.toString());
+    }
+
+    @Test
     void tracksGetMapsSendsToReadableEffectTracksInPositionOrder() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();

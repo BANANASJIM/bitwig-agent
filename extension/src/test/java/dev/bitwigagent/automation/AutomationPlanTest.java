@@ -239,6 +239,10 @@ final class AutomationPlanTest {
         assertEquals(0.5, resolved("50 %", new AutomationLane.Parsed(50, 0.5, 50, "50.0 %"), "0.00 %", "100 %"));
         assertEquals(0.5, resolved("50", new AutomationLane.Parsed(50, 0.5, 50, "50.0 %"), "0.00 %", "100 %"), "bare");
         assertEquals(0.25, resolved("4:1", new AutomationLane.Parsed(4, 0.25, 4, "1:4.00"), "1:1.00", "1:16.0"));
+        assertEquals(0.25, resolved("4", new AutomationLane.Parsed(4, 0.25, 4, "1:4.00"), "1:1.00", "1:16.0"), "bare");
+        assertRpcError(
+                "unsupported_unit",
+                () -> resolved("1", new AutomationLane.Parsed(4, 0.25, 4, "1:4.00"), "1:1.00", "1:16.0"));
         double inf = Double.NEGATIVE_INFINITY;
         assertEquals(
                 0,

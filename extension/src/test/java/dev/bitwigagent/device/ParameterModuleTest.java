@@ -869,6 +869,247 @@ public final class ParameterModuleTest {
         assertEquals("31.6 ms", solved.get("observedDisplay").getAsString());
         assertEquals(0.0, solved.get("normalized").getAsDouble(), 1e-12);
         assertEquals(0.5, range.freq.value, 1e-12);
+        assertEquals(0.5, observed(low).get("value").getAsDouble(), 1e-12);
+        assertEquals(
+                "99.9 ms",
+                observed(low).get("display").getAsString(),
+                "fields.value.observed pairs the restored value with its own display, not the unreachable endpoint's");
+    }
+
+    @Test
+    void failedDisplaySolveOmitsStaleAsyncDisplayWhileKeepingNearestProbeInDisplayWrite() {
+        Fixture plugin = new Fixture();
+        plugin.plugin();
+        JsonObject pluginLow =
+                plugin.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"20 dB\"}"));
+        assertEquals("not_applied", pluginLow.get("outcome").getAsString(), pluginLow.toString());
+        assertEquals("display_not_reachable", pluginLow.get("failure").getAsString());
+        assertEquals(0.1, plugin.ratio.value, 1e-12);
+        assertEquals(0.1, observed(pluginLow).get("value").getAsDouble(), 1e-12);
+        assertFalse(observed(pluginLow).has("display"), "async plugin display has not followed restore: " + pluginLow);
+        assertEquals("6.00 dB", solvedDisplay(pluginLow));
+        assertEquals(
+                1.0, pluginLow.getAsJsonObject("displayWrite").get("normalized").getAsDouble(), 1e-12);
+
+        Fixture pub = new Fixture(HostFixture.withoutNativeAccess());
+        JsonObject pubHigh =
+                pub.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"900000 Hz\"}"));
+        assertEquals("not_applied", pubHigh.get("outcome").getAsString(), pubHigh.toString());
+        assertEquals("display_not_reachable", pubHigh.get("failure").getAsString());
+        assertEquals(0.25, observed(pubHigh).get("value").getAsDouble(), 1e-4);
+        assertFalse(observed(pubHigh).has("display"), "async proxy display has not followed restore: " + pubHigh);
+        assertEquals("20000 Hz", solvedDisplay(pubHigh));
+    }
+
+    @Test
+    void aPluginDisplaySharedWithAnEndpointConfirmsTheEndpointAndStillRejectsDifferentOrDeadEndpoints() {
+        Fixture shared = new Fixture();
+        shared.plugin();
+        shared.ratio.display = v -> String.format(Locale.ROOT, "%.0f dB", -60 + 66 * v);
+        shared.compParameters.displays.put("ratio", shared.ratio.display);
+        shared.compParameters.delayMs = 120;
+        JsonObject top =
+                shared.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"6 dB\"}"));
+        assertEquals("applied", top.get("outcome").getAsString(), top.toString());
+        assertEquals("6 dB", solvedDisplay(top));
+        assertEquals("6 dB", observed(top).get("display").getAsString());
+        assertEquals(1.0, shared.ratio.value, 1e-12);
+
+        JsonObject bottom =
+                shared.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-60 dB\"}"));
+        assertEquals("applied", bottom.get("outcome").getAsString(), bottom.toString());
+        assertEquals("-60 dB", solvedDisplay(bottom));
+        assertEquals(0.0, shared.ratio.value, 1e-12);
+
+        Fixture differentEnd = new Fixture();
+        differentEnd.plugin();
+        differentEnd.ratio.display = v -> v >= 0.9999 ? "7 dB" : String.format(Locale.ROOT, "%.0f dB", -60 + 66 * v);
+        differentEnd.compParameters.displays.put("ratio", differentEnd.ratio.display);
+        differentEnd.compParameters.delayMs = 120;
+        JsonObject interior = differentEnd.run(
+                "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"6 dB\"}"));
+        assertEquals("applied", interior.get("outcome").getAsString(), interior.toString());
+        assertEquals("6 dB", solvedDisplay(interior));
+        assertTrue(differentEnd.ratio.value < 0.9999, "must return to interior match when endpoint differs");
+        assertEquals("6 dB", differentEnd.ratio.display.apply(differentEnd.ratio.value));
+
+        Fixture dead = new Fixture();
+        dead.plugin();
+        dead.ratio.display = v -> String.format(Locale.ROOT, "%.0f dB", -60 + 66 * v);
+        dead.compParameters.displays.put("ratio", dead.ratio.display);
+        dead.ratio.reported = v -> {
+            dead.compParameters.values.put("ratio", v);
+            if (v >= 0.9999) dead.compParameters.displays.clear();
+        };
+        JsonObject failed =
+                dead.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"6 dB\"}"));
+        assertEquals("not_applied", failed.get("outcome").getAsString(), failed.toString());
+        assertEquals("display_not_reachable", failed.get("failure").getAsString());
+        assertEquals(0.1, dead.ratio.value, 1e-12);
+
+        Fixture delayedDead = new Fixture();
+        delayedDead.plugin();
+        delayedDead.compParameters.delayMs = 120;
+        delayedDead.ratio.display = v -> v >= 0.9999 ? "7 dB" : String.format(Locale.ROOT, "%.0f dB", -60 + 66 * v);
+        delayedDead.compParameters.displays.put("ratio", delayedDead.ratio.display);
+        delayedDead.ratio.reported = v -> {
+            delayedDead.compParameters.values.put("ratio", v);
+            if (v >= 0.9999) delayedDead.compParameters.displays.clear();
+        };
+        JsonObject delayedFailed = delayedDead.run(
+                "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"6 dB\"}"));
+        assertEquals("not_applied", delayedFailed.get("outcome").getAsString(), delayedFailed.toString());
+        assertEquals("display_not_reachable", delayedFailed.get("failure").getAsString());
+        assertEquals(0.1, delayedDead.ratio.value, 1e-12);
+    }
+
+    @Test
+    void optionLookupFallbackPreservesParameterIdentityAcrossSameNameDeviceReplacement() {
+        Fixture rootSwap = new Fixture();
+        HostOperation rootOp =
+                rootSwap.start("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        rootSwap.host.next();
+        FakeChains.Node replacementEq = new FakeChains.Node("EQ+", "audio-effect");
+        FakeChains.Param replacementFreq = replacementEq.param("freq", "Frequency", 0.25);
+        replacementFreq.display = Fixture::hertz;
+        rootSwap.eqNode.child("exists").emit(false);
+        rootSwap.host.services.nativeChains.root(0, 0, replacementEq);
+        rootSwap.eqNode.child("exists").emit(true);
+        rootSwap.finish(rootOp);
+        assertRpcError("target_changed", rootOp);
+        assertEquals(0, rootSwap.freq.writes);
+        assertEquals(0, replacementFreq.writes);
+
+        Fixture nestedSwap = new Fixture();
+        HostOperation nestedOp = nestedSwap.start(
+                "parameters.set", params(Refs.parameter(synth, "cutoff", null), "{\"display\":\"800 Hz\"}"));
+        nestedSwap.host.next();
+        FakeChains.Node replacementSynth = new FakeChains.Node("Polysynth", "instrument");
+        FakeChains.Param replacementCutoff = replacementSynth.param("cutoff", "Cutoff", 0.5);
+        replacementCutoff.display = Fixture::hertz;
+        FakeChains.Node rackNode =
+                (FakeChains.Node) nestedSwap.host.services.nativeChains.root(nestedSwap.sources.roots[0][2], () -> {});
+        rackNode.chains.get(0).devices.set(0, replacementSynth);
+        nestedSwap.finish(nestedOp);
+        JsonObject nestedResult = nestedOp.result.join();
+        assertEquals("target_changed", nestedResult.get("reason").getAsString(), nestedResult.toString());
+        assertEquals(0, nestedSwap.synth.params.get("cutoff").writes);
+        assertEquals(0, replacementCutoff.writes);
+    }
+
+    @Test
+    void publicDisplaySolveNeverAcceptsEndpointWhenAsyncDisplayStopsReporting() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        f.eqParameters.values.put("freq", 0.2);
+        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("freq", 0.2);
+        f.eqParameters.displays.put("freq", v -> {
+            if (v >= 0.9999) {
+                f.eqParameters.displays.remove("freq");
+                return null;
+            }
+            return String.format(Locale.ROOT, "%.0f Hz", v * 100.0);
+        });
+        f.eqNode.on("setDirectParameterValueNormalized", args -> {
+            String id = (String) args[0];
+            double value = ((Number) args[1]).doubleValue() / (((Number) args[2]).doubleValue() - 1);
+            f.eqParameters.writes++;
+            f.eqParameters.values.put(id, value);
+            f.eqParameters.valueCallback.directParameterNormalizedValueChanged(id, value);
+            if (value >= 0.9999) f.eqParameters.displays.remove(id);
+            else f.eqParameters.showIfObserved(id);
+            return null;
+        });
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"50 Hz\"}"));
+        assertEquals("not_applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("display_not_reachable", result.get("failure").getAsString());
+        assertEquals(0.2, f.eqParameters.values.get("freq"), 1e-4);
+    }
+
+    @Test
+    void numericLookingOptionLabelsWriteDirectlyFromOffWhilePlayingAndEvenWhenNonMonotonic() {
+        Fixture f = new Fixture();
+        f.mode.options = new ArrayList<>(List.of(
+                Map.entry("Off", 0.0),
+                Map.entry("2x", 0.2),
+                Map.entry("4x", 0.4),
+                Map.entry("12 dB", 0.6),
+                Map.entry("1:2", 0.8),
+                Map.entry("4", 1.0)));
+        f.mode.steps = 6;
+        f.mode.display = v -> f.mode.options.stream()
+                .filter(e -> Math.abs(e.getValue() - v) < 1e-4)
+                .findFirst()
+                .orElseThrow()
+                .getKey();
+        f.mode.value = 0.0;
+
+        JsonObject fromOff = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"2x\"}"));
+        assertEquals("applied", fromOff.get("outcome").getAsString(), fromOff.toString());
+        assertEquals(0.2, f.mode.value, 1e-9);
+        assertEquals("2x", observed(fromOff).get("display").getAsString());
+        assertFalse(fromOff.has("displayWrite"), "resolved directly via options, not DisplaySolver");
+        assertEquals(1, f.mode.writes);
+
+        f.host.transport.child("isPlaying").emit(true);
+        for (Map.Entry<String, Double> target :
+                List.of(Map.entry("12 dB", 0.6), Map.entry("1:2", 0.8), Map.entry("4", 1.0), Map.entry("4x", 0.4))) {
+            JsonObject written = f.run(
+                    "parameters.set",
+                    params(Refs.parameter(eq, "mode", null), "{\"display\":\"" + target.getKey() + "\"}"));
+            assertEquals("applied", written.get("outcome").getAsString(), target + ": " + written);
+            assertEquals(target.getValue(), f.mode.value, 1e-9, target.getKey());
+            assertEquals(target.getKey(), observed(written).get("display").getAsString());
+            assertFalse(written.has("displayWrite"));
+        }
+        JsonObject foldedSame =
+                f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\" 4X \"}"));
+        assertEquals("already_matched", foldedSame.get("outcome").getAsString(), foldedSame.toString());
+        assertEquals(5, f.mode.writes);
+
+        f.mode.options =
+                new ArrayList<>(List.of(Map.entry("200 Hz", 0.0), Map.entry("50 Hz", 0.5), Map.entry("100 Hz", 1.0)));
+        f.mode.steps = 3;
+        f.mode.value = 0.0;
+        JsonObject nonMono =
+                f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"50 Hz\"}"));
+        assertEquals("applied", nonMono.get("outcome").getAsString(), nonMono.toString());
+        assertEquals(0.5, f.mode.value, 1e-9);
+
+        f.mode.options = new ArrayList<>(List.of(Map.entry("2x", 0.0), Map.entry("2x", 1.0)));
+        RpcException ambiguous = f.refused(
+                "unsupported_unit", "parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"2x\"}"));
+        assertTrue(ambiguous.getMessage().startsWith("Several options match"), ambiguous.getMessage());
+
+        FakeChains.Param nested = f.synth.params.get("cutoff");
+        nested.options = new ArrayList<>(List.of(Map.entry("Off", 0.0), Map.entry("2x", 0.5), Map.entry("4x", 1.0)));
+        nested.steps = 3;
+        nested.display = v -> nested.options.stream()
+                .filter(e -> Math.abs(e.getValue() - v) < 1e-4)
+                .findFirst()
+                .orElseThrow()
+                .getKey();
+        nested.value = 0.0;
+        JsonObject nestedWrite =
+                f.run("parameters.set", params(Refs.parameter(synth, "cutoff", null), "{\"display\":\"2x\"}"));
+        assertEquals("applied", nestedWrite.get("outcome").getAsString(), nestedWrite.toString());
+        assertEquals(0.5, nested.value, 1e-9);
+        assertEquals(1, nested.writes);
+
+        f.mode.options =
+                new ArrayList<>(List.of(Map.entry("100 Hz", 0.0), Map.entry("1.0 kHz", 0.5), Map.entry("10 kHz", 1.0)));
+        f.mode.steps = 3;
+        f.mode.value = 0.0;
+        f.refused(
+                "unsafe_state",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"1000 Hz\"}"));
+        f.host.transport.child("isPlaying").emit(false);
+        JsonObject fallback =
+                f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"1000 Hz\"}"));
+        assertEquals("applied", fallback.get("outcome").getAsString(), fallback.toString());
+        assertEquals(0.5, f.mode.value, 1e-9);
+        assertEquals("1.0 kHz", solvedDisplay(fallback));
     }
 
     @Test

@@ -283,8 +283,7 @@ public final class MixModule implements HostModule {
                 Solve earlier = solves.get(i);
                 guard(op, target);
                 JsonElement now = target.state.value(earlier.field);
-                if (!now.isJsonNull() && Math.abs(now.getAsDouble() - earlier.original) <= HostLimits.TOLERANCE)
-                    continue;
+                if (!now.isJsonNull() && DisplaySolver.sameTick(now.getAsDouble(), earlier.original)) continue;
                 earlier.restoreSeq = target.state.sequence(earlier.field);
                 earlier.field.write(target.state.track, new JsonPrimitive(earlier.original));
                 pending.add(earlier);
@@ -307,7 +306,7 @@ public final class MixModule implements HostModule {
                 JsonElement now = target.state.value(earlier.field);
                 all &= target.state.sequence(earlier.field) > earlier.restoreSeq
                         && !now.isJsonNull()
-                        && Math.abs(now.getAsDouble() - earlier.original) <= HostLimits.TOLERANCE;
+                        && DisplaySolver.sameTick(now.getAsDouble(), earlier.original);
             }
         return all;
     }

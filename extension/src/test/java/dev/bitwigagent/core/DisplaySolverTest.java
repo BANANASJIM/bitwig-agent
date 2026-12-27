@@ -426,4 +426,182 @@ public final class DisplaySolverTest {
         assertTrue(out[0].ok);
         assertEquals("50.0 Hz", out[0].observedDisplay);
     }
+
+    @Test
+    void endpointConfirmationSucceedsOnDuplicateSuppressingPortWhenEndpointSharesText() {
+        DoubleFunction<String> sharedEnds =
+                v -> v <= 0.002 ? "0 %" : v >= 0.998 ? "200 %" : String.format(Locale.ROOT, "%.1f %%", v * 200.0);
+        for (String target : new String[] {"200 %", "0 %"}) {
+            MockPort port = new MockPort(false, 0.3, sharedEnds);
+            DisplaySolver.Result result = solveQuantity(port, target);
+            assertTrue(result.ok, () -> target + ": " + result.json(target, 0));
+            assertEquals(target, result.observedDisplay);
+            double expected = target.startsWith("0") ? 0.0 : 1.0;
+            assertEquals(expected, result.normalized, 1e-12, target);
+            assertEquals(expected, port.value, 1e-12, target);
+        }
+    }
+
+    @Test
+    void returningFromRejectedApproximateEndpointSucceedsOnDuplicateSuppressingPort() {
+        DoubleFunction<String> coarseInteriorAndEnd = v -> {
+            if (v >= 0.45 && v <= 0.55) return "100 %";
+            if (v >= 1.0 - 1e-9) return "100 %";
+            return String.format(Locale.ROOT, "%.2f %%", v * 200.0);
+        };
+        MockPort port = new MockPort(false, 0.2, coarseInteriorAndEnd);
+        DisplaySolver.Result result = solveQuantity(port, "100.45 %");
+        assertTrue(result.ok, () -> result.json("100.45 %", 100.45).toString());
+        assertEquals("100 %", result.observedDisplay);
+        assertTrue(result.approximate);
+        assertTrue(result.normalized > 0.44 && result.normalized < 0.56, () -> "normalized=" + result.normalized);
+        assertEquals(result.normalized, port.value, 1e-12);
+    }
+
+    @Test
+    void returningFromNearEndTickWritesBackMatchedTickOnNonReadsBackPort() {
+        double nearTop = (TICK_COUNT - 1) / TICK_COUNT;
+        DoubleFunction<String> onlyAtNearTop = v -> {
+            if (Math.round(v * TICK_COUNT) == Math.round(TICK_COUNT)) return "205 %";
+            if (Math.round(v * TICK_COUNT) == Math.round(TICK_COUNT - 1)) return "200 %";
+            return String.format(Locale.ROOT, "%.2f %%", v * 199.0);
+        };
+        MockPort port = new MockPort(false, 0.3, onlyAtNearTop);
+        DisplaySolver.Result result = solveQuantity(port, "200 %");
+        assertTrue(result.ok, () -> result.json("200 %", 200).toString());
+        assertEquals("200 %", result.observedDisplay);
+        assertEquals(nearTop, result.normalized, 1e-12);
+        assertEquals(nearTop, port.value, 1e-12);
+    }
+
+    @Test
+    void deadSettledAsyncPortFailsClosedDuringEndpointConfirmation() {
+        DoubleFunction<String> sharedTop = v -> v >= 0.99 ? "200 %" : String.format(Locale.ROOT, "%.1f %%", v * 200.0);
+        MockPort deadAtEnd = new MockPort(true, 0.3, sharedTop) {
+            @Override
+            public boolean asyncDisplay() {
+                return true;
+            }
+
+            @Override
+            public long displaySettledSeq() {
+                return 0;
+            }
+
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = normalized;
+                valueSeq++;
+                if (normalized >= 0.999) return;
+                String next = sharedTop.apply(value);
+                if (!next.equals(shown)) {
+                    shown = next;
+                    displaySeq++;
+                }
+            }
+        };
+        DisplaySolver.Result result = solveQuantity(deadAtEnd, "200 %");
+        assertFalse(result.ok);
+        assertEquals("display_not_reachable", result.failure);
+        assertTrue(result.restored);
+        assertEquals(0.3, deadAtEnd.value, 1e-12);
+    }
+
+    @Test
+    void confirmingApproximateCandidateEndpointSucceedsWhenBothEndsShareText() {
+        DoubleFunction<String> bothEndsZero = v -> (v <= 0.0 || v >= 1.0) ? "0 %" : "50 %";
+        MockPort port = new MockPort(false, 0.5, bothEndsZero);
+        DisplaySolver.Result result = solveQuantity(port, "0.2 %");
+        assertTrue(result.ok, () -> result.json("0.2 %", 0.2).toString());
+        assertEquals("0 %", result.observedDisplay);
+        assertEquals(0.0, result.normalized, 1e-12);
+        assertTrue(result.approximate);
+    }
+
+    @Test
+    void minusInfAtZeroDoesNotWriteWhileNonZeroStillWritesZero() {
+        DoubleFunction<String> fader = v ->
+                v <= 1.0 / TICK_COUNT ? "-inf dB" : String.format(Locale.ROOT, "%.1f dB", 60.0 * Math.log10(v) + 6.0);
+        MockPort alreadyZero = new MockPort(false, 0.0, fader);
+        DisplaySolver.Result noop = solveKind(alreadyZero, DisplayScale.Kind.DB, DisplayScale.MINUS_INF);
+        assertTrue(noop.ok);
+        assertEquals(0, noop.probes);
+        assertFalse(noop.dispatched);
+        assertFalse(noop.wrote());
+        assertEquals(0, alreadyZero.writes);
+        assertEquals(0.0, noop.normalized, 1e-12);
+        assertEquals("-inf dB", noop.observedDisplay);
+
+        MockPort nonZeroInf = new MockPort(false, 1.0 / TICK_COUNT, fader);
+        DisplaySolver.Result snapped = solveKind(nonZeroInf, DisplayScale.Kind.DB, DisplayScale.MINUS_INF);
+        assertTrue(snapped.ok);
+        assertTrue(snapped.dispatched);
+        assertTrue(snapped.wrote());
+        assertEquals(1, nonZeroInf.writes);
+        assertEquals(0.0, nonZeroInf.value, 1e-12);
+        assertEquals(0.0, snapped.normalized, 1e-12);
+
+        MockPort finiteFloor = new MockPort(false, 0.0, v -> "-60.0 dB");
+        DisplaySolver.Result unreachable = solveKind(finiteFloor, DisplayScale.Kind.DB, DisplayScale.MINUS_INF);
+        assertFalse(unreachable.ok);
+        assertFalse(unreachable.dispatched);
+        assertFalse(unreachable.wrote());
+        assertEquals(0, finiteFloor.writes);
+        assertEquals("display_not_reachable", unreachable.failure);
+    }
+
+    @Test
+    void asyncPortTimeoutWithoutSettledSeqDoesNotConfirmUnverifiedEndpoint() {
+        DoubleFunction<String> linearHz = v -> String.format(Locale.ROOT, "%.0f Hz", v * 100.0);
+        MockPort deadAtTop = new MockPort(false, 0.2, linearHz) {
+            boolean dead;
+
+            @Override
+            public boolean asyncDisplay() {
+                return true;
+            }
+
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = Math.round(normalized * TICK_COUNT) / TICK_COUNT;
+                valueSeq++;
+                if (value >= 1.0) dead = true;
+                if (dead) return;
+                String next = linearHz.apply(value);
+                if (!next.equals(shown)) {
+                    shown = next;
+                    displaySeq++;
+                }
+            }
+        };
+        DisplaySolver.Result failed = solveQuantity(deadAtTop, "50 Hz");
+        assertFalse(failed.ok, "async timeout without settled evidence must never accept 1.0 (100 Hz)");
+        assertEquals("display_not_reachable", failed.failure);
+        assertTrue(failed.restored);
+        assertEquals(Math.round(0.2 * TICK_COUNT) / TICK_COUNT, deadAtTop.value, 1e-12);
+
+        MockPort dropsOnlyTop = new MockPort(false, 0.2, linearHz) {
+            @Override
+            public boolean asyncDisplay() {
+                return true;
+            }
+
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = Math.round(normalized * TICK_COUNT) / TICK_COUNT;
+                valueSeq++;
+                if (value >= 1.0) return;
+                shown = linearHz.apply(value);
+                displaySeq++;
+            }
+        };
+        DisplaySolver.Result returned = solveQuantity(dropsOnlyTop, "50 Hz");
+        assertTrue(returned.ok, () -> returned.json("50 Hz", 50).toString());
+        assertEquals("50 Hz", returned.observedDisplay);
+        assertEquals(0.5, returned.normalized, 1e-3);
+        assertEquals(0.5, dropsOnlyTop.value, 1e-3);
+    }
 }
