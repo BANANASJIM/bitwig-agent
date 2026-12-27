@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import math
 import os
 import random
-import shutil
 import struct
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -26,7 +24,7 @@ from bitwig_agent.analysis.sections import (
     TempoMap,
     tempo_from_args,
 )
-from bitwig_agent.audio import loudness, monitor
+from bitwig_agent.audio import checks, loudness, monitor
 from bitwig_agent.audio.source import Signal, Source, WavError, load
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol.base import Verification
@@ -89,7 +87,7 @@ def _check_free(paths: Sequence[Path], overwrite: bool) -> None:
     for path in paths:
         if path.is_dir():
             raise invalid(f"{path} is a directory")
-        if path.exists() and not overwrite:
+        if os.path.lexists(path) and not overwrite:
             raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it")
 
 
@@ -147,39 +145,7 @@ def _stage_wav(path: Path, block: Block, rate: int) -> Path:
     return _stage(path, write)
 
 
-_LINK_UNSUPPORTED = frozenset(
-    code
-    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK", "EINVAL")
-    if (code := getattr(errno, name, None)) is not None
-)
-
-
-def _copy_exclusive(staged: Path, path: Path) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
-    try:
-        with os.fdopen(fd, "wb") as dst, staged.open("rb") as src:
-            shutil.copyfileobj(src, dst)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-
-
-def _place(staged: Path, path: Path, overwrite: bool) -> None:
-    """Move a staged file to path: replacing it with overwrite, else only if nothing appeared there meanwhile."""
-    if overwrite:
-        staged.replace(path)
-        return
-    try:
-        try:
-            os.link(staged, path)
-        except OSError as exc:
-            if exc.errno not in _LINK_UNSUPPORTED:
-                raise
-            _copy_exclusive(staged, path)
-    except FileExistsError as exc:
-        raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it") from exc
-    finally:
-        staged.unlink(missing_ok=True)
+_place = checks.place_file
 
 
 def publish(files: Sequence[tuple[Path, Path]], overwrite: bool) -> None:

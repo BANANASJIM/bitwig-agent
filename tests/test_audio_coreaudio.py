@@ -1,14 +1,19 @@
 """Client and wire-level Core Audio behavior without Core Audio, recording or a real host."""
 
 import asyncio
+import contextlib
+import errno
 import io
 import os
 import plistlib
+import signal
+import socket
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -258,8 +263,13 @@ def test_short_capture_never_replaces_destination(helper, tmp_path):
 def test_capture_collision_on_publish(helper, tmp_path, monkeypatch):
     helper.active = True
     monkeypatch.setattr(os, "link", MagicMock(side_effect=FileExistsError))
-    with pytest.raises(BridgeError, match="publish"):
+    with pytest.raises(BridgeError) as exc:
         take(tmp_path, fromStart=False)
+    assert exc.value.error["reason"] == "target_exists"
+    monkeypatch.setattr(os, "link", MagicMock(side_effect=PermissionError(errno.EACCES, "denied")))
+    with pytest.raises(BridgeError, match="publish") as err:
+        take(tmp_path, fromStart=False)
+    assert err.value.error["reason"] == "job_failed"
 
 
 def test_errors_opening_control_and_busy_helper(helper, tmp_path, monkeypatch):
@@ -542,3 +552,312 @@ def test_coreaudio_helper_retries_eintr_around_poll():
     assert "CLOCK_MONOTONIC" in source
     assert "pollWait(&item, seconds * 1000)" in source
     assert "pollWait(&listener, route.tap ? 1000 : 10000)" in source
+    # Non-blocking AudioDeviceStart worker, restore-while-preparing, immediate audible unlink, and PID file.
+    assert "pthread_create(&thread, NULL, prepareWorker, job)" in source
+    assert "pthread_join(thread, NULL)" in source
+    assert "if (!persistent)\n                    closeEndpoint(&endpoint);" in source
+    assert "writePidFile(endpoint);" in source
+    assert "PREPARE_CANCEL_GRACE_MS" in source
+    assert 'writeAll(sideFd, "restored\\n", 9);' in source
+    assert "_exit(0);" in source
+
+
+def test_control_socket_shuts_down_before_closing(monkeypatch):
+    events: list[str] = []
+
+    class RecordingSocket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            events.append("close")
+
+        def settimeout(self, _value):
+            return None
+
+        def shutdown(self, how):
+            events.append(f"shutdown:{how}")
+
+    monkeypatch.setattr(
+        coreaudio,
+        "socket",
+        SimpleNamespace(socket=lambda *_: RecordingSocket(), AF_UNIX=socket.AF_UNIX, SHUT_RDWR=socket.SHUT_RDWR),
+    )
+    with coreaudio._control_socket():
+        pass
+    assert events == [f"shutdown:{socket.SHUT_RDWR}", "close"]
+
+
+def _serve_hang_prepare(peer_sock, entered, events):
+    header = peer_sock.recv(5)
+    assert len(header) == 5
+    assert header[4:] == b"S"
+    peer_sock.sendall(f"tap {HOST} {ENGINE} 1\n".encode())
+    op_and_len = peer_sock.recv(5)
+    assert op_and_len[:1] == b"P"
+    length = struct.unpack("=I", op_and_len[1:5])[0]
+    got = b""
+    while len(got) < length:
+        got += peer_sock.recv(length - len(got))
+    entered.set()
+    peer_sock.settimeout(2.0)
+    assert peer_sock.recv(1) == b""
+    events.append("peer_eof")
+
+
+def test_tap_cancellation_during_prepare_delivers_eof_and_settles_worker_before_cleanup(tmp_path, monkeypatch):
+    client_sock, peer_sock = socket.socketpair(socket.AF_UNIX)
+    events: list[str] = []
+    entered_prepare_recv = threading.Event()
+    worker_exited = threading.Event()
+    server_thread = threading.Thread(
+        target=_serve_hang_prepare, args=(peer_sock, entered_prepare_recv, events), daemon=True
+    )
+    server_thread.start()
+
+    @contextlib.contextmanager
+    def tracked_lock(_pid):
+        events.append("lock_enter")
+        try:
+            yield tmp_path / f"{HOST}.sock"
+        finally:
+            assert worker_exited.is_set(), "flock released before prepare worker exited"
+            events.append("lock_exit")
+
+    real_prepare = coreaudio.Recorder.prepare
+
+    def tracked_prepare(self, pid):
+        try:
+            real_prepare(self, pid)
+        finally:
+            worker_exited.set()
+            events.append("worker_exit")
+
+    monkeypatch.setattr(mac_app, "locked", tracked_lock)
+    monkeypatch.setattr(mac_app, "connect", lambda _c, _p: True)
+    monkeypatch.setattr(coreaudio.Recorder, "prepare", tracked_prepare)
+    monkeypatch.setattr(
+        coreaudio,
+        "socket",
+        SimpleNamespace(socket=lambda *_: client_sock, AF_UNIX=socket.AF_UNIX, SHUT_RDWR=socket.SHUT_RDWR),
+    )
+
+    async def scenario():
+        async def run_tap():
+            async with coreaudio.tap(HOST, str(tmp_path / "take.wav"), False):
+                pytest.fail("tap should have been cancelled during prepare")
+
+        task = asyncio.create_task(run_tap())
+        while not entered_prepare_recv.is_set():
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        asyncio.run(scenario())
+        server_thread.join(timeout=2.0)
+        assert not server_thread.is_alive()
+        assert "peer_eof" in events
+        assert events.index("worker_exit") < events.index("lock_exit")
+    finally:
+        client_sock.close()
+        peer_sock.close()
+
+
+def test_helper_build_serializes_with_lock_and_tolerates_enotempty_race(tmp_path, monkeypatch):
+    monkeypatch.setattr(mac_app, "_private", lambda _: tmp_path)
+    monkeypatch.setattr(mac_app.platform, "mac_ver", lambda: ("15.1",))
+    helper_dir = tmp_path / "Bitwig Agent Audio.app"
+
+    # Case 1: another builder finishes before we acquire build.lock -> skip compiling entirely.
+    compiled = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **_kw: compiled.append(args))
+
+    @contextlib.contextmanager
+    def concurrent_winner(_cache):
+        helper_dir.mkdir(exist_ok=True)
+        yield
+
+    monkeypatch.setattr(mac_app, "_build_lock", concurrent_winner)
+    assert mac_app._helper() == helper_dir
+    assert compiled == []
+
+    # Case 2: ENOTEMPTY/EEXIST race on app.replace(helper) succeeds when helper.is_dir() is True.
+    helper_dir.rmdir()
+    monkeypatch.setattr(mac_app, "_build_lock", lambda _cache: contextlib.nullcontext())
+
+    def compile_helper(args, **_options):
+        if args[0] == "/usr/bin/xcrun":
+            Path(args[-1]).write_bytes(b"helper")
+
+    monkeypatch.setattr(subprocess, "run", compile_helper)
+    real_replace = Path.replace
+
+    def racing_replace(self, target):
+        if target == helper_dir:
+            helper_dir.mkdir(exist_ok=True)
+            raise OSError(errno.ENOTEMPTY, "Directory not empty")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", racing_replace)
+    assert mac_app._helper() == helper_dir
+
+    # Case 3: ENOTEMPTY when helper does NOT exist still fails with unsupported_platform.
+    helper_dir.rmdir()
+
+    def failing_replace(self, target):
+        if target == helper_dir:
+            raise OSError(errno.ENOTEMPTY, "Directory not empty")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", failing_replace)
+    with pytest.raises(BridgeError) as exc:
+        mac_app._helper()
+    assert exc.value.error["reason"] == "unsupported_platform"
+
+
+def test_verified_helper_pid_checks_pid_file_and_ps_identity(tmp_path, monkeypatch):
+    uid = os.getuid()
+    sock = tmp_path / f"{HOST}.sock"
+    pid_file = mac_app.pid_path(sock)
+    helper_cmd = (
+        f"/Users/me/Library/Caches/bitwig-agent/audio/abc{mac_app.HELPER_EXECUTABLE_SUFFIX} {HOST} silent {sock}"
+    )
+
+    # Missing pid file -> None
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+
+    # Symlink pid file -> rejected
+    target_pid = tmp_path / "other.pid"
+    target_pid.write_text("5555\n", encoding="ascii")
+    pid_file.symlink_to(target_pid)
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+    pid_file.unlink()
+
+    # Invalid pid content -> rejected
+    pid_file.write_text("1\n", encoding="ascii")
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+    pid_file.write_text("not-a-pid\n", encoding="ascii")
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+
+    # Valid pid matching /bin/ps entry -> accepted
+    pid_file.write_text("5555\n", encoding="ascii")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(stdout=f"  100 /usr/bin/other\n 5555 {helper_cmd}\n".encode()),
+    )
+    assert mac_app.verified_helper_pid(HOST, sock) == 5555
+
+    # PID reused by unrelated process -> rejected
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(stdout=b" 5555 /usr/bin/unrelated 142 silent /tmp/other.sock\n"),
+    )
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+
+    # /bin/ps failure or missing uid -> None
+    monkeypatch.setattr(subprocess, "run", MagicMock(side_effect=OSError("ps failed")))
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+    monkeypatch.setattr(mac_app, "current_user_id", lambda: None)
+    assert mac_app.verified_helper_pid(HOST, sock) is None
+    monkeypatch.setattr(mac_app, "current_user_id", lambda: uid)
+
+
+def test_terminate_hung_helper_handles_sigterm_sigkill_and_fail_closed(tmp_path, monkeypatch):
+    sock = tmp_path / f"{HOST}.sock"
+    pid_file = mac_app.pid_path(sock)
+    monkeypatch.setattr(mac_app, "TERMINATE_TIMEOUT", 0.0)
+    monkeypatch.setattr(mac_app.time, "sleep", lambda _s: None)
+
+    # SIGTERM succeeds immediately (os.kill(pid, 0) raises ProcessLookupError)
+    sock.write_text("", encoding="ascii")
+    pid_file.write_text("5555\n", encoding="ascii")
+    monkeypatch.setattr(mac_app, "verified_helper_pid", lambda _h, _s: 5555)
+    sent: list[tuple[int, int]] = []
+
+    def kill_term(pid, sig):
+        sent.append((pid, sig))
+        if sig == 0:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(os, "kill", kill_term)
+    assert mac_app.terminate_hung_helper(HOST, sock) is True
+    assert sent == [(5555, signal.SIGTERM), (5555, 0)]
+    assert not sock.exists()
+    assert not pid_file.exists()
+
+    # Escalates to SIGKILL after SIGTERM timeout, then confirms exit
+    sock.write_text("", encoding="ascii")
+    pid_file.write_text("5555\n", encoding="ascii")
+    sent.clear()
+    alive = {"dead": False}
+
+    def kill_escalate(pid, sig):
+        sent.append((pid, sig))
+        if sig == signal.SIGKILL:
+            alive["dead"] = True
+        elif sig == 0 and alive["dead"]:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(os, "kill", kill_escalate)
+    assert mac_app.terminate_hung_helper(HOST, sock) is True
+    assert sent == [(5555, signal.SIGTERM), (5555, 0), (5555, signal.SIGKILL), (5555, 0)]
+    assert not sock.exists()
+    assert not pid_file.exists()
+
+    # Refuses SIGKILL and fails closed if re-verification fails before SIGKILL
+    sock.write_text("", encoding="ascii")
+    pid_file.write_text("5555\n", encoding="ascii")
+    verify_results = iter([5555, None])
+    monkeypatch.setattr(mac_app, "verified_helper_pid", lambda _h, _s: next(verify_results))
+    sent.clear()
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    assert mac_app.terminate_hung_helper(HOST, sock) is False
+    assert sent == [(5555, signal.SIGTERM), (5555, 0)]
+    assert sock.exists()
+    assert pid_file.exists()
+
+    # Fails closed if process survives SIGKILL or os.kill raises PermissionError
+    monkeypatch.setattr(mac_app, "verified_helper_pid", lambda _h, _s: 5555)
+    monkeypatch.setattr(os, "kill", lambda _pid, _sig: None)
+    assert mac_app.terminate_hung_helper(HOST, sock) is False
+    monkeypatch.setattr(os, "kill", MagicMock(side_effect=PermissionError))
+    assert mac_app.terminate_hung_helper(HOST, sock) is False
+
+
+@pytest.mark.parametrize("hang_on", [b"S", b"R"])
+def test_restore_recovers_verified_hung_helper_on_deadline(helper, short_dir, monkeypatch, hang_on):
+    helper.active = True
+    sock = short_dir / f"{HOST}.sock"
+    pid_file = mac_app.pid_path(sock)
+    sock.write_text("", encoding="ascii")
+    pid_file.write_text("5555\n", encoding="ascii")
+    original_send = helper.send
+
+    def hang_send(data):
+        if data[-1:] == hang_on:
+            helper.command.append(data[-1:])
+            raise TimeoutError
+        original_send(data)
+
+    helper.send = hang_send
+    terminated: list[tuple[int, Path]] = []
+
+    def fake_terminate(host_pid, path):
+        terminated.append((host_pid, path))
+        helper.active = False
+        path.unlink(missing_ok=True)
+        mac_app.pid_path(path).unlink(missing_ok=True)
+        return True
+
+    monkeypatch.setattr(mac_app, "terminate_hung_helper", fake_terminate)
+    result = route("restore")
+    assert result["silent"] is False
+    assert result["outcome"] == "applied"
+    assert terminated == [(HOST, sock)]
+    assert not sock.exists()
+    assert not pid_file.exists()

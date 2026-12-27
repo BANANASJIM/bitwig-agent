@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
+import shutil
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -55,8 +58,45 @@ async def require_ready(bridge: Any, timeout_ms: int, action: str = "capture") -
     return status
 
 
+_LINK_UNSUPPORTED = frozenset(
+    code
+    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK", "EINVAL")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _copy_exclusive(staged: Path, path: Path) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
+    try:
+        with os.fdopen(fd, "wb") as dst, staged.open("rb") as src:
+            shutil.copyfileobj(src, dst)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def place_file(staged: Path, path: Path, overwrite: bool) -> None:
+    """Move a staged file to path: replacing it with overwrite, else only if nothing appeared there meanwhile."""
+    if overwrite:
+        staged.replace(path)
+        return
+    try:
+        try:
+            os.link(staged, path)
+        except OSError as exc:
+            if exc.errno not in _LINK_UNSUPPORTED:
+                raise
+            _copy_exclusive(staged, path)
+    except FileExistsError as exc:
+        raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it") from exc
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def check_capture_target(path: str, overwrite: bool) -> None:
-    if os.path.exists(path) and not overwrite:
+    if os.path.isdir(path):
+        raise bridge_error("invalid_params", f"{path} is a directory")
+    if os.path.lexists(path) and not overwrite:
         raise bridge_error("target_exists", f"{path} exists; pass overwrite:true to replace it")
     if not os.path.isdir(os.path.dirname(path)):
         raise bridge_error("invalid_params", f"Directory does not exist: {os.path.dirname(path)}")
@@ -78,9 +118,6 @@ def publish_capture(src: str, args: dict[str, Any], stats: dict[str, Any], *, ra
     ):
         raise bridge_error("readback_mismatch", f"The {label} file is short or its format changed.")
     try:
-        if args.get("overwrite"):
-            os.replace(src, args["outPath"])
-        else:
-            os.link(src, args["outPath"])
+        place_file(Path(src), Path(args["outPath"]), bool(args.get("overwrite")))
     except OSError as exc:
         raise bridge_error("job_failed", f"Cannot publish the capture: {exc}") from exc

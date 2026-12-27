@@ -1,6 +1,7 @@
 """audio.* against synthetic WAVs and a fake PipeWire (no real subprocess, no Bitwig)."""
 
 import asyncio
+import errno
 import io
 import math
 import os
@@ -995,6 +996,7 @@ def test_capture_stops_on_a_write_that_did_not_succeed(tmp_path, monkeypatch, pw
     with pytest.raises(HostChanged) as e:
         asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert e.value.result["outcome"] == "not_applied"
+    assert e.value.result["transportStopped"] is True
     assert "transport.set ended" in e.value.result["message"]
     assert [p for m, p in bridge.calls if m == "transport.set"] == [{"playing": False}, {"position": 0}]
 
@@ -1403,6 +1405,12 @@ def test_capture_publish_and_prepare_os_errors(tmp_path, monkeypatch, pw):
     out_dir.mkdir()
     bridge, _spawned, params, timeout = capture(out_dir, monkeypatch, fromStart=False)
     monkeypatch.setattr(os, "link", lambda *_args: (_ for _ in ()).throw(FileExistsError("exists")))
+    with pytest.raises(BridgeError, match="exists") as exc:
+        asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert exc.value.error["reason"] == "target_exists"
+    assert list(out_dir.iterdir()) == []
+
+    monkeypatch.setattr(os, "link", lambda *_args: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")))
     with pytest.raises(BridgeError, match="publish") as exc:
         asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert exc.value.error["reason"] == "job_failed"
@@ -1416,3 +1424,69 @@ def test_capture_publish_and_prepare_os_errors(tmp_path, monkeypatch, pw):
     with pytest.raises(BridgeError, match="prepare") as exc:
         asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert exc.value.error["reason"] == "job_failed"
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EINVAL])
+def test_capture_publish_falls_back_to_exclusive_copy_without_hardlinks(tmp_path, monkeypatch, pw, code):
+    route("silent")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    def no_hardlinks(src, dst):
+        raise OSError(code, "hard links unsupported", src, None, dst)
+
+    monkeypatch.setattr(os, "link", no_hardlinks)
+    bridge, _spawned, params, timeout = capture(out_dir, monkeypatch, fromStart=False)
+    result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert result["outcome"] == "applied"
+    out_path = Path(result["path"])
+    assert out_path.is_file()
+    assert list(out_dir.iterdir()) == [out_path]
+
+
+def test_capture_publish_fallback_refuses_target_created_during_recording(tmp_path, monkeypatch, pw):
+    route("silent")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    target = out_dir / "out.wav"
+
+    def no_hardlinks_with_race(src, dst):
+        target.write_bytes(b"appeared-meanwhile")
+        raise OSError(errno.ENOTSUP, "Operation not supported", src, None, dst)
+
+    monkeypatch.setattr(os, "link", no_hardlinks_with_race)
+    bridge, _spawned, params, timeout = capture(out_dir, monkeypatch, fromStart=False)
+    with pytest.raises(BridgeError) as exc:
+        asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert exc.value.error["reason"] == "target_exists"
+    assert target.read_bytes() == b"appeared-meanwhile"
+
+
+def test_check_capture_target_rejects_directories_and_dangling_symlinks_before_writes(tmp_path, monkeypatch, pw):
+    route("silent")
+    dir_target = tmp_path / "folder.wav"
+    dir_target.mkdir()
+    for overwrite in (False, True):
+        bridge, spawned, params, timeout = capture(tmp_path, monkeypatch, outPath=str(dir_target), overwrite=overwrite)
+        with pytest.raises(BridgeError, match="directory") as exc:
+            asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+        assert exc.value.error["reason"] == "invalid_params"
+        assert not bridge.calls
+        assert not spawned
+
+    dangling = tmp_path / "dangling.wav"
+    dangling.symlink_to(tmp_path / "missing-target.wav")
+    bridge, spawned, params, timeout = capture(tmp_path, monkeypatch, outPath=str(dangling), overwrite=False)
+    with pytest.raises(BridgeError) as exc:
+        asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert exc.value.error["reason"] == "target_exists"
+    assert not bridge.calls
+    assert not spawned
+
+    bridge, _spawned, params, timeout = capture(
+        tmp_path, monkeypatch, outPath=str(dangling), overwrite=True, fromStart=False
+    )
+    result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert result["outcome"] == "applied"
+    assert dangling.is_file()
+    assert not dangling.is_symlink()
