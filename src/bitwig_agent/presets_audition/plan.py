@@ -137,7 +137,12 @@ def item_plan(line: Timeline, pads: list[int], origin: float = 0.0) -> ItemPlan:
     return ItemPlan(
         notes=[*line.phrase_notes, *scan_notes],
         windows=[
-            {"key": n["pitch"], "start": origin + n["beat"], "end": origin + n["beat"] + scan.stride}
+            {
+                "key": n["pitch"],
+                "start": origin + n["beat"],
+                "note_end": origin + n["beat"] + scan.duration,
+                "end": origin + n["beat"] + scan.stride,
+            }
             for n in scan_notes
         ]
         if scan

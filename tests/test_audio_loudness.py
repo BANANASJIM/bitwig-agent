@@ -277,3 +277,55 @@ def test_sub_100ms_audio_returns_null_loudness_and_keeps_peaks(tmp_path):
     assert out["gating"]["blocks"] == 0
     assert out["samplePeakDbfs"] == pytest.approx(-6.0, abs=0.05)
     assert out["truePeakDbtp"] == pytest.approx(-6.0, abs=0.1)
+
+
+def test_true_peak_overs_keeps_exceedances_at_both_file_edges(tmp_path):
+    x = np.zeros(2 * RATE)
+    x[2] = 0.95
+    x[RATE] = 0.99
+    x[-3] = 0.96
+    write_float_wav(tmp_path / "edges.wav", [x.tolist(), np.zeros(2 * RATE).tolist()])
+    out = analyze(tmp_path / "edges.wav")
+    overs = out["truePeakOvers"]
+    assert len(overs) == 3
+    assert overs[0]["t"] == pytest.approx(0.0, abs=0.001)
+    assert overs[1]["t"] == pytest.approx(1.0, abs=0.002)
+    assert overs[2]["t"] == pytest.approx(2.0, abs=0.001)
+    assert all(row["truePeakDbtp"] > -1.0 for row in overs)
+
+    short = np.zeros(15)
+    short[0] = 0.95
+    short[14] = 0.98
+    short_overs = loudness.analyze([short], 100)["truePeakOvers"]
+    assert [row["t"] for row in short_overs] == [0.0, 0.14]
+
+
+def test_true_peak_overs_chunks_sample_exceedances_without_losing_edge_or_interior_peaks(monkeypatch):
+    x = np.zeros(5000)
+    x[2] = 0.95
+    x[999] = 0.92
+    x[1000] = 0.96
+    x[2500:2504] = (0.0, 0.78, 0.78, 0.0)
+    x[4997] = 0.97
+    unchunked = loudness.analyze([x], 10000)
+
+    monkeypatch.setattr(loudness, "TP_CHUNK", 1000)
+    batch_sizes: list[int] = []
+    real_record = loudness._record_over_bins
+
+    def spy_record(bins, abs_pos, vals, hop, up_rate):
+        batch_sizes.append(len(abs_pos))
+        real_record(bins, abs_pos, vals, hop, up_rate)
+
+    monkeypatch.setattr(loudness, "_record_over_bins", spy_record)
+
+    loudness._true_peak_profile(np.full(5000, 0.95), RATE)
+    assert batch_sizes
+    assert max(batch_sizes[:5]) <= loudness.TP_CHUNK
+
+    chunked = loudness.analyze([x], 10000)
+    assert chunked == unchunked
+    overs = chunked["truePeakOvers"]
+    assert [row["t"] for row in overs] == pytest.approx([0.0, 0.1, 0.25, 0.5], abs=0.002)
+    assert overs[2]["truePeakDbtp"] > loudness.db(0.78)
+    assert overs[3]["truePeakDbtp"] == pytest.approx(loudness.db(0.97), abs=0.05)

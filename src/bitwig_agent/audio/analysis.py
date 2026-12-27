@@ -60,10 +60,13 @@ def _peak(x: Signal) -> float:
     return float(np.max(np.abs(x))) if len(x) else 0.0
 
 
-def _envelope(x: Signal, hop: int) -> Signal:
-    """Peak of |x| over each full hop."""
-    count = len(x) // hop
-    return np.abs(x[: count * hop]).reshape(count, hop).max(axis=1)
+def _envelope(x: Signal, hop: int, *, include_tail: bool = False) -> Signal:
+    """Peak of |x| over each hop, optionally including a trailing partial hop."""
+    count, rem = divmod(len(x), hop)
+    full = np.abs(x[: count * hop]).reshape(count, hop).max(axis=1) if count else np.empty(0, dtype=np.float64)
+    if include_tail and rem:
+        return np.concatenate((full, [_peak(x[count * hop :])]))
+    return full
 
 
 def window_bounds(frames: int, rate: int, seconds: float) -> list[tuple[int, int]]:
@@ -79,13 +82,15 @@ def level(x: Signal, rate: int, window_seconds: float) -> dict[str, Any]:
     peak = _peak(x)
     rms = _rms(x)
     rows: list[dict[str, Any]] = []
+    quiet = 0
     for i, end in window_bounds(len(x), rate, window_seconds):
         seg = x[i:end]
         r = _rms(seg)
+        if r < QUIET_RMS:
+            quiet += 1
         rows.append(
             {"t": round(i / rate, 3), "peak": round(_peak(seg), 4), "rms": round(r, 4), "rmsDb": loudness.db(r)}
         )
-    quiet = sum(1 for r in rows if r["rms"] < QUIET_RMS)
     return {
         "peak": round(peak, 4),
         "peakDb": loudness.db(peak),
@@ -98,18 +103,40 @@ def level(x: Signal, rate: int, window_seconds: float) -> dict[str, Any]:
     }
 
 
+def _skip_sample(skip: float, rate: int) -> int:
+    if skip <= 0:
+        return 0
+    sample = int(skip * rate)
+    if sample / rate < skip - 1e-12:
+        sample += 1
+    return sample
+
+
+def _onset_time(sample: int, rate: int, skip: float) -> float:
+    t = round(sample / rate, 4)
+    if t < skip:
+        t = round(math.ceil(skip * 10000 - 1e-9) / 10000, 4)
+    return t
+
+
 def onsets(x: Signal, rate: int, threshold: float, skip: float) -> tuple[list[float], dict[str, Any]]:
     """Rising crossings of threshold*max of a 5 ms peak envelope; times are seconds from file start."""
     hop = max(1, int(HOP_SECONDS * rate))
-    first = int(skip * rate) // hop
-    env = _envelope(x, hop)
-    top = float(np.max(env[first:])) if len(env) > first else 0.0
+    first_sample = _skip_sample(skip, rate)
+    body = x[first_sample:]
+    env = _envelope(body, hop, include_tail=True)
+    top = float(np.max(env)) if len(env) else 0.0
     if top < SILENT_PEAK:
         return [], {"silent": True, "peak": round(top, 4)}
     limit = threshold * top
-    start = max(first, 1)
-    rising = np.flatnonzero((env[start:] > limit) & (env[start - 1 : -1] <= limit)) + start
-    return [round(int(i) * hop / rate, 4) for i in rising], {"silent": False, "peak": round(top, 4)}
+    if first_sample == 0:
+        rising = np.flatnonzero((env[1:] > limit) & (env[:-1] <= limit)) + 1
+    else:
+        prev_peak = _peak(x[max(0, first_sample - hop) : first_sample])
+        prev = np.concatenate(([prev_peak], env[:-1]))
+        rising = np.flatnonzero((env > limit) & (prev <= limit))
+    times = [_onset_time(first_sample + int(i) * hop, rate, skip) for i in rising]
+    return times, {"silent": False, "peak": round(top, 4)}
 
 
 def _spectra(x: Signal, starts: Any, size: int) -> NDArray[np.complex128]:
@@ -175,7 +202,7 @@ def flux_onsets(x: Signal, rate: int, threshold: float, skip: float) -> tuple[li
     """Peaks of the spectral flux: a new note over a long decaying tail still adds new energy per bin, which an
     amplitude envelope cannot see. A peak is the largest value within 30 ms that beats its 1 s neighbourhood median by
     threshold*max(flux) and sits MIN_SEPARATION after the previous one; its time is refined to the steepest envelope rise."""
-    top_peak = _peak(x[int(skip * rate) :])
+    top_peak = _peak(x[_skip_sample(skip, rate) :])
     info = {"silent": top_peak < SILENT_PEAK, "peak": round(top_peak, 4), "method": "flux"}
     if info["silent"]:
         return [], info
@@ -194,10 +221,11 @@ def flux_onsets(x: Signal, rate: int, threshold: float, skip: float) -> tuple[li
         lo = int(max(0.0, i * hop_s - 0.01) * rate)
         env = _envelope(x[lo : lo + int((FLUX_SIZE / FLUX_RATE + 0.02) * rate)], env_hop)
         rise = int(np.argmax(np.diff(env))) + 1 if len(env) > 1 else 0
-        t = (lo + rise * env_hop) / rate
+        sample = lo + rise * env_hop
+        t = sample / rate
         if t < skip or (found and t - found[-1] < MIN_SEPARATION):
             continue
-        found.append(round(t, 4))
+        found.append(_onset_time(sample, rate, skip))
     return found, info
 
 
@@ -335,25 +363,33 @@ def _pitch_class_map(n: int, rate: float) -> tuple[int, NDArray[np.intp]]:
 
 
 def _chroma(x: Signal, rate: int) -> Signal:
-    """Pitch-class power of one window: anti-alias and decimate to ~CHROMA_RATE, one Hann FFT over the whole window
-    (resolution 1/window seconds, enough to separate semitones at 50 Hz), fold every bin's power in CHROMA_LOW..CHROMA_HIGH.
-    All zero when that power is below CHROMA_FLOOR of the window's total mean square, all frequencies included."""
+    """Pitch-class power of one window: anti-alias and decimate to ~CHROMA_RATE, Hann FFT(s) over the span
+    (resolution 1/block seconds, enough to separate semitones at 50 Hz), fold every bin's power in CHROMA_LOW..CHROMA_HIGH.
+    All zero when the duration-weighted in-range power is below CHROMA_FLOOR of the span's total mean square."""
     factor = max(1, rate // CHROMA_RATE)
     y = resample_poly(x, 1, factor, window=_chroma_lowpass(rate)) if factor > 1 else x
+    total = len(y)
+    if total < CHROMA_MIN_SAMPLES:
+        return np.zeros(12)
     yrate = rate / factor
+    blocks = math.ceil(total / CHROMA_MAX_SAMPLES)
     out = np.zeros(12)
-    in_range = 0.0
-    for begin in range(0, len(y) - CHROMA_MIN_SAMPLES + 1, CHROMA_MAX_SAMPLES):
-        seg = y[begin : begin + CHROMA_MAX_SAMPLES]
+    in_range_energy = 0.0
+    for idx in range(blocks):
+        begin = idx * total // blocks
+        end = (idx + 1) * total // blocks
+        seg = y[begin:end]
         n = len(seg)
         size = 1 << (n - 1).bit_length()
         w = get_window("hann", n)
         spectrum = np.fft.rfft((seg - seg.mean()) * w, size)
         lo, classes = _pitch_class_map(size, yrate)
         power = np.abs(spectrum[lo : lo + len(classes)]) ** 2
-        out += np.bincount(classes, weights=power, minlength=12)
-        in_range += 2 * power.sum() / (size * float(np.sum(w * w)))  # Parseval: one-sided bin power -> mean square
-    if in_range < CHROMA_FLOOR * float(np.mean(x * x)):
+        norm = 2.0 / (size * float(np.sum(w * w)))
+        block_chroma = np.bincount(classes, weights=power, minlength=12) * norm
+        out += block_chroma * n
+        in_range_energy += float(block_chroma.sum()) * n
+    if in_range_energy / total < CHROMA_FLOOR * float(np.mean(x * x)):
         out[:] = 0.0
     return out
 
@@ -413,26 +449,39 @@ def spectral_peaks(power: ArrayLike, rate: int) -> list[dict[str, Any]]:
     return out
 
 
+def _band_bins(band_edges: BandEdges, rate: int) -> tuple[list[tuple[str, int, int]], dict[str, list[float | None]]]:
+    nyquist = rate / 2
+    seen: set[str] = set()
+    edges: list[tuple[str, int, int]] = []
+    edges_hz: dict[str, list[float | None]] = {}
+    for n, lo, hi in band_edges:
+        if n in seen:
+            raise WavError(f"duplicate frequency band: {n}")
+        seen.add(n)
+        if lo < nyquist:
+            edges.append(
+                (
+                    n,
+                    math.ceil(lo * FFT_SIZE / rate),
+                    min(FFT_SIZE // 2 + 1, math.ceil(hi * FFT_SIZE / rate) if hi != math.inf else FFT_SIZE // 2 + 1),
+                )
+            )
+            edges_hz[n] = [lo, None if hi == math.inf else hi]
+    return edges, edges_hz
+
+
 def bands(  # noqa: PLR0913, PLR0917 - the band edges are one more input of a signature that already took five
     x: Signal, rate: int, window_seconds: float, key: str | None, shift: float, band_edges: BandEdges = BAND_EDGES
 ) -> dict[str, Any]:
     """window_seconds holds at least FFT_SIZE samples. Per-window band energy relative to the window's total power (dB), spectral centroid and RMS; optional in-key chroma."""
-    nyquist = rate / 2
-    edges = [
-        (
-            n,
-            math.ceil(lo * FFT_SIZE / rate),
-            min(FFT_SIZE // 2 + 1, math.ceil(hi * FFT_SIZE / rate) if hi != math.inf else FFT_SIZE // 2 + 1),
-        )
-        for n, lo, hi in band_edges
-        if lo < nyquist
-    ]
+    edges, edges_hz = _band_bins(band_edges, rate)
     scale: set[int] | None = None
     if key:
         tonic, mode = parse_key(key)
         scale = {(tonic + i) % 12 for i in MODES[mode]}
     freqs = np.arange(FFT_SIZE // 2 + 1) * rate / FFT_SIZE
-    rows, all_chroma = [], np.zeros(12)
+    rows: list[dict[str, Any]] = []
+    full_chroma: Signal | None = None
     all_power = np.zeros(FFT_SIZE // 2 + 1)
     for begin, end in window_bounds(len(x), rate, window_seconds):
         if end - begin < FFT_SIZE:
@@ -449,24 +498,26 @@ def bands(  # noqa: PLR0913, PLR0917 - the band edges are one more input of a si
             row["bandsDb"], row["centroidHz"] = {n: None for n, _, _ in edges}, None
         if scale is not None:
             chroma = _chroma(x[begin:end], rate)
-            all_chroma += chroma
+            if begin == 0 and end == len(x):
+                full_chroma = chroma
             row["chroma"] = _chroma_report(chroma, scale)
         rows.append(row)
     out: dict[str, Any] = {
         "windowSeconds": round(window_seconds, 3),
         "windows": rows,
-        "bandEdgesHz": {n: [lo, None if hi == math.inf else hi] for n, lo, hi in band_edges if lo < nyquist},
+        "bandEdgesHz": edges_hz,
         "peaks": spectral_peaks(all_power, rate),
         "peakResolutionHz": round(rate / FFT_SIZE, 1),
         "note": f"each window samples up to {FRAMES_PER_WINDOW} Hann frames of {FFT_SIZE} samples; bandsDb are relative to the window's total power; "
         "peaks = strongest spectral maxima of the whole analyzed range (dB re the strongest), the way to pitch steady or noisy sources",
     }
     if scale is not None:
+        overall_chroma = full_chroma if full_chroma is not None else _chroma(x, rate)
         out["key"] = key
         out["chroma"] = {
-            **_chroma_report(all_chroma, scale),
+            **_chroma_report(overall_chroma, scale),
             "rangeHz": [CHROMA_LOW, CHROMA_HIGH],
-            "note": "power of every FFT bin in the range folded to pitch classes (one long Hann FFT per window on audio low-passed and decimated to ~4 kHz); "
+            "note": "power of every FFT bin in the range folded to pitch classes (one long Hann FFT per window and over the whole span on audio low-passed and decimated to ~4 kHz); "
             "empty when that power is 60 dB or more below the window's total power (all frequencies); drums, noise and inharmonic partials pollute it, so use it on pitched stems",
         }
     return out
@@ -559,13 +610,26 @@ def _beat_windows(out: dict[str, Any], clip: Clip, seconds: float) -> None:
         row["beat"] = round(clip.beat(start + i * seconds), 3)
 
 
-def _compare(out: dict[str, Any], reference: tuple[int, Signal], path: str, window_seconds: float) -> None:
+def _covers_window(target_bound: tuple[int, int], rate: int, ref_bound: tuple[int, int], ref_rate: int) -> bool:
+    t_begin, t_end = target_bound
+    r_begin, r_end = ref_bound
+    if rate == ref_rate:
+        return r_begin == t_begin and r_end >= t_end
+    tol = 1.0 / min(rate, ref_rate)
+    return abs(r_begin / ref_rate - t_begin / rate) <= tol and r_end / ref_rate >= t_end / rate - tol
+
+
+def _compare(out: dict[str, Any], clip: Clip, path: str, window_seconds: float) -> None:
     """Per-window RMS difference against the same span of a reference file, in dB."""
-    rate, ref = reference
-    other = level(ref, rate, window_seconds)["windows"]
+    assert clip.reference is not None
+    ref_rate, ref = clip.reference
+    target_bounds = window_bounds(len(clip.body), clip.rate, window_seconds)
+    ref_bounds = window_bounds(len(ref), ref_rate, window_seconds)
+    other = level(ref, ref_rate, window_seconds)["windows"]
     deltas = []
-    for i, row in enumerate(out["windows"]):
-        row["referenceRmsDb"] = other[i]["rmsDb"] if i < len(other) else None
+    for i, (row, t_bound) in enumerate(zip(out["windows"], target_bounds, strict=True)):
+        covered = i < len(ref_bounds) and _covers_window(t_bound, clip.rate, ref_bounds[i], ref_rate)
+        row["referenceRmsDb"] = other[i]["rmsDb"] if covered else None
         both = row["rmsDb"] is not None and row["referenceRmsDb"] is not None
         row["deltaDb"] = round(row["rmsDb"] - row["referenceRmsDb"], 2) if both else None
         if both:
@@ -585,7 +649,7 @@ def level_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     for row in out["windows"]:
         row["t"] = round(row["t"] + clip.start / rate, 3)
     if clip.reference is not None:
-        _compare(out, clip.reference, args["reference"], seconds)
+        _compare(out, clip, args["reference"], seconds)
     if "windowBeats" in args:
         _beat_windows(out, clip, seconds)
     return out
@@ -681,7 +745,7 @@ def _bar_bounds(clip: Clip, beats_per_bar: float) -> list[tuple[Bar, int, int]]:
 def bands_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     body, rate = clip.body, clip.rate
     seconds = max(_window_seconds(args, 8.0), len(body) / rate / MAX_WINDOWS, FFT_SIZE / rate)
-    edges = tuple((bandsplit.band_name(lo, hi), lo, hi) for lo, hi in args["bands"]) if "bands" in args else BAND_EDGES
+    edges = bandsplit.named_bands(args["bands"]) if "bands" in args else BAND_EDGES
     out = bands(body, rate, seconds, args.get("key"), clip.start / rate, edges)
     if "windowBeats" in args:
         _beat_windows(out, clip, seconds)
@@ -821,6 +885,7 @@ def capture_levels(path: str, *, allow_streamed: bool = False) -> dict[str, Any]
                 "rms": round(rms, 4),
                 "rmsDb": loudness.db(rms),
                 "clipping": peak >= CLIP_LEVEL,
+                "silent": peak < SILENT_PEAK,
             }
     except (OSError, sf.SoundFileError) as exc:
         raise WavError("Cannot decode the recorded WAV.") from exc

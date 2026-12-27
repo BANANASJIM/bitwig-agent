@@ -420,6 +420,7 @@ def test_multi_block_capture_readback_matches_left_channel_level(tmp_path):
     stats = analysis.capture_levels(str(path))
     expected = analysis.analyze({"path": str(path), "mode": "level", "windowSeconds": 60, "channel": "left"})
     assert not stats.pop("allZero")
+    assert not stats.pop("silent")
     assert {key: expected[key] for key in stats} == stats
 
 
@@ -988,3 +989,100 @@ def test_restore_reports_unknown_when_signaled_helper_exit_is_unconfirmed(helper
     assert changed.value.result["outcome"] == "unknown"
     assert changed.value.result["reason"] == "deadline"
     assert "audio.route" in changed.value.result["next"]
+
+
+def test_check_target_rejects_aba_project_switch_across_preparation_time():
+    before = {"instance": {"pid": HOST}, "projectName": "Project A", "projectChangedMsAgo": 4000}
+    # Same project unchanged after 12s preparation: projectChangedMsAgo grows by ~12000 ms.
+    coreaudio.check_target(
+        before,
+        {**before, "projectChangedMsAgo": 16000},
+        before_at=100.0,
+        after_at=112.0,
+    )
+    coreaudio.check_target(
+        before,
+        {**before, "projectChangedMsAgo": 15800},
+        before_at=100.0,
+        after_at=112.0,
+    )
+    # A -> B -> A during 12s preparation (last switch 8s ago): 8000 >= 4000, but origin shifted by 8s.
+    with pytest.raises(BridgeError, match="project changed") as exc:
+        coreaudio.check_target(
+            before,
+            {**before, "projectChangedMsAgo": 8000},
+            before_at=100.0,
+            after_at=112.0,
+        )
+    assert exc.value.error["reason"] == "not_ready"
+
+
+def test_prepare_rejects_aba_project_switch_during_long_tap_setup(helper, tmp_path, monkeypatch):
+    class SwitchingMac(Mac):
+        project_name = "Project A"
+        changed_ms_ago = 4000
+
+        async def call(self, method, params, timeout_ms=5000):
+            result = await super().call(method, params, timeout_ms)
+            if method == "status":
+                result["projectName"] = self.project_name
+                result["projectChangedMsAgo"] = self.changed_ms_ago
+            return result
+
+    clock = [100.0]
+    monkeypatch.setattr(coreaudio.time, "monotonic", lambda: clock[0])
+    helper.active = True
+    host = SwitchingMac()
+    original_send = helper.send
+
+    def aba_during_prepare(data):
+        original_send(data)
+        if data.startswith(b"P"):
+            clock[0] += 12.0
+            host.changed_ms_ago = 8000  # A -> B -> A; last switch 8s ago
+
+    helper.send = aba_during_prepare
+    with pytest.raises(BridgeError, match="project changed") as exc:
+        take(tmp_path, host)
+    assert exc.value.error["reason"] == "not_ready"
+    assert b"G" not in helper.command
+
+    # Positive control: same 12s elapsed with no project switch (4000 + 12000 = 16000) succeeds.
+    host.changed_ms_ago = 4000
+    clock[0] = 200.0
+
+    def steady_during_prepare(data):
+        original_send(data)
+        if data.startswith(b"P"):
+            clock[0] += 12.0
+            host.changed_ms_ago = 16000
+
+    helper.send = steady_during_prepare
+    out = take(tmp_path, host, fromStart=False)
+    assert out["outcome"] == "applied"
+
+
+def test_silence_threshold_uses_unrounded_peak_not_rounded_display(helper, tmp_path, monkeypatch):
+    analysis = offline.load_analysis()
+    helper.active = True
+    original = sf.write
+
+    def write_level(amp: float):
+        def _write(path, data, *args, **kwargs):
+            original(path, np.full_like(data, amp), *args, **kwargs)
+
+        return _write
+
+    # 0.00999 rounds to 0.01 (4dp) but is strictly below SILENT_PEAK (0.01).
+    monkeypatch.setattr(sf, "write", write_level(0.00999))
+    below = take(tmp_path, fromStart=False, overwrite=True)
+    assert below["peak"] == 0.01
+    assert below["silent"] is True
+    assert analysis.capture_levels(str(tmp_path / "take.wav"))["silent"] is True
+
+    # 0.01001 rounds to 0.01 (4dp) and is above SILENT_PEAK (0.01).
+    monkeypatch.setattr(sf, "write", write_level(0.01001))
+    above = take(tmp_path, fromStart=False, overwrite=True)
+    assert above["peak"] == 0.01
+    assert above["silent"] is False
+    assert analysis.capture_levels(str(tmp_path / "take.wav"))["silent"] is False

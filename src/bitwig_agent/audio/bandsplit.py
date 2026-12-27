@@ -31,8 +31,29 @@ class Band:
     clamped: bool
 
 
+def _format_hz(value: float) -> str:
+    if value == 0:
+        return "0"
+    if math.isfinite(value) and float(value).is_integer():
+        return str(int(value))
+    return repr(float(value))
+
+
 def band_name(lo: float, hi: float) -> str:
-    return f"{lo:g}-{hi:g}"
+    return f"{_format_hz(lo)}-{_format_hz(hi)}"
+
+
+def named_bands(bands: Sequence[Sequence[float]]) -> tuple[tuple[str, float, float], ...]:
+    """Name each [lo, hi] band uniquely with round-trip-safe formatting; reject duplicate band keys."""
+    seen: set[str] = set()
+    out: list[tuple[str, float, float]] = []
+    for lo, hi in bands:
+        name = band_name(lo, hi)
+        if name in seen:
+            raise WavError(f"duplicate frequency band: {name}")
+        seen.add(name)
+        out.append((name, lo, hi))
+    return tuple(out)
 
 
 def fit(bands: Sequence[Sequence[float]] | None, rate: int) -> tuple[list[Band], list[str]]:
@@ -40,8 +61,7 @@ def fit(bands: Sequence[Sequence[float]] | None, rate: int) -> tuple[list[Band],
     top = rate / 2 * TOP_FRACTION
     fitted: list[Band] = []
     skipped: list[str] = []
-    for lo, hi in bands or DEFAULT_BANDS:
-        name = band_name(lo, hi)
+    for name, lo, hi in named_bands(bands or DEFAULT_BANDS):
         if lo >= top:
             skipped.append(name)
         else:
