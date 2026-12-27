@@ -446,3 +446,104 @@ def test_duplicate_output_appearing_after_rewire_still_blocks_capture_and_restor
     assert error.value.result["restored"]
     assert host.conns == host.original
     assert host.wires_during_capture is None
+
+
+def test_capture_skips_restore_after_pre_dispatch_stale_refusal(rig):
+    host, _ = rig
+    read = grid_probe.host_call(host, TARGET, 5000)
+    write = grid_probe.host_call(host, TARGET, 5000)
+    rows, cables = asyncio.run(grid_probe.read_graph(read))
+    names, _, duplicates = grid_probe.module_names(rows)
+    source = grid_probe._source_row(rows, names, duplicates, "P: osc", "OUT")
+    _, original, probing = grid_probe._plan_rewire(rows, cables, source, "OUT")
+    rewire = grid_probe._Rewire(read, write, names, original, probing)
+
+    independent = {(host.out1, "IN"): (host.osc, "OUT")}
+    host.conns = dict(independent)
+    capture = AsyncMock(return_value={"outcome": "applied"})
+
+    with pytest.raises(BridgeError) as refused:
+        asyncio.run(grid_probe._capture(rewire, capture))
+
+    assert refused.value.error["reason"] == "target_changed"
+    assert host.conns == independent
+    assert len(host.sets()) == 1
+    assert capture.await_count == 0
+
+
+@pytest.mark.parametrize("was_playing", [False, True])
+def test_probe_preserves_independent_cable_edit_on_stale_listen_refusal(rig, was_playing):
+    host, _ = rig
+    host.transport["playing"] = was_playing
+    independent = {(host.out1, "IN"): (host.osc, "OUT")}
+    original_set = host.h_connections_set
+
+    def user_edits_before_write(params):
+        host.conns = dict(independent)
+        return original_set(params)
+
+    host.h_connections_set = user_edits_before_write
+    if was_playing:
+        with pytest.raises(HostChanged) as changed:
+            probe(host)
+        assert (changed.value.result["outcome"], changed.value.result["reason"]) == ("not_applied", "target_changed")
+        assert changed.value.result["transportStopped"] is True
+        assert changed.value.result["cablesChanged"] == 0
+        assert changed.value.result["restored"] is True
+    else:
+        with pytest.raises(BridgeError) as refused:
+            probe(host)
+        assert refused.value.error["reason"] == "target_changed"
+    assert host.conns == independent
+    assert len(host.sets()) == 1
+
+
+def test_probe_skips_restore_on_confirmed_zero_dispatch_not_applied(rig):
+    host, _ = rig
+    independent = {(host.out1, "IN"): (host.osc, "OUT")}
+
+    def zero_dispatch(_params):
+        host.conns = dict(independent)
+        return {"outcome": "not_applied", "reason": "deadline", "mutationDispatched": False, "written": 0}
+
+    host.h_connections_set = zero_dispatch
+    with pytest.raises(HostChanged) as changed:
+        probe(host)
+    assert (changed.value.result["outcome"], changed.value.result["reason"]) == ("not_applied", "deadline")
+    assert host.conns == independent
+    assert len(host.sets()) == 1
+
+
+@pytest.mark.parametrize("uncertain", ["unknown", "cancelled"])
+def test_probe_still_restores_on_uncertain_listen_outcome(rig, uncertain):
+    host, _ = rig
+    original_set = host.h_connections_set
+
+    def uncertain_listen(params):
+        if host.set_calls == 1:
+            original_set({"connections": params["connections"][:1]})
+            if uncertain == "unknown":
+                return unknown_result("deadline", "slow")
+            raise RuntimeError("interrupted mid-write")
+        return original_set(params)
+
+    host.h_connections_set = uncertain_listen
+    if uncertain == "unknown":
+        with pytest.raises(HostChanged) as changed:
+            probe(host)
+        assert (changed.value.result["outcome"], changed.value.result["reason"]) == ("unknown", "deadline")
+    else:
+        with pytest.raises(RuntimeError, match="interrupted mid-write"):
+            probe(host)
+    assert host.conns == host.original
+    assert len(host.sets()) == 2
+
+
+def test_probe_already_wired_skips_connections_set(rig):
+    host, _ = rig
+    host.conns = {(host.out1, "IN"): (host.osc, "OUT")}
+    out = probe(host)
+    assert out["outcome"] == "applied"
+    assert out["cablesChanged"] == 0
+    assert out["restored"] is True
+    assert host.sets() == []

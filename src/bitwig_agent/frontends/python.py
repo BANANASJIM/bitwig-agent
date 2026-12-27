@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import difflib
 import json
 import keyword
@@ -93,7 +94,7 @@ class RunningJob(dict[str, Any]):
     ) -> None:
         super().__init__(mapping)
         self._method = method
-        self._params = dict(params) if params is not None else {}
+        self._params = copy.deepcopy(dict(params)) if params is not None else {}
 
     @property
     def id(self) -> str:
@@ -108,7 +109,7 @@ class RunningJob(dict[str, Any]):
 
     @property
     def params(self) -> dict[str, Any]:
-        return dict(self._params)
+        return copy.deepcopy(self._params)
 
     @property
     def progress(self) -> dict[str, Any] | None:
@@ -252,9 +253,26 @@ class _BatcherBase(_NamespaceOwner):
         self.result: dict[str, Any] | None = None
         self._expect_view_hash = expect_view_hash
         self._timeout_ms = timeout_ms
+        self._entered = False
+        self._consumed = False
         self._root = _Namespace(self._record)
 
+    def _begin(self) -> None:
+        if self._entered or self._consumed:
+            raise RuntimeError("Batcher is single-use and cannot be re-entered; create a new batcher with batcher().")
+        self._entered = True
+
+    def _finish(self, exc_type: type[BaseException] | None) -> dict[str, Any] | None:
+        if self._consumed:
+            raise RuntimeError("Batcher has already been consumed; create a new batcher with batcher().")
+        self._consumed = True
+        if exc_type is not None or not self.calls:
+            return None
+        return self._batch_args()
+
     def _record(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> None:
+        if self._consumed:
+            raise RuntimeError("Batcher has already been consumed; create a new batcher with batcher().")
         self.calls.append({"method": method, "params": _merge_params(params, kwargs)})
 
     def call(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> None:
@@ -279,11 +297,13 @@ class _Batcher(_BatcherBase):
         self._owner = owner
 
     def __enter__(self) -> _Batcher:
+        self._begin()
         return self
 
     def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: Any) -> None:
-        if exc_type is None and self.calls:
-            self.result = self._owner.call("batch", self._batch_args())
+        args = self._finish(exc_type)
+        if args is not None:
+            self.result = self._owner.call("batch", args)
 
 
 class _AsyncBatcher(_BatcherBase):
@@ -298,11 +318,13 @@ class _AsyncBatcher(_BatcherBase):
         self._owner = owner
 
     async def __aenter__(self) -> _AsyncBatcher:
+        self._begin()
         return self
 
     async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: Any) -> None:
-        if exc_type is None and self.calls:
-            self.result = await self._owner.call("batch", self._batch_args())
+        args = self._finish(exc_type)
+        if args is not None:
+            self.result = await self._owner.call("batch", args)
 
 
 class _ClientBase(_NamespaceOwner):
@@ -363,7 +385,11 @@ class _ClientBase(_NamespaceOwner):
         envelope = wrap(raw)
         if not isinstance(envelope, Running):
             return _unwrap(envelope, method=origin_method, params=origin_params)
-        resolved_method = jobs.resume_method(raw, origin_method) or origin_method
+        resolved_method = (
+            "batch"
+            if jobs.running_batch_index(raw) is not None
+            else (jobs.resume_method(raw, origin_method) or origin_method)
+        )
         client = self._get_client()
         settled = await follow_running(
             envelope,

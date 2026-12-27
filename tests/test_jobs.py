@@ -86,7 +86,7 @@ async def test_jobs_get_returns_the_handle_again_when_its_own_wait_runs_out(cloc
     assert isinstance(envelope, Running)
     assert not envelope.failed
     assert envelope.result == handle()
-    assert len(client.calls) == 4
+    assert len(client.calls) == 3
     assert clock[0] == 2.5
 
 
@@ -347,7 +347,53 @@ async def test_jobs_poll_clamps_rpc_timeout_to_remaining_budget(clock):
     client = Client(handle())
     envelope = await call("jobs.get", {"id": "render:1", "timeoutMs": 2500}, client)
     assert isinstance(envelope, Running)
-    assert [timeout_ms for _, _, timeout_ms in client.calls] == [2500, 1500, 500, 100]
+    assert [timeout_ms for _, _, timeout_ms in client.calls] == [2500, 1500, 500]
+
+    clock[0] = 0.0
+    sub_min = Client(handle())
+    envelope2 = await call("jobs.get", {"id": "render:1", "timeoutMs": 2050}, sub_min)
+    assert isinstance(envelope2, Running)
+    assert [timeout_ms for _, _, timeout_ms in sub_min.calls] == [2050, 1049, 100]
+    assert clock[0] == pytest.approx(2.05)
+
+
+@pytest.mark.anyio
+async def test_jobs_poll_does_not_issue_extra_request_after_deadline(monkeypatch):
+    now = [0.0]
+
+    async def exact_sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(jobs, "clock", lambda: now[0])
+    monkeypatch.setattr(jobs, "sleep", exact_sleep)
+
+    client = Client(handle("rendering"), handle("rendering"), handle("verifying"), bridge_error("deadline", "too late"))
+    envelope = await call("jobs.get", {"id": "render:1", "timeoutMs": 2500}, client)
+    assert isinstance(envelope, Running)
+    assert envelope.result == handle("verifying")
+    assert len(client.calls) == 3
+
+    now[0] = 0.0
+
+    async def oversleep(seconds: float) -> None:
+        now[0] += seconds + 0.5
+
+    monkeypatch.setattr(jobs, "sleep", oversleep)
+    overslept = Client(handle("rendering"), bridge_error("deadline", "should not run"))
+    res = await jobs.follow(overslept, handle("rendering"), 1200)
+    assert res == handle("rendering")
+    assert len(overslept.calls) == 1
+
+    now[0] = 0.0
+
+    async def almost_deadline(seconds: float) -> None:
+        now[0] += max(0.0, seconds - 0.0002)
+
+    monkeypatch.setattr(jobs, "sleep", almost_deadline)
+    early = Client(handle("rendering"), bridge_error("deadline", "should not run"))
+    res2 = await jobs.follow(early, handle("rendering"), 500)
+    assert res2 == handle("rendering")
+    assert len(early.calls) == 1
 
 
 @pytest.mark.anyio
@@ -408,3 +454,152 @@ async def test_resume_loop_sleeps_remaining_poll_interval_when_clock_advances_sl
     )
     assert isinstance(expired, Running)
     assert sleeps == []
+
+
+def test_batch_running_helpers_preserve_composed_run_metadata():
+    run_id = "20261222T010203000000Z-deadbeef"
+    audition_running: dict[str, Any] = {
+        "job": {"id": "render:2", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"presets.audition run={run_id} directory=/tmp/my dir",
+    }
+    calls = [
+        WRITE,
+        {"method": "presets.audition", "params": {"directory": "/tmp/my dir", "limit": 5, "items": []}},
+        WRITE,
+    ]
+    reported = batch.report(
+        calls,
+        [
+            Result(APPLIED),
+            Running(audition_running),
+            Result({"outcome": "not_applied", "reason": "not_reached"}),
+        ],
+    )
+    assert reported["runId"] == run_id
+    assert reported["job"] == audition_running["job"]
+    assert jobs.running_batch_index(reported) == 1
+    assert jobs.running_batch_index(audition_running) is None
+    assert jobs.running_batch_index({"entries": [APPLIED]}) is None
+    assert jobs.resume_method(reported) == "presets.audition"
+    assert jobs.resume_method(reported, "batch") == "presets.audition"
+    assert jobs.resume_args("presets.audition", reported) == {"run": run_id, "directory": "/tmp/my dir"}
+    assert jobs.resume_args("presets.audition", reported, {"calls": calls}) == {
+        "run": run_id,
+        "directory": "/tmp/my dir",
+        "limit": 5,
+    }
+    assert jobs.batch_entry_method(reported, 1, {"calls": calls}) == "presets.audition"
+    assert jobs.batch_entry_method(reported, 1) == "presets.audition"
+
+    no_entry_next = {
+        "job": audition_running["job"],
+        "runId": run_id,
+        "next": "Call 1 (presets.audition) stopped: still running",
+        "entries": [{"job": audition_running["job"], "runId": run_id}],
+    }
+    assert jobs.resume_method(no_entry_next) == "presets.audition"
+    assert jobs.batch_entry_method(no_entry_next, 0) == "presets.audition"
+
+    raw_batch = {
+        "job": handle()["job"],
+        "next": "Call 1 (export.audio) stopped: Follow it with jobs.get render:1.",
+        "entries": [handle()],
+    }
+    assert jobs.resume_method(raw_batch) is None
+    assert jobs.batch_entry_method(raw_batch, 0) == "export.audio"
+    bare_job_batch = {"job": {"id": "render:1", "method": "export.audio", "state": "running"}, "entries": [handle()]}
+    assert jobs.batch_entry_method(bare_job_batch, 0) == "export.audio"
+    no_method_batch = {
+        "job": {"id": "j:1", "state": "running"},
+        "entries": [{"job": {"id": "j:1", "state": "running"}}],
+    }
+    assert jobs.batch_entry_method(no_method_batch, 0) == "call"
+
+
+@pytest.mark.anyio
+async def test_follow_running_on_batch_reports_on_step_and_handles_acknowledged_and_error(monkeypatch, clock):
+    run_id = "20261222T010203000000Z-feedface"
+    tree_running: dict[str, Any] = {
+        "job": {"id": "render:9", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/tree",
+    }
+    tree_done: dict[str, Any] = {
+        "outcome": "applied",
+        "verification": "file_readback",
+        "runId": run_id,
+        "nodes": [],
+    }
+    calls = [WRITE, {"method": "project.analyzeTree", "params": {"cacheDir": "/tmp/tree"}}, WRITE]
+    batch_running = batch.report(
+        calls,
+        [Result(APPLIED), Running(tree_running), Result({"outcome": "not_applied", "reason": "not_reached"})],
+    )
+
+    replies = iter([tree_running, tree_done])
+
+    async def fake_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        return next(replies)
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", fake_tree)
+    steps: list[Envelope] = []
+    settled = await follow_running(
+        Running(batch_running),
+        FollowOptions(method="batch", params={"calls": calls}, client=Client(), on_step=steps.append),
+    )
+    assert isinstance(settled, Result)
+    assert settled.result["outcome"] == "not_applied"
+    assert settled.result["reason"] == "not_reached"
+    assert settled.result["entries"] == [APPLIED, tree_done, {"outcome": "not_applied", "reason": "not_reached"}]
+    assert len(steps) == 2
+    assert isinstance(steps[0], Running)
+    assert steps[0].result["runId"] == run_id
+    assert isinstance(steps[1], Result)
+    assert steps[1].result == settled.result
+
+    async def err_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        raise bridge_error("invalid_params", "No stored run.")
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", err_tree)
+    err_steps: list[Envelope] = []
+    errored = await follow_running(
+        Running(batch_running),
+        FollowOptions(client=Client(), on_step=err_steps.append),
+    )
+    assert isinstance(errored, Error)
+    assert errored.error["reason"] == "invalid_params"
+    assert len(err_steps) == 1
+    assert isinstance(err_steps[0], Error)
+
+    acked_entry = {**tree_running, "job": {**dict(tree_running["job"]), "acknowledged": True}}
+    acked_batch = {
+        **batch_running,
+        "entries": [APPLIED, acked_entry, {"outcome": "not_applied", "reason": "not_reached"}],
+    }
+    res_acked = await follow_running(Running(acked_batch), FollowOptions(client=Client()))
+    assert isinstance(res_acked, Running)
+    assert res_acked.result["job"]["acknowledged"] is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        {"job": {"id": "render:1", "method": "export.audio", "state": "completed"}},
+        {"outcome": "bogus", "job": {"id": "render:1", "method": "export.audio", "state": "completed"}},
+        {"outcome": [], "job": {"id": "render:1", "method": "export.audio", "state": "completed"}},
+    ],
+)
+async def test_follow_running_batch_fails_closed_when_terminal_job_lacks_valid_outcome(clock, terminal):
+    batch_running = batch.report([WRITE, EXPORT], [Result(APPLIED), Running(handle())])
+    settled = await follow_running(Running(batch_running), FollowOptions(client=Client(terminal)))
+    assert isinstance(settled, Result)
+    assert settled.failed is True
+    assert settled.result["outcome"] == "unknown"
+    assert settled.result["reason"] == "transport"
+    assert "Never resend it." in settled.result["next"]
+    assert settled.result["entries"][0] == APPLIED
+    assert settled.result["entries"][1]["outcome"] == "unknown"
+    assert settled.result["entries"][1]["reason"] == "transport"
+    assert settled.result["entries"][1]["job"] == terminal["job"]
