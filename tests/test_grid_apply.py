@@ -934,6 +934,44 @@ def test_a_stopped_replace_leaves_insert_and_the_later_phases_not_started():
     assert result["notReached"]["phasesNotStarted"] == ["insert", "rename", "move", "params", "connections"]
 
 
+def test_stop_during_name_existing_or_post_replace_rename_reports_all_unstarted_phases():
+    # _name_existing fails before premove/replace/insert start (unnamed live module matched by generated name & moved)
+    host = FakeGrid()
+    host.add("Add", "", 0, 0)
+    host.fail["grid.modules.set"] = bridge_error("target_changed", "rename failed")
+    spec_existing = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "_Add_0_0", "type": "Add", "x": 3, "y": 0},
+            {"name": "New", "type": "Multiply", "x": 6, "y": 0},
+        ],
+    }
+    res1 = apply_grid(host, spec_existing)
+    assert res1["failure"]["phase"] == "rename"
+    assert res1["notReached"]["phasesNotStarted"] == [
+        "premove",
+        "replace",
+        "insert",
+        "move",
+        "params",
+        "connections",
+    ]
+
+    # post-replace _rename fails before insert starts
+    rhost = replace_host()
+    rhost.fail["grid.modules.set"] = bridge_error("target_changed", "post-replace rename failed")
+    spec_replace = {
+        "target": DEVICE,
+        "modules": [
+            *REPLACE_SPEC["modules"],
+            {"name": "R: added", "type": "Add", "x": 16, "y": 0},
+        ],
+    }
+    res2 = apply_grid(rhost, spec_replace, replace=True)
+    assert res2["failure"]["phase"] == "rename"
+    assert res2["notReached"]["phasesNotStarted"] == ["insert", "move", "params", "connections"]
+
+
 def test_a_replace_only_spec_still_moves_the_new_module_to_its_spec_position():
     host = replace_host()
     spec = copy.deepcopy(REPLACE_SPEC)

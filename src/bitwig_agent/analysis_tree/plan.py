@@ -91,7 +91,9 @@ def plan(
         fed = members[i].feeds
         return fed if fed in members and members[fed].group else members[i].parent
 
-    sounds = {t.id for t in song.tracks if t.sounding(*span)} | {i for i, m in members.items() if m.effect}
+    sounds = {t.id for t in song.tracks if t.id not in muted and t.sounding(*span)} | {
+        i for i, m in members.items() if m.effect and i not in muted
+    }
     for i in list(sounds):
         at = home(i) if i in members else None
         while at is not None and at not in sounds:

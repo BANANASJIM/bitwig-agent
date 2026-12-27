@@ -51,7 +51,32 @@ class _ModulePlanner:
         self.live = {
             p["parameterId"]: p for p in row.get("parameters", []) if p.get("supported") and "parameterId" in p
         }
-        self.context = {k: v.get("value") for k, v in self.live.items() if v.get("kind") == "enum"}
+        self.context, self.changed_enums = self._enum_context()
+
+    def _enum_context(self) -> tuple[dict[str, Any], set[str]]:
+        live_enums = {k: v.get("value") for k, v in self.live.items() if v.get("kind") == "enum"}
+        context = dict(live_enums)
+        changed: set[str] = set()
+        for pid, spec in self.resolved.params.items():
+            lp = self.live.get(pid)
+            if lp is None or lp.get("kind") != "enum":
+                continue
+            target = self._enum_target(pid, spec, lp)
+            if target is None:
+                continue
+            context[pid] = target
+            if target != live_enums.get(pid):
+                changed.add(pid)
+        return context, changed
+
+    @staticmethod
+    def _enum_target(pid: str, spec: ParamSpec, lp: dict[str, Any]) -> Any:
+        if spec.checked is not None and "value" in spec.checked:
+            return spec.checked["value"]
+        try:
+            return check_value(pid, spec.written, lp).get("value")
+        except SpecError:
+            return None
 
     def _checked_display(self, pid: str, text: str, lp: dict[str, Any]) -> float:
         try:
@@ -65,7 +90,9 @@ class _ModulePlanner:
         if "display" in want and (
             lp.get("numericUnit") == "seconds" or client
         ):  # no bundled schema: convert against the live pair
-            return display_want("seconds", want["display"], self._checked_display(pid, want["display"], lp))
+            return display_want(
+                lp.get("numericUnit"), want["display"], self._checked_display(pid, want["display"], lp), client
+            )
         return want
 
     def _check_kind(self, pid: str, lp: dict[str, Any]) -> None:
@@ -95,7 +122,8 @@ class _ModulePlanner:
                 None if write is None else {"module": self.name, "parameterId": pid, "to": spec.written, "write": write}
             )
         self._check_kind(pid, lp)
-        if value_matches(lp["kind"], want, lp):
+        ctrl = raw_scales.controlling_enum(self.resolved.type_name, pid)
+        if value_matches(lp["kind"], want, lp, raw_only=ctrl in self.changed_enums):
             return None
         self._recheck_display(pid, want, lp)
         return {

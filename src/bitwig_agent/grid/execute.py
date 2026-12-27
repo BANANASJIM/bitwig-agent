@@ -61,8 +61,11 @@ class Executor:
         await self._premove()  # planned around each replaced module at its larger footprint; settle fixes any push left
         await self._replace()
         await self._insert()
+        self.ledger.started.add("rename")
         if self.plan.inserts or self.plan.replaces:  # insertion and replacement can displace modules
             await self._settle_moves()
+        else:
+            self.ledger.started.add("move")
         await self._params()
         await self._wire()
 
@@ -95,6 +98,7 @@ class Executor:
 
     async def _replace(self) -> None:
         """Replace Module in place, then name what replaced it before anything can stop the run."""
+        self.ledger.phase = "replace"
         for name, row in self.plan.replaces.items():
             self.ledger.phase = "replace"
             resolved = self.spec.resolved[name]
@@ -134,6 +138,8 @@ class Executor:
         self.ledger.steps.append({"op": "rename", "name": name})
 
     async def _name_existing(self) -> None:
+        if not self.plan.to_name_first:
+            return
         self.ledger.phase = "rename"
         for name in self.plan.to_name_first:
             await self._rename(name, "")
@@ -164,6 +170,7 @@ class Executor:
             await self._move_to(name, pos, at)
 
     async def _insert(self) -> None:
+        self.ledger.phase = "insert"
         queue = list(self.plan.inserts)
         size = INSERT_BATCH if len(self.plan.graph.rows) < LARGE_GRAPH_MODULES else INSERT_BATCH // 2
         while queue:
@@ -203,7 +210,7 @@ class Executor:
 
     async def _name_inserted(self, fresh: list[str], result: dict[str, Any]) -> None:
         """Name what landed before anything can stop the run, or a re-apply would insert duplicates."""
-        if result["outcome"] == "unknown":
+        if not fresh or result["outcome"] == "unknown":
             return
         self.ledger.phase = "rename"
         added = {r["instanceId"]: r for r in result.get("modulesAdded", [])}

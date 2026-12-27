@@ -272,3 +272,17 @@ def test_voicing_read_error_becomes_a_warning():
     out = export(host)
     assert "voicing" not in out["spec"]
     assert any("native_unavailable" in w for w in out["warnings"])
+
+
+def test_export_emits_type_id_when_type_name_is_missing_and_round_trips():
+    host = FakeGrid()
+    iid = host.add("Add", "U", 0, 0)
+    row = host.row(host.mods[iid], params=False)
+    row["typeName"] = None
+    built_spec = grid_export.build([row], [], "none", None)
+    mod_spec = built_spec["modules"][0]
+    assert "type" not in mod_spec
+    assert mod_spec["typeId"] == row["typeId"]
+    spec = {"target": DEVICE, "modules": built_spec["modules"], "connections": []}
+    validate_call("grid.apply", spec)
+    assert apply_grid(FakeGrid(), spec)["outcome"] == "applied"

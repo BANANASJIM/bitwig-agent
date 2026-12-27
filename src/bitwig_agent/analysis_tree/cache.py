@@ -14,7 +14,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from importlib import metadata
@@ -56,6 +58,10 @@ LOCK = ".lock"
 
 
 ANALYZE_TREE = "analyze-tree"
+_MAX_PROJECT_BYTES = 120
+_WINDOWS_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+)
 
 
 def root(override: str | None = None, name: str = ANALYZE_TREE) -> Path:
@@ -63,8 +69,21 @@ def root(override: str | None = None, name: str = ANALYZE_TREE) -> Path:
     return Path(override) if override else base / "bitwig-agent" / name
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    raw = text.encode("utf-8")
+    return text if len(raw) <= max_bytes else raw[:max_bytes].decode("utf-8", "ignore")
+
+
 def project_dir(parent: Path, project: str) -> Path:
-    return parent / (re.sub(r"[^\w.-]+", "_", project).strip("._") or "project")
+    normalized = unicodedata.normalize("NFC", project)
+    slug = re.sub(r"[^\w.-]+", "_", normalized).strip("._") or "project"
+    if len(slug.encode("utf-8")) > _MAX_PROJECT_BYTES:
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+        prefix = _truncate_utf8(slug, _MAX_PROJECT_BYTES - len(digest) - 1).rstrip("._")
+        slug = f"{prefix}_{digest}" if prefix else f"project_{digest}"
+    if slug.split(".", 1)[0].upper() in _WINDOWS_RESERVED:
+        slug = f"project_{slug}"
+    return parent / slug
 
 
 def new_run(project: Path, fingerprint: str) -> tuple[str, Path]:
@@ -154,14 +173,38 @@ def find_run(parent: Path, run_id: str) -> Path | None:
     return next(parent.glob(f"*/{run_id}"), None)
 
 
+def _file_size(path: Path) -> int:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return 0
+    return st.st_size if stat.S_ISREG(st.st_mode) else 0
+
+
 def size(path: Path) -> int:
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    try:
+        return sum(_file_size(f) for f in path.rglob("*"))
+    except FileNotFoundError:
+        return 0
+
+
+def _is_finished_run(path: Path, keep: Path, finished: Callable[[Path], bool]) -> bool:
+    if path.name == METRICS or path == keep:
+        return False
+    try:
+        return path.is_dir() and finished(path)
+    except FileNotFoundError:
+        return False
 
 
 def prune(project: Path, keep: Path, finished: Callable[[Path], bool], cap: int = CAP_BYTES) -> list[str]:
     """Remove the oldest run folders `finished` recognises as this tool's own completed runs (never keep, never any
     other folder) until the project folder fits the cap; their names."""
-    runs = sorted(p for p in project.iterdir() if p.is_dir() and p.name != METRICS and p != keep and finished(p))
+    try:
+        entries = list(project.iterdir())
+    except FileNotFoundError:
+        return []
+    runs = sorted(p for p in entries if _is_finished_run(p, keep, finished))
     if not runs:
         return []
     removed: list[str] = []
@@ -169,7 +212,11 @@ def prune(project: Path, keep: Path, finished: Callable[[Path], bool], cap: int 
     while runs and total > cap:
         oldest = runs.pop(0)
         oldest_size = size(oldest)
-        shutil.rmtree(oldest)
+        try:
+            shutil.rmtree(oldest)
+        except FileNotFoundError:
+            total = size(project)
+            continue
         total -= oldest_size
         removed.append(oldest.name)
     return removed

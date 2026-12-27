@@ -25,7 +25,7 @@ from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.project_analysis.model import Region
 from bitwig_agent.song import suggest
 from bitwig_agent.song.constants import DEFAULT_VELOCITY
-from bitwig_agent.song.findings import EPS, Context, bars_of, finding, within
+from bitwig_agent.song.findings import EPS, Context, bars_of, finding, span, within
 from bitwig_agent.song.placement import NO_CLIP, Placement
 from bitwig_agent.song.suggest import NOTE_TICK
 
@@ -59,7 +59,7 @@ class Index:
                 self.by[entry["track"], row["bar"]] = row["notes"]
                 self.all += [(canonical_key(n["clip"]), row["bar"], n) for n in row["notes"] if "clip" in n]
         cut = c.view.get("truncated")
-        self.cut: int | None = int(cut["nextBars"].split("-")[0]) if cut else None
+        self.cut: int | None = span(cut["nextBars"])[0] if cut else None
 
     def at(self, track: str, bar: int) -> list[dict[str, Any]]:
         return self.by.get((track, bar), [])

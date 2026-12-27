@@ -26,6 +26,7 @@ from bitwig_agent.project_analysis.model import Song, Track
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import mix, notes
 from bitwig_agent.song.constants import GRID_LEVEL, MIX_LEVEL, NOTES_LEVEL
+from bitwig_agent.song.findings import span
 
 CHORD_METRICS = ("density", "phrases", "harmony")
 MIX_METRICS = ("mixer", "automation")
@@ -281,8 +282,7 @@ def track_records(song: Song) -> list[dict[str, Any]]:
 def parse_bars(bars: Any) -> tuple[int, int]:
     if isinstance(bars, dict):
         return int(bars["from"]), int(bars["to"])
-    first, _, last = str(bars).partition("-")
-    return int(first), int(last or first)
+    return span(str(bars))
 
 
 def bar_grid(
@@ -351,7 +351,7 @@ def layer_of(track: Track, start: float, end: float, gaps: list[dict[str, Any]])
         layer["mute"] = True
     if clips:
         return layer
-    if any(g["track"] == track.name and g["startBeat"] < end and g["endBeat"] > start for g in gaps):
+    if any(notes.gap_matches_track(g, track) and g["startBeat"] < end and g["endBeat"] > start for g in gaps):
         return {**layer, "unknown": "notes"}
     return None
 

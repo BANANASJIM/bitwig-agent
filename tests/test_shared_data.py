@@ -8,7 +8,7 @@ import pytest
 from bitwig_agent.grid import display, docs, raw_scales
 from bitwig_agent.grid.bundled import bundled_schema, host_version, measured_notes
 from bitwig_agent.grid.names import resolve
-from bitwig_agent.grid.spec import TypeCatalog
+from bitwig_agent.grid.spec import TypeCatalog, parse_spec
 from bitwig_agent.protocol.shared import shared
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,7 +58,7 @@ UNIT_DOMAIN_ROWS = [
     for r in VECTORS["domain"]
     if r["unit"] in {"seconds", "hertz"} and r["domain"] in display.DOMAINS and r["raw"] is not None
 ]
-HERTZ_DOMAIN_CHECK_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "hertz"]
+ALL_DOMAIN_CHECK_ROWS = VECTORS["domain"]
 BARE_DOMAIN_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "none" and r["raw"] is not None]
 
 
@@ -73,8 +73,10 @@ def test_unit_domain_vectors_follow_the_domain_formulas(row):
     assert to_raw(wanted[0]) == pytest.approx(row["raw"])
 
 
-@pytest.mark.parametrize("row", HERTZ_DOMAIN_CHECK_ROWS, ids=lambda r: f"check-{r['domain']}:{r['requested']}")
-def test_check_display_honors_hertz_numeric_domain(row):
+@pytest.mark.parametrize(
+    "row", ALL_DOMAIN_CHECK_ROWS, ids=lambda r: f"check-{r['unit']}-{r['domain']}:{r['requested']}"
+)
+def test_check_display_honors_all_numeric_domain_vectors(row):
     live_row = {
         "numericUnit": row["unit"],
         "numericDomain": row["domain"],
@@ -93,6 +95,46 @@ def test_check_display_honors_hertz_numeric_domain(row):
                 display.check_display("RATE", row["requested"], basis)
         else:
             assert display.check_display("RATE", row["requested"], basis) == pytest.approx(row["raw"])
+
+
+def test_bare_none_display_matches_and_negative_cbrt_and_unlisted_seconds_domain():
+    assert display.display_matches("2", "2.00", "none")
+    assert not display.display_matches("2", "2.05", "none")
+    assert display.parse_quantity("none", "2.00 Hz") is None
+    bipolar = display.DisplayBasis("hertz", 1.0, "1.00 Hz", -3.0, 3.0, "CUBE_ROOT")
+    assert display.check_display("DETUNE", "-8.00 Hz", bipolar, "Freq → Pitch") == pytest.approx(-2.0)
+    unlisted_sec = display.DisplayBasis("seconds", 0.05, "50.0 ms", 0.0, 1.0, "LINEAR")
+    assert display.check_display("HOLD", "200 ms", unlisted_sec, "UnlistedModule") == pytest.approx(0.2)
+    with pytest.raises(display.SpecError, match="bare number"):
+        display.check_display("RATE", "2.00 Hz", display.DisplayBasis("none", 0.0, "1.00", -2.0, 2.0, "LOG10"))
+
+
+@pytest.mark.parametrize(
+    ("module", "param", "text"),
+    [
+        ("Flanger+", "RATE", "1.00 Hz"),
+        ("Phaser+", "RATE", "2.00 Hz"),
+        ("Pitch Shift", "GRAIN_RATE", "10.0 Hz"),
+        ("Sampler", "GRAIN_RATE", "8.00 Hz"),
+        ("Tuner", "SMOOTHING_FREQUENCY", "1.00 Hz"),
+        ("Tuner", "REFERENCE_FREQUENCY", "442 Hz"),
+        ("Tuner", "HIGH_CUT_FREQUENCY", "4.00 kHz"),
+        ("Sampler", "GRAIN_DENSITY", "4.00"),
+        ("Swarm", "SPREAD", "0.50"),
+        ("Segments", "RATE", "2.00"),
+    ],
+)
+def test_bundled_schema_domain_scaled_params_parse_offline(module, param, text):
+    for version in ("6.1.4", "6.1.7", "6.1.10"):
+        catalog = TypeCatalog.bundled(bundled_schema(version))
+        spec = parse_spec(
+            {
+                "target": {"track": {"index": 0}, "device": {"index": 0}},
+                "modules": [{"name": "M", "type": module, "x": 0, "y": 0, "params": {param: {"display": text}}}],
+            },
+            catalog,
+        )
+        assert spec.resolved["M"].params[param].checked is not None
 
 
 @pytest.mark.parametrize("row", BARE_DOMAIN_ROWS, ids=lambda r: f"{r['domain']}:{r['requested']}")
@@ -127,7 +169,7 @@ def test_every_formula_the_data_names_is_implemented():
 
 
 def test_data_is_the_only_table():
-    assert set(display.DISPLAY_UNITS) == {*shared("display")["units"], "seconds"}
+    assert set(display.DISPLAY_UNITS) == {*shared("display")["units"], "seconds", "none"}
     assert len(display.SECONDS_PARAMS) == len(shared("display")["seconds"]["params"])
 
 

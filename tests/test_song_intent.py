@@ -235,3 +235,154 @@ def test_unnamed_device_automation_lane_exports_id_and_skips_unidentifiable_lane
     assert intent.parameter_intent(no_id, by_index, chain, []) is None
     assert intent.parameter_intent(unnamed, by_index, None, []) is None
     assert intent.parameter_intent(unnamed, {}, chain, []) is None
+
+
+def test_negative_bar_ranges_round_trip_through_intent_and_diff():
+    from bitwig_agent.song import diff, findings  # noqa: PLC0415
+
+    assert findings.span("-2--1") == (-2, -1)
+    assert findings.span("-1-1") == (-1, 1)
+    assert findings.span("-2") == (-2, -2)
+    with pytest.raises(ValueError, match="before start"):
+        findings.span("-1--2")
+    with pytest.raises(ValueError, match="invalid bar span"):
+        findings.span("bad")
+
+    doc = {
+        "intent": 1,
+        "sections": [{"name": "intro", "bars": "-2--1"}],
+        "bars": {"-2--1": {"layers": ["Pad"]}, "-1-1": {"chord": "F"}},
+        "notes": {"Lead": {"exact": {"-2": []}, "rules": {"-2--1": {"operators": "none"}}}},
+        "mix": {"Lead": {"automation": [{"parameter": {"id": "volume"}, "bars": "-2--1", "direction": "flat"}]}},
+    }
+    Intent.model_validate(doc)
+    for bad in (
+        {"intent": 1, "sections": [{"name": "intro", "bars": "-1--2"}]},
+        {"intent": 1, "bars": {"5-2": {"chord": "F"}}},
+        {"intent": 1, "mix": {"Lead": {"automation": [{"parameter": {"id": "volume"}, "bars": "-1--2"}]}}},
+    ):
+        with pytest.raises(ValidationError):
+            Intent.model_validate(bad)
+
+    # End-to-end with originBeat=20 (beat 4 is bar -3), negative section range and negative truncated.nextBars.
+    host = SongHost()
+    _, cut = run(host, level=2, originBeat=20, bars="-3--1", maxNotes=1)
+    assert cut["truncated"]["nextBars"] == "-2--1"
+    exported_doc = intent.export(cut)
+    assert any(s["bars"] == "-3-0" for s in exported_doc["sections"])
+    Intent.model_validate(exported_doc)
+    # Self-diff with negative nextBars and negative bar keys must not crash.
+    result, _ = diff.diff(exported_doc, cut)
+    assert result["findings"] == []
+
+
+def test_ambiguous_tracks_are_omitted_from_bars_layers_and_self_diff_is_clean():
+    from bitwig_agent.song import diff  # noqa: PLC0415
+
+    _, out = run(level=1)
+    # Add a second track sharing Lead's name (Lead sounds in bars 5-8, not in 1-4).
+    lead_row = next(t for t in out["tracks"] if t["name"] == "Lead")
+    out["tracks"].append({**lead_row, "ref": {**lead_row["ref"], "id": "lead-twin"}})
+    doc = intent.export(out)
+    assert "Lead" not in doc["tracks"]
+    assert "layers" not in doc["bars"].get("5-8", {})
+    assert doc["bars"]["1-4"]["layers"] == ["Pad", "Bass", "Drums"]
+    # Muted ambiguous track does not block layers on its bar range.
+    muted_only = [{"from": 1, "to": 2, "layers": [{"track": "Pad"}, {"track": "Lead", "mute": True}], "perBar": []}]
+    assert intent.bar_intents(muted_only, {"Lead"}) == {"1-2": {"layers": ["Pad"]}}
+    Intent.model_validate(doc)
+    result, _ = diff.diff(doc, out)
+    assert result["findings"] == []
+
+
+def test_duplicate_section_names_keep_distinct_automation_bar_ranges_on_export_and_self_diff():
+    from bitwig_agent.song import diff  # noqa: PLC0415
+
+    view_doc = {
+        "level": 3,
+        "song": {
+            "bpm": 120.0,
+            "timeSignature": "4/4",
+            "beatsPerBar": 4.0,
+            "originBeat": 0.0,
+            "bars": 8,
+            "endBeat": 32.0,
+            "key": {"declared": {"root": "C", "scale": "Major", "spec": "C:ionian"}, "estimated": None},
+        },
+        "sections": [
+            {"name": "Chorus", "startBar": 1.0, "bars": 4.0, "startBeat": 0.0, "endBeat": 16.0, "marker": {"id": "m1"}},
+            {
+                "name": "Chorus",
+                "startBar": 5.0,
+                "bars": 4.0,
+                "startBeat": 16.0,
+                "endBeat": 32.0,
+                "marker": {"id": "m2"},
+            },
+        ],
+        "markers": [
+            {"name": "Chorus", "startBeat": 0.0, "marker": {"id": "m1"}},
+            {"name": "Chorus", "startBeat": 16.0, "marker": {"id": "m2"}},
+        ],
+        "tracks": [
+            {"name": "Lead", "type": "Instrument", "ref": {"kind": "track", "id": "l", "name": "Lead"}, "mute": False}
+        ],
+        "bars": [],
+        "notes": [],
+        "mix": [
+            {
+                "track": "Lead",
+                "ref": {"kind": "track", "id": "l", "name": "Lead"},
+                "devices": [],
+                "automation": [
+                    {
+                        "name": "Volume",
+                        "target": {"owner": {"kind": "track"}, "id": "volume"},
+                        "sections": [
+                            {
+                                "section": "Chorus",
+                                "startBar": 1.0,
+                                "bars": 4.0,
+                                "direction": "rise",
+                                "min": 0.2,
+                                "max": 0.8,
+                            },
+                            {
+                                "section": "Chorus",
+                                "startBar": 5.0,
+                                "bars": 4.0,
+                                "direction": "fall",
+                                "min": 0.1,
+                                "max": 0.7,
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+        "source": {"complete": True, "unknown": [], "viewHash": "abc"},
+    }
+    doc = intent.export(view_doc)
+    Intent.model_validate(doc)
+    assert doc["mix"]["Lead"]["automation"] == [
+        {"parameter": {"id": "volume"}, "bars": "1-4", "direction": "rise", "range": [0.2, 0.8]},
+        {"parameter": {"id": "volume"}, "bars": "5-8", "direction": "fall", "range": [0.1, 0.7]},
+    ]
+    # Verify no false different findings when comparing the exported intent against matching lanes.
+    from bitwig_agent.core.serialize import canonical_key  # noqa: PLC0415
+    from bitwig_agent.project_analysis.model import Lane, Point  # noqa: PLC0415
+    from bitwig_agent.song.findings import Reads  # noqa: PLC0415
+
+    track_ref_lead = {"kind": "track", "id": "l", "name": "Lead"}
+    target_ref = {"owner": {"kind": "track"}, "id": "volume"}
+    lane = Lane(
+        track=track_ref_lead,
+        target=target_ref,
+        name="Volume",
+        count=4,
+        points_hash="h1",
+        automation_clips=0,
+        points=(Point(0.0, 0.2, False), Point(15.0, 0.8, False), Point(16.0, 0.7, False), Point(31.0, 0.1, False)),
+    )
+    result, _ = diff.diff(doc, view_doc, reads=Reads(lanes={canonical_key(target_ref): lane}))
+    assert result["findings"] == []

@@ -18,7 +18,7 @@ from bitwig_agent.project_analysis.model import Lane, Region
 from bitwig_agent.song.constants import LEVELS
 
 EPS = 1e-9  # float noise on beats, which Bitwig stores in multiples of 1/1048576
-BAR_SPAN = re.compile(r"(-?\d+)(?:-(\d+))?")
+BAR_SPAN = re.compile(r"(-?\d+)(?:-(-?\d+))?")
 
 
 @dataclass(frozen=True)
@@ -153,8 +153,15 @@ def within(actual: float, expected: float, tolerance: float) -> bool:
 
 
 def span(key: str) -> tuple[int, int]:
-    first, last = BAR_SPAN.fullmatch(key).groups()  # type: ignore[union-attr]  # keys are schema-checked
-    return int(first), int(last if last is not None else first)
+    match = BAR_SPAN.fullmatch(key)
+    if match is None:
+        raise ValueError(f"invalid bar span: {key!r}")
+    first_s, last_s = match.groups()
+    first = int(first_s)
+    last = int(last_s) if last_s is not None else first
+    if last < first:
+        raise ValueError(f"bar span end {last} is before start {first}: {key!r}")
+    return first, last
 
 
 def bars_of(key: str) -> range:

@@ -456,3 +456,41 @@ def test_declared_key_normalizes_bitwig_unicode_black_key_labels(root, scale_inf
         "scaleName": scale_name,
         "spec": f"{canonical}:{mode}",
     }
+
+
+def test_negative_bar_ranges_parse_and_validate():
+    assert view.parse_bars("-2--1") == (-2, -1)
+    assert view.parse_bars("-1-1") == (-1, 1)
+    assert view.parse_bars("-2") == (-2, -2)
+    assert validate_call("song.view", {"bars": "-2--1"})[0] == {"bars": "-2--1"}
+    with pytest.raises(ValueError, match="bars"):
+        validate_call("song.view", {"bars": "-1--2"})
+
+
+def test_unreadable_clip_gap_matches_by_track_id_when_two_tracks_share_a_name():
+    from fakes import track_ref  # noqa: PLC0415
+    from song_support import clip as make_clip  # noqa: PLC0415
+
+    host = SongHost()
+    twin = track_ref("l2", "Lead")
+    host.rows.append({"ref": twin, "type": "Instrument", "parent": None, "mute": False})
+    host.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "private read")
+    _, out = run(host, level=2)
+    lead_layers = [la for r in out["bars"] for la in r["layers"] if la["track"] == "Lead"]
+    assert lead_layers
+    assert all(la["ref"]["id"] == "l" and la.get("unknown") == "notes" for la in lead_layers)
+    lead_notes = [t for t in out["notes"] if t["track"] == "Lead"]
+    assert len(lead_notes) == 1
+    assert lead_notes[0]["ref"]["id"] == "l"
+    assert lead_notes[0]["unknown"][0]["clip"]["track"]["id"] == "l"
+
+    # Also check synthetic gap without clip.track.id falls back to track.name cleanly.
+    from bitwig_agent.project_analysis.model import Track  # noqa: PLC0415
+    from bitwig_agent.song import notes as song_notes  # noqa: PLC0415
+
+    t1 = Track("id1", "Dup", "instrument", ())
+    t2 = Track("id2", "Dup", "instrument", ())
+    gap_with_id = {"track": "Dup", "clip": make_clip(track_ref("id1", "Dup"), "c", 0, 4)["ref"]}
+    assert song_notes.gap_matches_track(gap_with_id, t1) is True
+    assert song_notes.gap_matches_track(gap_with_id, t2) is False
+    assert song_notes.gap_matches_track({"track": "Dup"}, t2) is True

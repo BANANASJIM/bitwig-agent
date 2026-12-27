@@ -4,7 +4,7 @@ import json
 import re
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AfterValidator, Field, field_validator, model_validator
 
 from bitwig_agent.protocol.analysis import RUN_ID
 from bitwig_agent.protocol.annotations import READ
@@ -23,7 +23,7 @@ from bitwig_agent.protocol.base import (
 from bitwig_agent.protocol.sections import Beat
 
 MAX_NAMED_TRACKS = 64
-BAR_SPAN = re.compile(r"\d{1,5}(-\d{1,5})?")
+BAR_SPAN = re.compile(r"(-?\d{1,5})(?:-(-?\d{1,5}))?")
 MAX_BAR = 65536
 
 TrackName = Annotated[str, Field(min_length=1, max_length=256)]
@@ -43,11 +43,17 @@ class BarSpan(StrictModel):
 
 def check_bars(value: str | BarSpan) -> str | BarSpan:
     if isinstance(value, str):
-        if not BAR_SPAN.fullmatch(value):
+        match = BAR_SPAN.fullmatch(value)
+        if not match:
             raise ValueError('bars is "A-B", "A" or {from, to}')
-        first, _, last = value.partition("-")
-        if last and int(last) < int(first):
+        first, last = match.groups()
+        if last is not None and int(last) < int(first):
             raise ValueError("bars to must not be before from")
+    return value
+
+
+def check_bar_key(value: str) -> str:
+    check_bars(value)
     return value
 
 
@@ -139,7 +145,7 @@ SPECS: dict[str, ToolSpec] = {
 # --- intent v1 (decision 0010): the document song.diff compares with the view and format=intent emits ---
 
 INTENT_VERSION = 1
-BAR_KEY = re.compile(r"^-?\d{1,5}(-\d{1,5})?$")
+BAR_KEY = re.compile(r"^-?\d{1,5}(--?\d{1,5})?$")
 PITCH_NAME = re.compile(r"^[A-G](#|b)?-?\d$")
 KEY_SPEC = re.compile(r"^[A-G](#|b)?:[a-z_]+$")
 DB_STRING = re.compile(r"^[ \t]*(?:[+-]?\d+(?:\.\d+)?|-[ \t]*(?:[iI][nN][fF]|∞))[ \t]*[dD][bB][ \t]*$")
@@ -148,7 +154,7 @@ MAX_INTENT_ENTRIES = 4096
 
 Source = Annotated[str, Field(min_length=1, max_length=256)]
 Pitch = Annotated[int, Field(ge=0, le=127)] | Annotated[str, Field(pattern=PITCH_NAME.pattern)]
-BarKey = Annotated[str, Field(pattern=BAR_KEY.pattern, max_length=16)]
+BarKey = Annotated[str, Field(pattern=BAR_KEY.pattern, max_length=16), AfterValidator(check_bar_key)]
 IntervalBeats = Annotated[float, Field(ge=0, le=65536)]
 Range = Annotated[list[float], Field(min_length=2, max_length=2)]
 IntRange = Annotated[list[int], Field(min_length=2, max_length=2)]
@@ -195,7 +201,11 @@ class IntentSong(IntentModel):
 
 class IntentSection(IntentModel):
     name: str = Field(min_length=1, max_length=256, description="The cue marker name.")
-    bars: str = Field(pattern=SECTION_BARS.pattern, description='Song bars the section covers, "5-8" or "5".')
+    bars: Annotated[
+        str,
+        Field(pattern=SECTION_BARS.pattern, description='Song bars the section covers, "5-8" or "5".'),
+        AfterValidator(check_bar_key),
+    ]
 
 
 class IntentTrack(IntentModel):
@@ -302,7 +312,7 @@ class IntentParameter(StrictModel):
 
 class IntentAutomation(IntentModel):
     parameter: IntentParameter
-    bars: str = Field(pattern=SECTION_BARS.pattern)
+    bars: Annotated[str, Field(pattern=SECTION_BARS.pattern), AfterValidator(check_bar_key)]
     direction: Literal["rise", "fall", "flat"] | None = omitted(
         description="The lane's value at the end of the bars against its value at their start, within tolerance.parameter."
     )

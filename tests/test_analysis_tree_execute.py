@@ -1481,3 +1481,116 @@ def test_since_refuses_unfinished_run_with_invalid_params_and_follow_hint(tmp_pa
     assert exc.value.reason == "invalid_params"
     assert exc.value.next == f"project.analyzeTree run={run_id} cacheDir={cache_dir}"
     assert host.exports == []
+
+
+def test_project_dir_sanitizes_windows_reserved_names_macos_nfd_and_long_cjk(tmp_path):
+    import unicodedata  # noqa: PLC0415
+
+    for reserved in ("Aux", "CON", "NUL", "COM1", "lpt9", "aux.v1", "con.mix"):
+        folder = cache.project_dir(tmp_path, reserved)
+        assert folder.name.split(".", 1)[0].upper() not in cache._WINDOWS_RESERVED
+        folder.mkdir(exist_ok=True)
+    assert cache.project_dir(tmp_path, "aux_bus").name == "aux_bus"
+
+    nfc = unicodedata.normalize("NFC", "ベース")
+    nfd = unicodedata.normalize("NFD", "ベース")
+    assert nfc != nfd
+    assert cache.project_dir(tmp_path, nfd) == cache.project_dir(tmp_path, nfc)
+    assert cache.project_dir(tmp_path, nfd).name == nfc
+
+    long_a = "あ" * 90
+    long_b = "あ" * 89 + "い"
+    dir_a = cache.project_dir(tmp_path, long_a)
+    dir_b = cache.project_dir(tmp_path, long_b)
+    assert len(dir_a.name.encode("utf-8")) <= 120
+    assert dir_a != dir_b
+    dir_a.mkdir()
+    assert dir_a.is_dir()
+
+    long_reserved = "AUX." + "x" * 200
+    dir_res = cache.project_dir(tmp_path, long_reserved)
+    assert dir_res.name.split(".", 1)[0].upper() not in cache._WINDOWS_RESERVED
+    assert len(dir_res.name.encode("utf-8")) <= 140
+
+
+def test_cache_size_and_prune_tolerate_concurrent_removals(tmp_path, monkeypatch):
+    import shutil  # noqa: PLC0415
+
+    assert cache.size(tmp_path / "missing") == 0
+    assert cache.prune(tmp_path / "missing", tmp_path / "keep", execute.finished_run, cap=0) == []
+
+    project = cache.project_dir(tmp_path, "Race")
+    project.mkdir()
+    r1 = project / "20260101T000000000001Z-aaaaaaaa"
+    r2 = project / "20260101T000000000002Z-bbbbbbbb"
+    keep = project / "20260101T000000000003Z-cccccccc"
+    for d in (r1, r2, keep):
+        d.mkdir()
+        (d / "a.bin").write_bytes(b"x" * 100)
+        (d / execute.RESULT).write_text("{}", encoding="utf-8")
+
+    # Vanishing file during size() stat does not crash.
+    vanishing = r1 / "vanish.tmp"
+    vanishing.write_bytes(b"y" * 50)
+    real_stat = Path.stat
+
+    def flaky_stat(self, *args, **kwargs):
+        if self == vanishing:
+            raise FileNotFoundError(self)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+    assert cache.size(r1) == 102  # 100 + len("{}")
+    monkeypatch.undo()
+
+    # Vanishing run during finished() check is skipped cleanly.
+    vanished_in_check = project / "20260101T000000000000Z-00000000"
+    vanished_in_check.mkdir()
+
+    def flaky_finished(p):
+        if p == vanished_in_check:
+            raise FileNotFoundError(p)
+        return execute.finished_run(p)
+
+    # Concurrent prune deleting r1 right as shutil.rmtree runs: prune skips r1 and still prunes r2.
+    real_rmtree = shutil.rmtree
+
+    def racing_rmtree(path, *args, **kwargs):
+        if path == r1:
+            real_rmtree(path)
+            raise FileNotFoundError(path)
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", racing_rmtree)
+    removed = cache.prune(project, keep, flaky_finished, cap=120)
+    assert removed == [r2.name]
+    assert not r1.exists()
+    assert not r2.exists()
+    assert keep.exists()
+
+
+def test_muted_children_inside_unmuted_group_do_not_propagate_into_sounds():
+    song = inventory(
+        ("g", "Drums", "Group", None, False),
+        ("a", "Kick", "Instrument", "g", True),
+        ("b", "Snare", "Instrument", "g", True),
+    )
+    roles = classify.classify(classify.members(song))
+    planned = plan.plan(song, roles, {}, (0, 8))
+    assert [n.id for n in planned.nodes] == ["mix"]
+    assert planned.skipped == (
+        {"node": "group:Drums", "reason": "plays nothing in the span"},
+        {"node": "track:Kick", "reason": "muted"},
+        {"node": "track:Snare", "reason": "muted"},
+    )
+
+    # Adding one unmuted sounding child keeps the group and that child only.
+    mixed = inventory(
+        ("g", "Drums", "Group", None, False),
+        ("a", "Kick", "Instrument", "g", True),
+        ("b", "Snare", "Instrument", "g", False),
+    )
+    mixed_roles = classify.classify(classify.members(mixed))
+    mixed_plan = plan.plan(mixed, mixed_roles, {}, (0, 8))
+    assert [n.id for n in mixed_plan.nodes] == ["mix", "group:Drums", "track:Snare"]
+    assert mixed_plan.skipped == ({"node": "track:Kick", "reason": "muted"},)
