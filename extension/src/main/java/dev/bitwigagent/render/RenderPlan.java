@@ -4,12 +4,14 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.project.ProjectSaveAsPlan;
+import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -40,21 +42,67 @@ final class RenderPlan {
         this.directory = directory;
     }
 
+    private static final String ILLEGAL_NAME_CHARS = "/\\<>:\"|?*";
+    private static final Set<String> WINDOWS_RESERVED_NAMES = Set.of(
+            "CON",
+            "PRN",
+            "AUX",
+            "NUL",
+            "COM1",
+            "COM2",
+            "COM3",
+            "COM4",
+            "COM5",
+            "COM6",
+            "COM7",
+            "COM8",
+            "COM9",
+            "COM\u00b9",
+            "COM\u00b2",
+            "COM\u00b3",
+            "LPT1",
+            "LPT2",
+            "LPT3",
+            "LPT4",
+            "LPT5",
+            "LPT6",
+            "LPT7",
+            "LPT8",
+            "LPT9",
+            "LPT\u00b9",
+            "LPT\u00b2",
+            "LPT\u00b3");
+
+    private static boolean hasIllegalNameChar(String name) {
+        for (int i = 0; i < name.length(); i++) {
+            if (ILLEGAL_NAME_CHARS.indexOf(name.charAt(i)) >= 0) return true;
+        }
+        return false;
+    }
+
+    private static boolean isWindowsReserved(String name) {
+        int dot = name.indexOf('.');
+        String stem = (dot < 0 ? name : name.substring(0, dot)).stripTrailing();
+        return WINDOWS_RESERVED_NAMES.contains(stem.toUpperCase(Locale.ROOT));
+    }
+
     static String baseName(String name) {
         if (name.isEmpty()
                 || name.length() > MAX_NAME
                 || !name.equals(name.strip())
                 || name.startsWith(".")
-                || name.indexOf('/') >= 0
-                || name.indexOf('\\') >= 0
-                || name.codePoints().anyMatch(Character::isISOControl))
+                || hasIllegalNameChar(name)
+                || name.codePoints().anyMatch(Character::isISOControl)
+                || isWindowsReserved(name))
             throw Errors.invalid("baseName must be 1.." + MAX_NAME
-                    + " characters without '/', '\\', control characters, a leading dot or surrounding whitespace.");
+                    + " characters without '/', '\\', '<', '>', ':', '\"', '|', '?', '*', "
+                    + "control characters, a leading dot, surrounding whitespace or a Windows reserved device name.");
         return name;
     }
 
     /** One file per source and type: baseName for one source, baseName-01, -02, ... in source order for several. */
     static RenderPlan export(Path directory, String baseName, int sources, List<String> types, boolean overwrite) {
+        baseName(baseName);
         if (!Files.isDirectory(directory))
             throw Errors.notApplied(
                     Reason.INVALID_TARGET, "directory " + directory + " does not exist or is not a directory.");
@@ -130,6 +178,24 @@ final class RenderPlan {
      * move carries the staged file's facts under {@code staged}. Run once per export.
      */
     Settled settle(int bitDepth, int sampleRate, boolean overwrite) {
+        return settle(
+                bitDepth,
+                sampleRate,
+                overwrite,
+                File.separatorChar == '\\',
+                Files::createLink,
+                (src, dst) -> Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE),
+                Files::deleteIfExists);
+    }
+
+    Settled settle(
+            int bitDepth,
+            int sampleRate,
+            boolean overwrite,
+            boolean windows,
+            Linker linker,
+            Mover mover,
+            Deleter deleter) {
         Settled out = new Settled();
         List<JsonObject> inspected = new ArrayList<>();
         for (int i = 0; i < files.size(); i++) {
@@ -140,27 +206,35 @@ final class RenderPlan {
         List<Path> staged = files.stream().map(this::inStaging).collect(java.util.stream.Collectors.toList());
         for (int i = 0; i < files.size() && out.verified; i++) {
             Path target = files.get(i);
-            if (!overwrite && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                out.reason = Reason.TARGET_EXISTS;
-                inspected.get(i).addProperty("problem", "target_exists");
-            } else {
+            boolean linked = false;
+            try {
+                if (overwrite)
+                    Files.move(
+                            staged.get(i), target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                else linked = publishNew(staged.get(i), target, windows, linker, mover);
+                out.moved.add(target.toString());
+            } catch (FileAlreadyExistsException error) {
+                out.reason = overwrite ? Reason.INVALID_TARGET : Reason.TARGET_EXISTS;
+                inspected
+                        .get(i)
+                        .addProperty("problem", overwrite ? "move_failed: " + error.getMessage() : "target_exists");
+                inspected.get(i).addProperty("valid", false);
+                out.verified = false;
+                continue;
+            } catch (IOException error) {
+                out.reason = Reason.INVALID_TARGET;
+                inspected.get(i).addProperty("problem", "move_failed: " + error.getMessage());
+                inspected.get(i).addProperty("valid", false);
+                out.verified = false;
+                continue;
+            }
+            if (linked) {
                 try {
-                    if (overwrite)
-                        Files.move(
-                                staged.get(i),
-                                target,
-                                StandardCopyOption.ATOMIC_MOVE,
-                                StandardCopyOption.REPLACE_EXISTING);
-                    else Files.move(staged.get(i), target, StandardCopyOption.ATOMIC_MOVE);
-                    out.moved.add(target.toString());
-                    continue;
-                } catch (IOException error) {
-                    out.reason = Reason.INVALID_TARGET;
-                    inspected.get(i).addProperty("problem", "move_failed: " + error.getMessage());
+                    deleter.delete(staged.get(i));
+                } catch (IOException ignored) {
+                    // Target is already published; discard() retries cleanup and reports stagingLeft if needed.
                 }
             }
-            inspected.get(i).addProperty("valid", false);
-            out.verified = false;
         }
         out.stagingLeft = discard();
         for (int i = 0; i < files.size(); i++) {
@@ -171,6 +245,45 @@ final class RenderPlan {
             } else out.rows.add(unmoved(files.get(i), staged.get(i), row));
         }
         return out;
+    }
+
+    @FunctionalInterface
+    interface Linker {
+        void link(Path target, Path staged) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Mover {
+        void move(Path staged, Path target) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Deleter {
+        void delete(Path path) throws IOException;
+    }
+
+    /**
+     * Publishes {@code staged} at {@code target} atomically without replacing an existing entry and without streaming
+     * partial bytes into {@code target}. Returns {@code true} when published via hard link (leaving {@code staged} to
+     * be unlinked) and {@code false} when published via atomic move.
+     */
+    static boolean publishNew(Path staged, Path target, boolean windows, Linker linker, Mover mover)
+            throws IOException {
+        try {
+            linker.link(target, staged);
+            return true;
+        } catch (FileAlreadyExistsException exists) {
+            throw exists;
+        } catch (UnsupportedOperationException | IOException linkError) {
+            if (!windows)
+                throw linkError instanceof IOException
+                        ? (IOException) linkError
+                        : new IOException(linkError.getMessage(), linkError);
+            // On Windows, ATOMIC_MOVE without REPLACE_EXISTING uses MoveFileEx without MOVEFILE_REPLACE_EXISTING,
+            // refusing an existing target atomically with FileAlreadyExistsException.
+            mover.move(staged, target);
+            return false;
+        }
     }
 
     /** The row of a target that was not written: the target as it is, and the staged file apart from it. */
@@ -289,7 +402,7 @@ final class RenderPlan {
      * identification header.
      */
     private static String compressed(RandomAccessFile in, String fileType, JsonObject out) throws IOException {
-        byte[] head = new byte[Math.min(64, (int) in.length())];
+        byte[] head = new byte[(int) Math.min(64L, in.length())];
         in.readFully(head);
         String codec;
         if (fileType.equals("mp3")) {

@@ -101,6 +101,8 @@ public final class MethodSpecsTest {
                 "defaults come from the spec");
         assertEquals(
                 Set.of(
+                        "export.audio",
+                        "tracks.bounce",
                         "tracks.list",
                         "tracks.insert",
                         "tracks.group",

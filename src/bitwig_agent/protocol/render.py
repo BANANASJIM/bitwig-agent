@@ -24,6 +24,38 @@ FileType = Literal["wav", "flac", "mp3", "ogg", "opus"]
 FLOAT_BIT_DEPTH = 32
 RENDER_MAX_BEATS = MAX_BEAT
 RENDER_MAX_LENGTH = 65536
+_BASE_NAME_ILLEGAL_CHARS = frozenset('/\\<>:"|?*')
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+        "COM\u00b9",
+        "COM\u00b2",
+        "COM\u00b3",
+        "LPT\u00b9",
+        "LPT\u00b2",
+        "LPT\u00b3",
+    }
+)
+
+
+def _validate_base_name(name: str) -> None:
+    stem = name.split(".", 1)[0].rstrip().upper()
+    if (
+        name != name.strip()
+        or name.startswith(".")
+        or any(ch in _BASE_NAME_ILLEGAL_CHARS for ch in name)
+        or has_control_character(name)
+        or stem in _WINDOWS_RESERVED_NAMES
+    ):
+        raise ValueError(
+            "baseName must not contain '/', '\\', '<', '>', ':', '\"', '|', '?', '*', "
+            "control characters, a leading dot, surrounding whitespace, or a Windows reserved device name"
+        )
 
 
 class RenderRangeArgs(StrictModel):
@@ -71,11 +103,7 @@ class ExportAudioArgs(RenderRangeArgs):
         if len(set(keys)) != len(keys):
             raise ValueError("sources must be distinct")
         validate_local_path(self.directory)
-        name = self.baseName
-        if name != name.strip() or name.startswith(".") or "/" in name or "\\" in name or has_control_character(name):
-            raise ValueError(
-                "baseName must not contain '/', '\\', control characters, a leading dot or surrounding whitespace"
-            )
+        _validate_base_name(self.baseName)
         types = self.fileType if isinstance(self.fileType, list) else [self.fileType]
         if len(set(types)) != len(types):
             raise ValueError("fileType entries must be distinct")
@@ -153,6 +181,7 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=STOPPED,
+        track_parents=True,
     ),
     "tracks.bounce": ToolSpec(
         TracksBounceArgs,
@@ -164,5 +193,6 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=STOPPED,
+        track_parents=True,
     ),
 }

@@ -234,6 +234,8 @@ def test_group_expanded_and_file_track_insert_timeout():
 
 def test_track_tree_methods_declare_and_export_track_parents():
     expected = {
+        "export.audio",
+        "tracks.bounce",
         "tracks.list",
         "tracks.insert",
         "tracks.group",
