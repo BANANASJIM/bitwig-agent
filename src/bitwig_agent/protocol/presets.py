@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Self
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from bitwig_agent.protocol.analysis import PAGING_FIELDS, RUN_ID
 from bitwig_agent.protocol.annotations import ADD
@@ -192,6 +192,12 @@ class PresetAuditionArgs(StrictModel):
         description="A runId from an earlier call: follow its render if it is still running, finish the cleanup and the measurements, or page a finished run, without inserting or rendering again."
     )
 
+    @field_validator("directory")
+    @classmethod
+    def validate_directory(cls, value: str) -> str:
+        validate_local_path(value)
+        return value
+
     @model_validator(mode="after")
     def validate_audition(self) -> Self:
         if self.run is not None:
@@ -207,8 +213,6 @@ class PresetAuditionArgs(StrictModel):
             raise ValueError("items is required unless run is given")
         if self.phrase is None and self.scan is False:
             raise ValueError("give a phrase or leave the scan on: there would be nothing to play")
-        if self.directory is not None:
-            validate_local_path(self.directory)
         return self
 
 

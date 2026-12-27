@@ -7,6 +7,7 @@ every later call is not_reached. The result is the calls' own results in input o
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -222,8 +223,11 @@ class _RunOptions:
     timeout_ms: int | None = None
 
 
-def _remaining_ms(deadline: float | None) -> int | None:
-    return None if deadline is None else int((deadline - time.monotonic()) * 1000)
+def _remaining_ms(deadline: float | None, timeout_ms: int | None = None) -> int | None:
+    if deadline is None:
+        return None
+    remaining = math.ceil((deadline - time.monotonic()) * 1000)
+    return min(timeout_ms, remaining) if timeout_ms is not None else remaining
 
 
 def _bounded_params(call: Mapping[str, Any], remaining_ms: int | None) -> dict[str, Any]:
@@ -248,8 +252,12 @@ async def _execute(
         if stale is not None:
             return stale
     envelopes: list[call_path.Envelope] = []
-    for call in calls:
-        remaining_ms = _remaining_ms(deadline)
+    for index, call in enumerate(calls):
+        remaining_ms = (
+            options.timeout_ms
+            if index == 0 and options.expect_view_hash is None
+            else _remaining_ms(deadline, options.timeout_ms)
+        )
         if (envelopes and envelopes[-1].stops) or (remaining_ms is not None and remaining_ms < MIN_TIMEOUT_MS):
             envelope: call_path.Envelope = call_path.Result(dict(NOT_REACHED))
         else:

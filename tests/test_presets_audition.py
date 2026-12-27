@@ -611,11 +611,24 @@ def test_the_method_is_composed_and_its_examples_validate():
         ({"phrase": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}]}, "items is required"),
         ({"items": []}, "at least 1"),
         ({"items": [{"name": "no insert"}]}, "insert"),
+        ({"run": "20261211T120000000000Z-0123abcd", "directory": "../outside"}, "absolute normalized path"),
+        ({"run": "20261211T120000000000Z-0123abcd", "directory": "relative/dir"}, "absolute normalized path"),
+        ({"run": "20261211T120000000000Z-0123abcd", "directory": "/tmp/../outside"}, "absolute normalized path"),
+        ({"run": "20261211T120000000000Z-0123abcd", "directory": "/tmp/bad\x00dir"}, "absolute normalized path"),
+        ({"items": [{"insert": file_insert("x")}], "directory": "../outside"}, "absolute normalized path"),
     ],
 )
 def test_a_request_that_could_not_play_anything_or_mixes_run_with_a_new_audition_is_refused(args, message):
     with pytest.raises(ValueError, match=message):
         validate_call("presets.audition", args)
+
+
+def test_presets_audition_run_accepts_absolute_normalized_directory():
+    args, _ = validate_call(
+        "presets.audition",
+        {"run": "20261211T120000000000Z-0123abcd", "directory": "/tmp/audition"},
+    )
+    assert args["directory"] == "/tmp/audition"
 
 
 def test_a_stem_the_export_does_not_report_ends_not_rendered_and_the_others_are_measured(tmp_path, monkeypatch):

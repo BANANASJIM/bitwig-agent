@@ -14,7 +14,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,13 +24,18 @@ from bitwig_agent import mac_processes
 MAX_READ = 64 * 1024 * 1024
 CHUNK = 1024 * 1024
 START_TOLERANCE = timedelta(seconds=120)
-LINE = re.compile(r"\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d{1,2})\.(\d{1,3}) ([^\]]*)\] ?(.*)")
+LINE = re.compile(r"\[(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d{1,3}) ([^\]]*)\] ?(.*)")
 HEADER = re.compile(rb"^\[[^\]\n]*\] ?Starting application version[^\n]*", re.MULTILINE)
+HEADER_NEEDLE = b"Starting application version"
 GRID = re.compile(r"component (\S+) should be rejected from the network because")
 ENGINE = re.compile(r"isEngineReadyChanged\((?:true|false)->(true|false)\)")
 EXCEPTION = re.compile(r"\b(?:[\w$]+\.)*[\w$]*(?:Exception|Error)\b|^Caused by:|^Exception in thread")
 EXTENSION = re.compile(r"extension|controller|script", re.I)
 BENIGN = ("Cannot use realtime priority", "Analyzing audio")
+PROGRESS_NOTIFICATION = re.compile(
+    r"^(?:Loading samples|Opening project|Saving project|Exporting audio|Exporting MIDI"
+    r"|Bouncing|Indexing|Scanning|Collecting files)(?:\b[^:\n]*)?\.\.\.:?$"
+)
 PROBLEM_LEVELS = ("warn", "warning", "error", "severe", "fatal")
 CATEGORIES = ("grid_rejected", "engine", "extension", "exception", "dialog", "other")
 DIALOG_NOTE = (
@@ -67,18 +72,30 @@ def parse_line(line: str) -> tuple[datetime, str, str, str] | None:
     return ts, " ".join(tokens[:-1]), (tokens[-1].lower() if tokens else ""), msg
 
 
+def _split_chunk(piece: bytes, at_start: bool) -> tuple[bytes, bytes]:
+    if at_start:
+        return piece, b""
+    nl = piece.find(b"\n")
+    return (b"", piece) if nl < 0 else (piece[nl + 1 :], piece[: nl + 1])
+
+
 def read_back(path: Path, size: int, done: Callable[[bytes], bool]) -> tuple[int, bytes, bool]:
-    """Read chunks from the end until done(view) or MAX_READ. Returns (offset of view, view, hit cap)."""
-    start, buf = size, b""
+    """Read chunks from the end until done(new_lines) or MAX_READ. Returns (offset of view, view, hit cap)."""
+    start, carry = size, b""
+    chunks: list[bytes] = []
     with path.open("rb") as f:
         while start > 0 and size - start < MAX_READ:
             step = min(CHUNK, start)
             start -= step
             f.seek(start)
-            buf = f.read(step) + buf
-            cut = buf.find(b"\n") + 1 if start > 0 else 0  # drop the partial first line
-            if done(buf[cut:]):
+            raw = f.read(step)
+            chunks.append(raw)
+            new_lines, carry = _split_chunk(raw + carry, start == 0)
+            if new_lines and done(new_lines):
+                buf = b"".join(reversed(chunks))
+                cut = buf.find(b"\n") + 1 if start > 0 else 0
                 return start + cut, buf[cut:], False
+    buf = b"".join(reversed(chunks))
     cut = buf.find(b"\n") + 1 if start > 0 else 0
     return start + cut, buf[cut:], start > 0
 
@@ -108,6 +125,20 @@ def bitwig_processes() -> int | None:
         with contextlib.suppress(OSError):
             count += p.read_text(encoding="utf-8").strip() == "BitwigStudio"
     return count
+
+
+def _iter_headers(data: bytes) -> Iterator[tuple[int, bytes]]:
+    pos, end = 0, len(data)
+    while pos < end:
+        idx = data.find(HEADER_NEEDLE, pos)
+        if idx < 0:
+            break
+        line_start = data.rfind(b"\n", 0, idx) + 1
+        nl = data.find(b"\n", idx)
+        line_end = end if nl < 0 else nl
+        if HEADER.fullmatch(data, line_start, line_end):
+            yield line_start, data[line_start:line_end]
+        pos = line_end + 1
 
 
 def header_time(raw: bytes) -> datetime | None:
@@ -146,6 +177,12 @@ def classify(ts: datetime, component: str, level: str, msg: str) -> dict[str, An
     if m := ENGINE.search(msg):
         return {**event, "category": "engine", "engineReady": m.group(1) == "true"}
     if component == "notifications":
+        if (
+            level not in PROBLEM_LEVELS
+            and not EXCEPTION.search(msg)
+            and PROGRESS_NOTIFICATION.fullmatch(msg) is not None
+        ):
+            return None
         return {**event, "category": "dialog"}
     category = problem_category(component, level, msg)
     return {**event, "category": category} if category else None
@@ -201,7 +238,7 @@ def choose_section(
     if started:
         near = [h for h in sections if abs(h[2] - started) <= START_TOLERANCE]
         if near:
-            if sys.platform == "darwin" and len(near) > 1:
+            if len(near) > 1:
                 reasons.append("multiple Bitwig start headers within 120 s of the process start")
             chosen, method = min(near, key=lambda h: abs(h[2] - started)), "pid_start_time"
         else:
@@ -269,20 +306,19 @@ def _collect_log(
         started, procs = process_start(identity.get("pid")), bitwig_processes()
 
     size = path.stat().st_size
-    threshold = -START_TOLERANCE if sys.platform == "darwin" else START_TOLERANCE
-    target = started + threshold if started else None
+    target = started - START_TOLERANCE if started else None
 
-    def done(view: bytes) -> bool:
-        times = [t for t in (header_time(m.group(0)) for m in HEADER.finditer(view)) if t]
-        return bool(times) and (target is None or min(times) <= target)
+    def done(chunk: bytes) -> bool:
+        for _, raw in _iter_headers(chunk):
+            when = header_time(raw)
+            if when is not None and (target is None or when <= target):
+                return True
+        return False
 
     base, data, capped = read_back(path, size, done)
     end = base + data.rfind(b"\n") + 1
     data = data[: end - base]
-    headers = [
-        (base + m.start(), m.group(0).decode("utf-8", "replace"), header_time(m.group(0)))
-        for m in HEADER.finditer(data)
-    ]
+    headers = [(base + offset, raw.decode("utf-8", "replace"), header_time(raw)) for offset, raw in _iter_headers(data)]
     sections = [(offset, text, when) for offset, text, when in headers if when]
 
     chosen, method, reasons = choose_section(sections, started, instance_error)

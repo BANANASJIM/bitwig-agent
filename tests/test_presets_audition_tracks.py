@@ -685,3 +685,30 @@ def test_no_answered_write_is_ever_missing_from_a_saved_manifest(tmp_path, monke
     play([POLYMER_A, {"track": lead}])
     assert seen
     assert all(seen)
+
+
+def test_unrevealed_blind_rows_include_scan_metadata_without_leaking_notes(tmp_path):
+    kit = Original(
+        "Kit",
+        Preset("Kit Sound", device="Drum Machine", db=-18.0, sounds=frozenset({36, 37}), pads=(36, 37)),
+        note_effects=("Arpeggiator",),
+        input_kind="post_fader",
+        sidechain="pre_fader",
+    )
+    _host, (kit_ref,), _, play = audition(tmp_path, originals=(kit,), presets=(POLYMER_A,))
+    result = play([POLYMER_A, {"track": kit_ref}], blind=True)
+    shown = json.dumps(result)
+    for secret in ("Kit", "Arpeggiator", "Other Track", "Kick", "Warm A", "Audition "):
+        assert secret not in shown, secret
+    sources = {row["scanSource"] for row in result["items"]}
+    assert sources == {"pads", "range"}
+    for row in result["items"]:
+        assert row["scanVelocity"] == 100
+        assert row["scanDuration"] == 0.5
+        assert "notes" not in row
+
+    no_scan = play([POLYMER_A], blind=True, scan=False)
+    (row,) = no_scan["items"]
+    assert "scanSource" not in row
+    assert "scanVelocity" not in row
+    assert "scanDuration" not in row

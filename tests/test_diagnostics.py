@@ -278,17 +278,20 @@ def test_mac_launcher_and_child_count_once(log, mac_ps):
     assert att["uncertainty"] == ["2 Bitwig instances running"]
 
 
-def test_mac_close_starts_across_chunks_remain_uncertain(log, mac_ps, monkeypatch):
-    monkeypatch.setattr(diagnostics, "CHUNK", 180)
-    a, b = NOW - timedelta(seconds=77), NOW - timedelta(seconds=10)
+def _write_two_starts_across_chunks(log, first, second):
     log.write_text(
-        header(a)
-        + line(a, "x", "error", "from A")
-        + line(a, "x", "info", "filler" * 100)
-        + header(b)
-        + line(b, "x", "error", "from B"),
+        header(first)
+        + line(first, "x", "error", "from A")
+        + line(first, "x", "info", "filler" * 100)
+        + header(second)
+        + line(second, "x", "error", "from B"),
         encoding="utf-8",
     )
+
+
+def test_mac_close_starts_across_chunks_remain_uncertain(log, mac_ps, monkeypatch):
+    monkeypatch.setattr(diagnostics, "CHUNK", 180)
+    _write_two_starts_across_chunks(log, NOW - timedelta(seconds=77), NOW - timedelta(seconds=10))
     result = run(bridge=Bridge({"pid": 101, "parentPid": 100}))
     assert [e["message"] for e in result["events"]] == ["from A"]
     att = result["attribution"]
@@ -348,3 +351,112 @@ def test_pre_fetched_status_skips_status_rpc(log):
     result = asyncio.run(diagnostics.diagnostics(NoCallBridge(), {}, 5000, status={"instance": {"pid": 42}}))
     assert [e["message"] for e in result["events"]] == ["reused"]
     assert result["attribution"]["instance"] == {"pid": 42}
+
+
+def test_single_digit_native_timestamps_parse_as_events_not_detail_lines(log):
+    t = datetime(2026, 1, 5, 2, 4, 9, 558000)
+    parsed = diagnostics.parse_line("[2026-12-12 2:48:9.558 X11Display error] X11 connection lost, error 1")
+    assert parsed == (
+        datetime(2026, 12, 12, 2, 48, 9, 558000),
+        "X11Display",
+        "error",
+        "X11 connection lost, error 1",
+    )
+    events = diagnostics.scan(
+        "[2026-1-5 2:4:8.100 float-main error] first error\n"
+        "[2026-1-5 2:4:9.558 X11Display error] X11 connection lost, error 1\n"
+        "[2026-1-5 2:4:9.600 vulkan warn] swapchain recreated\n",
+        cutoff=None,
+    )
+    assert [(e["component"], e["level"], e["message"]) for e in events] == [
+        ("float-main", "error", "first error"),
+        ("X11Display", "error", "X11 connection lost, error 1"),
+        ("vulkan", "warn", "swapchain recreated"),
+    ]
+    assert "detailLines" not in events[0]
+    assert events[1]["time"] == t.isoformat(timespec="milliseconds")
+
+
+def test_linux_close_starts_across_chunks_choose_matching_section_as_uncertain(log, monkeypatch):
+    monkeypatch.setattr(diagnostics.sys, "platform", "linux")
+    monkeypatch.setattr(diagnostics, "CHUNK", 180)
+    a = NOW - timedelta(seconds=100)
+    _write_two_starts_across_chunks(log, a, a + timedelta(seconds=80))
+    monkeypatch.setattr(diagnostics, "process_start", lambda pid: a)
+    result = run({"sinceSeconds": 600})
+    assert [e["message"] for e in result["events"]] == ["from A"]
+    att = result["attribution"]
+    assert (att["method"], att["certain"]) == ("pid_start_time", False)
+    assert any("multiple Bitwig start headers" in reason for reason in att["uncertainty"])
+    assert any("later Bitwig start" in reason for reason in att["uncertainty"])
+
+
+def test_benign_notification_progress_banners_excluded_while_alerts_and_warnings_stay(log):
+    t = NOW - timedelta(seconds=30)
+    log.write_text(
+        header(t - timedelta(seconds=5))
+        + line(t, "notifications", "info", "Loading samples...: ")
+        + line(t, "notifications", "info", "Opening project Bitwig Agent...: ")
+        + line(t, "notifications", "info", "Saving project Bitwig Agent...: ")
+        + line(t, "notifications", "info", "Exporting audio...: ")
+        + line(t, "notifications", "info", "Saving project failed: disk full")
+        + line(t, "notifications", "info", "Scanning plug-ins: java.lang.IllegalStateException")
+        + line(t, "notifications", "info", "Saving project...: disk full")
+        + line(t, "notifications", "info", "Update Available - v6.1.5: A new release is available.")
+        + line(t, "notifications", "warn", "Loading samples...: missing audio file")
+        + line(t, "notifications", "error", "Opening project Foo: corrupt file"),
+        encoding="utf-8",
+    )
+    events = run()["events"]
+    assert [(e["category"], e["level"], e["message"]) for e in events] == [
+        ("dialog", "info", "Saving project failed: disk full"),
+        ("dialog", "info", "Scanning plug-ins: java.lang.IllegalStateException"),
+        ("dialog", "info", "Saving project...: disk full"),
+        ("dialog", "info", "Update Available - v6.1.5: A new release is available."),
+        ("dialog", "warn", "Loading samples...: missing audio file"),
+        ("dialog", "error", "Opening project Foo: corrupt file"),
+    ]
+
+
+def test_read_back_scans_linearly_and_preserves_headers_split_across_chunks(log, monkeypatch):
+    monkeypatch.setattr(diagnostics, "CHUNK", 128)
+    old = NOW - timedelta(minutes=20)
+    current = NOW - timedelta(seconds=30)
+    prefix = line(old - timedelta(hours=1), "x", "info", "ancient " + "z" * 180)
+    content = (
+        prefix
+        + header(old)
+        + line(old, "x", "info", "L" * 300)  # single line longer than CHUNK (tests nl < 0 carry)
+        + "".join(line(old, "x", "info", f"filler-{i:03d} " + "a" * 40) for i in range(80))
+        + header(current)
+        + line(current, "x", "error", "current event")
+    )
+    log.write_text(content, encoding="utf-8")
+    size = log.stat().st_size
+
+    scanned_bytes = 0
+    seen_chunks = 0
+
+    def spy_done(chunk: bytes) -> bool:
+        nonlocal scanned_bytes, seen_chunks
+        scanned_bytes += len(chunk)
+        seen_chunks += 1
+        for match in diagnostics.HEADER.finditer(chunk):
+            when = diagnostics.header_time(match.group(0))
+            if when is not None and when <= current - diagnostics.START_TOLERANCE:
+                return True
+        return False
+
+    base, data, capped = diagnostics.read_back(log, size, spy_done)
+    assert capped is False
+    assert base > 0
+    assert header(old).encode("utf-8") in data
+    assert b"current event" in data
+    assert seen_chunks > 20
+    assert scanned_bytes <= size
+
+    monkeypatch.setattr(diagnostics.sys, "platform", "linux")
+    monkeypatch.setattr(diagnostics, "process_start", lambda pid: current)
+    result = run({"sinceSeconds": 600})
+    assert [e["message"] for e in result["events"]] == ["current event"]
+    assert result["attribution"]["certain"] is True

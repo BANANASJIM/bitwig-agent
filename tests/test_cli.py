@@ -1673,3 +1673,124 @@ async def test_post_dispatch_encoding_and_value_errors_never_exit_usage(host, mo
     assert read_internal.code == cli.EXIT_ERROR
     err = json.loads(read_internal.stderr)
     assert (err["code"], err["reason"]) == ("internal", "internal")
+
+
+async def test_notes_get_grid_value_error_exits_usage_not_unknown_write(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    clip_result = {
+        "ref": CLIP_REF,
+        "loop": {"start": 0, "length": 300},
+        "count": 0,
+        "complete": True,
+        "exact": True,
+        "notes": [],
+    }
+    reply_with(host, clip_result)
+    out = await cli.execute(["notes", "get", f"--target={json.dumps(CLIP_REF)}", "--format=grid"])
+    assert (out.code, out.stdout) == (cli.EXIT_USAGE, "")
+    err = json.loads(out.stderr)
+    assert (err["code"], err["reason"]) == ("invalid_params", "invalid_params")
+    assert "outcome" not in err
+    assert "256 beats" in err["message"]
+
+    reply_with(host, {**clip_result, "loop": {"start": 0, "length": 0}})
+    empty_out = await cli.execute(["notes", "get", f"--target={json.dumps(CLIP_REF)}", "--format=grid"])
+    assert (empty_out.code, empty_out.stdout) == (cli.EXIT_USAGE, "")
+    assert json.loads(empty_out.stderr)["code"] == "invalid_params"
+
+    reply_with(host, {"outcome": "unknown", "reason": "not_observed", "message": "fallback failed"})
+    unknown_out = await cli.execute(["notes", "get", f"--target={json.dumps(CLIP_REF)}", "--format=grid"])
+    assert (unknown_out.code, unknown_out.stderr) == (cli.EXIT_UNKNOWN, "")
+    assert json.loads(unknown_out.stdout)["outcome"] == "unknown"
+
+    reply_with(host, clip_result)
+    monkeypatch.setattr(cli, "respond", lambda *_args: (_ for _ in ()).throw(RuntimeError("render boom")))
+    internal_out = await cli.execute(["notes", "get", f"--target={json.dumps(CLIP_REF)}"])
+    assert (internal_out.code, internal_out.stdout) == (cli.EXIT_ERROR, "")
+    internal_err = json.loads(internal_out.stderr)
+    assert (internal_err["code"], internal_err["reason"]) == ("internal", "internal")
+    assert "no write ran" in internal_err["message"]
+
+
+@pytest.mark.parametrize(
+    ("method", "argv"),
+    [
+        ("project.open", ["project", "open", "--path=/tmp/demo.bwproject"]),
+        ("dialog.answer", ["dialog", "answer", "--button=ok", '--expect={"title":"Confirm"}']),
+        ("launcher.stop", ["launcher", "stop", "--target=all"]),
+        ("ack", ["ack", "--id=routing.quarantine"]),
+    ],
+)
+async def test_state_changing_calls_stay_fail_closed_on_interrupt_and_post_dispatch_error(
+    host, monkeypatch, method, argv
+):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+
+    async def abort_invoke(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "invoke", abort_invoke)
+    progress = cli.Progress()
+    with pytest.raises(KeyboardInterrupt):
+        await cli.execute(argv, progress=progress)
+    interrupted = cli.interrupted(progress)
+    assert (interrupted.code, interrupted.stderr) == (cli.EXIT_INTERRUPTED, "")
+    interrupted_payload = json.loads(interrupted.stdout)
+    assert (interrupted_payload["outcome"], interrupted_payload["reason"], interrupted_payload["method"]) == (
+        "unknown",
+        "cancelled",
+        method,
+    )
+
+    monkeypatch.undo()
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    reply_with(host, {"outcome": "applied", "verification": "api_readback"})
+    monkeypatch.setattr(cli, "respond", lambda *_args: (_ for _ in ()).throw(RuntimeError("post-dispatch boom")))
+    failed = await cli.execute(argv)
+    assert (failed.code, failed.stderr) == (cli.EXIT_UNKNOWN, "")
+    failed_payload = json.loads(failed.stdout)
+    assert (failed_payload["outcome"], failed_payload["reason"], failed_payload["method"]) == (
+        "unknown",
+        "internal",
+        method,
+    )
+
+
+def test_space_separated_negative_numbers_parse_on_non_string_flags_and_reject_strings():
+    assert args_of("clips.gain", ["--deltaDb", "-3"]) == {"deltaDb": -3}
+    assert args_of("clips.pitch", ["--semitones", "-12"]) == {"semitones": -12}
+    assert args_of("modulators.map", ["--amount", "-0.5"]) == {"amount": -0.5}
+    assert args_of("modulators.map", ["--amount", "-1.5e-1"]) == {"amount": -0.15}
+    assert args_of("parameters.set", ["--value", "-0.60206"]) == {"value": -0.60206}
+    assert args_of("audio.excerpt", ["--offsetBeats", "-4"]) == {"offsetBeats": -4}
+    assert args_of("clips.pitch", ["--semitones", "-0"]) == {"semitones": 0}
+    assert args_of("tracks.set", [TARGET_FLAG, "--name=-7"])["name"] == "-7"
+
+    for method, rest in (
+        ("tracks.set", [TARGET_FLAG, "--name", "-7"]),
+        ("tracks.set", [TARGET_FLAG, "--name", "-7 Bass"]),
+        ("clips.pitch", ["--semitones"]),
+        ("clips.pitch", ["--semitones", "--dryRun"]),
+        ("clips.pitch", ["--semitones", "-x"]),
+        ("clips.pitch", ["--semitones", "-01"]),
+        ("clips.pitch", ["--semitones", "-.5"]),
+        ("clips.pitch", ["--semitones", "-1."]),
+    ):
+        with pytest.raises(ValueError, match="needs a value"):
+            args_of(method, rest)
+
+
+async def test_help_batch_schema_returns_json_for_all_exposed_methods():
+    for argv in (["help", "batch", "--schema"], ["batch", "--help", "--schema"]):
+        out = await cli.execute(argv)
+        assert (out.code, out.stderr) == (0, "")
+        payload = json.loads(out.stdout)
+        assert payload == views.method("batch")
+    for argv in (["help", "batch"], ["batch", "--help"]):
+        plain = await cli.execute(argv)
+        assert (plain.code, plain.stderr) == (0, "")
+        assert "JSON Lines" in plain.stdout
+    for name in views.names():
+        out = await cli.execute(["help", name, "--schema"])
+        assert (out.code, out.stderr) == (0, ""), name
+        assert json.loads(out.stdout)["method"] == name
