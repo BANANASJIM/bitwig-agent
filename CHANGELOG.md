@@ -6,6 +6,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-26
+
 ### Added
 
 - Synced `names_6_1_10_windows.json` against Bitwig Studio 6.1.10 on Windows to add `parameter.domain`, `parameter.unitOwner.domain`, `clip.launch.seed` and `clip.launch.setSeed` (verified against the Windows 6.1.10 JAR), and recorded Windows 6.1.10 smoke verification results and live audio boundaries in `VERIFICATION.md`, `INSTALL.md`, `README.md` and `USAGE.md` (#429, #542).
@@ -468,7 +470,8 @@ Same host boundary as 0.2.0: Bitwig 6.1.4 (API 25) with the exact loaded-JAR gat
 
 Earlier releases (0.1.0, 0.1.1) are described on the [GitHub releases page](https://github.com/BANANASJIM/bitwig-agent/releases).
 
-[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.3
 [0.10.2]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.2
 [0.10.1]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.1
 [0.10.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.0
