@@ -15,8 +15,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from . import propertynumbers
-from .bytecode import Rename, constant_indexes, member_ref, rename_desc, tokens
-from .classfile import ClassFile, Member
+from .bytecode import Rename, class_name, constant_indexes, member_ref, rename_desc, tokens
+from .classfile import ACC_INTERFACE, ACC_PRIVATE, ACC_PUBLIC, ACC_STATIC, ClassFile, Member
 from .classmap import MEMBER_FLAGS, ClassMap, is_obfuscated_member, mask_member
 from .hierarchy import Hierarchy
 from .propertynumbers import Key
@@ -168,7 +168,7 @@ class Members:
             if index is None or (ref := member_ref(c.cp, index)) is None:
                 continue
             tag, owner, desc = c.cp[index][1], ref[1], ref[3]
-            out[j] = f"{op:02x} R{tag}:{nc(owner)}.{self.canonical_member(ref, side)}:{nd(desc)}" + (
+            out[j] = f"{op:02x} R{tag}:{class_name(owner, nc, nd)}.{self.canonical_member(ref, side)}:{nd(desc)}" + (
                 " " + out[j].rsplit(" ", 1)[-1] if op in INVOKE_WITH_EXTRA else ""
             )
         return out
@@ -284,22 +284,43 @@ class Members:
                     found += self.put(a, ka, hits[0], "unique strict-canonical body among same-descriptor overloads")
         return found
 
+    def overrides(self, sub: str, sup: str, name: str, desc: str) -> bool:
+        """Whether `sub`'s declaration of `(name, desc)` overrides or implements `sup`'s."""
+        m_sub = next((m for m in self.cm.old[sub].methods if m.name == name and m.desc == desc), None)
+        m_sup = next((m for m in self.cm.old[sup].methods if m.name == name and m.desc == desc), None)
+        if m_sub is None or m_sup is None or (m_sub.access | m_sup.access) & (ACC_STATIC | ACC_PRIVATE):
+            return False
+        if self.cm.old[sup].access & ACC_INTERFACE:
+            return bool(m_sub.access & m_sup.access & ACC_PUBLIC)
+        overridden = self.old.overridden(sub, name, desc)
+        return overridden[:1] == [sub] and sup in overridden
+
+    def family_names(self, a: str, ka: Key) -> Counter[str]:
+        """New names already aligned for overrides or overridden declarations of `ka` around `a`."""
+        names: Counter[str] = Counter()
+        supers = self.old.supers(a)
+        seen = set(supers)
+        relatives = [(a, r, r) for r in supers] + [(r, a, r) for r in sorted(self.old.subs(a) - seen)]
+        for sub, sup, relative in relatives:
+            if relative in self.cm.forward and relative in self.cm.old and self.overrides(sub, sup, ka[1], ka[2]):
+                kb = self.align(relative).pairs.get(ka)
+                if kb:
+                    names[kb[1]] += 1
+        return names
+
     def override_families(self, a: str) -> int:
         """An aligned override or implementation elsewhere in the hierarchy fixes the family's new name."""
-        al, found = self.alignments[a], 0
+        al, methods, found = self.alignments[a], keyed(self.cm.old[a], "m"), 0
         for olds, news in al.groups:
             for ka in olds:
-                if ka in al.pairs or ka[0] != "m" or ka[1] == "<init>":
+                if (
+                    ka in al.pairs
+                    or ka[0] != "m"
+                    or ka[1] == "<init>"
+                    or methods[ka].access & (ACC_STATIC | ACC_PRIVATE)
+                ):
                     continue
-                names: Counter[str] = Counter()
-                for relative in set(self.old.supers(a)) | self.old.subs(a):
-                    if relative not in self.cm.forward or relative not in self.cm.old:
-                        continue
-                    if not any(m.name == ka[1] and m.desc == ka[2] for m in self.cm.old[relative].methods):
-                        continue
-                    kb = self.align(relative).pairs.get(ka)
-                    if kb:
-                        names[kb[1]] += 1
+                names = self.family_names(a, ka)
                 if len(names) == 1:
                     kb = ("m", next(iter(names)), self.cm.translate(ka[2]))
                     if kb in news and kb not in al.inverse:

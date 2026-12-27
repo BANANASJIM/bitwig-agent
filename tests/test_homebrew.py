@@ -157,3 +157,22 @@ def test_homebrew_workflow_uses_pinned_actions_least_privilege_and_offline_smoke
     assert "${{ inputs." not in "\n".join(
         line for line in workflow.splitlines() if "INPUT_" not in line and "group:" not in line and "if:" not in line
     )
+
+
+@pytest.mark.parametrize("relpath", [".github/workflows/homebrew.yml", "packaging/homebrew/README.md"])
+def test_homebrew_wheel_resolution_pins_macos_14_platform(relpath):
+    root = Path(__file__).resolve().parents[1]
+    text = re.sub(r"\\\n\s*", " ", (root / relpath).read_text(encoding="utf-8"))
+    commands = [line for line in text.splitlines() if "pip --isolated install" in line]
+    assert commands, f"Expected a pip wheel-resolution command in {relpath}"
+    for command in commands:
+        for flag in ("--dry-run", "--ignore-installed", "--only-binary=:all:", "--platform macosx_14_0_arm64"):
+            assert flag in command, f"Missing {flag!r} in {relpath}: {command}"
+
+
+def test_supported_platform_enforces_macos_14_arm64_ceiling():
+    assert homebrew.supported_platform("pkg-1.0-cp313-cp313-macosx_14_0_arm64.whl")
+    assert homebrew.supported_platform("pkg-1.0-cp313-cp313-macosx_14_0_universal2.whl")
+    assert homebrew.supported_platform("pkg-1.0-py3-none-any.whl")
+    assert not homebrew.supported_platform("pkg-1.0-cp313-cp313-macosx_15_0_arm64.whl")
+    assert not homebrew.supported_platform("pkg-1.0-cp313-cp313-macosx_15_0_universal2.whl")

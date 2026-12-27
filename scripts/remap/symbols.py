@@ -6,6 +6,7 @@ from typing import Any
 
 from .classfile import ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC, ACC_STATIC, Member
 from .classmap import MEMBER_FLAGS, ClassMap, is_obfuscated_member, mask_member
+from .hierarchy import Hierarchy
 from .inventory import CLASS_KINDS, Symbol
 from .members import Key, Members, keyed, ordered
 
@@ -27,6 +28,18 @@ def symbol_key(s: Symbol) -> str:
     return f"{java(s.owner)}.{s.name}" + (":" + s.desc if s.kind == "CONST" else s.desc)
 
 
+def resolve_field(hierarchy: Hierarchy, owner: str, name: str, desc: str) -> tuple[str | None, Key | None]:
+    """The declaring class and field key reached on `owner`, matching by descriptor when given or by name alone."""
+    if desc:
+        decl = hierarchy.declaring(owner, name, desc, field=True)
+        return decl, ("f", name, desc) if decl else None
+    for n in hierarchy.field_order(owner):
+        found = next((f.desc for f in hierarchy.jar[n].fields if f.name == name), None)
+        if found is not None:
+            return n, ("f", name, found)
+    return None, None
+
+
 class Mapper:
     def __init__(self, cm: ClassMap, members: Members) -> None:
         self.cm, self.members = cm, members
@@ -34,12 +47,10 @@ class Mapper:
 
     def resolve(self, s: Symbol) -> tuple[str | None, Key | None]:
         """The old declaring class and member a lookup of `s` reaches."""
-        old = self.cm.old
         if s.kind == "CONST":
-            desc = next((f.desc for f in old[s.owner].fields if f.name == s.name), None)
-            return s.owner, ("f", s.name, desc) if desc else None
+            return resolve_field(self.members.old, s.owner, s.name, s.desc)
         if s.kind in ("CTOR", "DECLARED"):
-            found = any(m.name == s.name and m.desc == s.desc for m in old[s.owner].methods)
+            found = any(m.name == s.name and m.desc == s.desc for m in self.cm.old[s.owner].methods)
             return s.owner, ("m", s.name, s.desc) if found else None
         decl, m = self.members.old.public_method(s.owner, s.name, s.desc)
         return decl, ("m", s.name, m.desc) if m else None
@@ -120,6 +131,21 @@ class Mapper:
             return rec
         return self.mapped(s, decl, ka, kb, rec)
 
+    def resolution_error(self, s: Symbol, bd: str, kb: Key) -> str | None:
+        if s.kind not in ("METHOD", "OVERRIDE", "CONST"):
+            return None
+        if s.owner not in self.cm.forward:
+            return f"owner {java(s.owner)} unmapped"
+        new_owner = self.cm.forward[s.owner]
+        if s.kind == "CONST":
+            hit, found = resolve_field(self.members.new, new_owner, kb[1], kb[2] if s.desc else "")
+            if (hit, found) != (bd, kb):
+                target = f"{hit}.{found[1]}:{found[2]}" if hit and found else str(hit)
+                return f"RESOLUTION via {java(new_owner)} hits {target}"
+            return None
+        hit = self.members.new.public_method(new_owner, kb[1], kb[2])[0]
+        return None if hit == bd else f"RESOLUTION via {java(new_owner)} hits {hit}"
+
     def mapped(self, s: Symbol, decl: str, ka: Key, kb: Key, rec: Record) -> Record:
         bd = self.cm.forward[decl]
         ma, mb = keyed(self.cm.old[decl], ka[0])[ka], keyed(self.cm.new[bd], kb[0])[kb]
@@ -136,11 +162,9 @@ class Mapper:
         flags_ok = (ma.access & COMPARED_FLAGS) == (mb.access & COMPARED_FLAGS)
         if not flags_ok:
             how += f"; ACCESS FLAGS {ma.access:#x}->{mb.access:#x}"
-        if s.kind in ("METHOD", "OVERRIDE"):
-            hit, _ = self.members.new.public_method(new_owner, kb[1], kb[2])
-            if hit != bd:
-                how += f"; RESOLUTION via {java(new_owner)} hits {hit}"
-                flags_ok = False
+        if error := self.resolution_error(s, bd, kb):
+            how += f"; {error}"
+            flags_ok = False
         class_status, class_evidence = self.class_state(decl)
         sound = rec.get("body", "no-body") in SOUND_BODIES and "masked" not in rec.get("body_note", "")
         if how.startswith(("property-number", "unique-descriptor")) and flags_ok and class_status == "exact" and sound:
