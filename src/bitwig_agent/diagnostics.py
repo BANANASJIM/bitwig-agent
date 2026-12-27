@@ -170,7 +170,7 @@ def classify(ts: datetime, component: str, level: str, msg: str) -> dict[str, An
         "time": ts.isoformat(timespec="milliseconds"),
         "level": level,
         "component": component,
-        "message": msg[:300],
+        "message": msg,
     }
     if m := GRID.search(msg):
         return {**event, "category": "grid_rejected", "gridComponent": m.group(1)}
@@ -211,12 +211,12 @@ def scan(text: str, cutoff: datetime | None) -> list[dict[str, Any]]:
         folding = event is not None
         if event is None:
             continue
-        key = (event["category"], level, component, event["message"])
+        key = {k: v for k, v in event.items() if k != "time"}
         if key == last_key:
             events[-1]["count"] += 1
             events[-1]["lastTime"] = event["time"]
         else:
-            events.append({**event, "count": 1})
+            events.append({**event, "message": event["message"][:300], "count": 1})
             last_key = key
     return events
 

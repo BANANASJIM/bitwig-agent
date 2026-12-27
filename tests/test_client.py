@@ -146,9 +146,10 @@ def test_nonfinite_parameter_values_rejected():
 
 
 def test_port_environment(monkeypatch):
-    monkeypatch.setenv("BITWIG_AGENT_PORT", "62222")
-    assert configured_port() == 62222
-    for value in ["0", "65536", "not-a-port"]:
+    for value in ("1", "00001", "62222", "65535"):
+        monkeypatch.setenv("BITWIG_AGENT_PORT", value)
+        assert configured_port() == int(value)
+    for value in ["", "0", "65536", "000001", "\u0967\u0968\u0969", "\uff11", "1\n", "+1", "not-a-port", "1" * 4301]:
         monkeypatch.setenv("BITWIG_AGENT_PORT", value)
         with pytest.raises(InputError, match="BITWIG_AGENT_PORT must be in"):
             configured_port()

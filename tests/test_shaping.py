@@ -103,6 +103,14 @@ async def test_mcp_returns_a_text_view_as_text_content_only(host, monkeypatch):
     assert host.requests[-1]["params"] == {"target": CLIP_REF}
 
 
+@pytest.mark.parametrize("fmt", ["jsonl", "csv", "tsv"])
+def test_diagnostics_rows_warn_when_the_time_window_dropped_events(fmt):
+    result = {"window": {"sinceSeconds": 300}, "events": [{"message": "last"}], "droppedOlderEvents": 2}
+    shaped = shaping.apply("diagnostics.get", result, Shape(fmt))
+    assert [w["warning"] for w in shaped.warnings] == ["partial"]
+    assert shaping.apply("diagnostics.get", {**result, "droppedOlderEvents": 0}, Shape(fmt)).warnings == ()
+
+
 async def test_mcp_fields_project_the_json_result_and_warn_as_extra_text(host, monkeypatch):
     monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
     host.reply = lambda request: {"id": request["id"], "result": TRACKS}

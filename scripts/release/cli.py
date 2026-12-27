@@ -97,6 +97,9 @@ def check_recipe(recipe: Recipe, version: str, previous: Recipe) -> dict[str, st
     if recipe.version != version:
         raise ReleaseError(f"AUR recipe pkgver is {recipe.version}, not {version}")
     digests = recipe.digests()
+    for asset in names(version)[1:]:
+        if asset not in digests:
+            raise ReleaseError(f"The AUR recipe does not download {asset}")
     stale = set(digests.values()) & set(previous.checksums)
     if stale:
         raise ReleaseError(f"AUR recipe still carries the previous release's sha256sums: {sorted(stale)}")
@@ -381,8 +384,6 @@ def verify_tag(root: Path, name: str) -> None:
     digests = check_recipe(Recipe.read(root), version, recipe_at(root, previous))
     report(f"ok: pyproject.toml, PKGBUILD and .SRCINFO at {version}; no sha256sum is {previous}'s")
     sdist = names(version)[1]
-    if sdist not in digests:
-        raise ReleaseError(f"The AUR recipe does not download {sdist}")
     check_reproducible(root, sdist, digests[sdist])
 
 

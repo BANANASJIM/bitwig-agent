@@ -7,6 +7,7 @@ A release changes only the version, pkgrel and source checksums; the field edits
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import ReleaseError
 
@@ -62,7 +63,15 @@ class Recipe:
     @property
     def assets(self) -> list[str]:
         """The release asset name each source downloads (the URL's last segment), in source order."""
-        return [source.rpartition("::")[2].rpartition("/")[2] for source in self.fields("source")]
+        tag = f"v{self.version}"
+        assets = []
+        for source in self.fields("source"):
+            url = source.rpartition("::")[2]
+            directory, _, asset = urlsplit(url).path.rpartition("/")
+            if not directory.endswith(f"/releases/download/{tag}") or not asset:
+                raise ReleaseError(f"AUR source must download a release asset from tag {tag}: {url}")
+            assets.append(asset)
+        return assets
 
     def digests(self) -> dict[str, str]:
         return dict(zip(self.assets, self.checksums, strict=True))

@@ -49,12 +49,35 @@ def test_file_insertion_preserves_path_and_omits_id():
     assert params == args
 
 
+def test_relative_preset_roots_give_absolute_insert_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "installed-packages").mkdir()
+    root = tmp_path / "Library"
+    root.mkdir()
+    preset = root / "Warm Room.bwpreset"
+    preset.touch()
+    monkeypatch.setenv("BITWIG_PRESET_ROOTS", "installed-packages/../Library")
+    result = search({})
+    assert result["roots"] == [str(root.resolve())]
+    (hit,) = result["presets"]
+    assert hit["source"] == "user"
+    assert hit["path"] == str(preset.resolve())
+    params, _ = validate_call("devices.insert", {"to": TRACK_REF, "insert": hit["insert"]})
+    assert params["insert"]["path"] == str(preset.resolve())
+    if str(root).startswith("/"):
+        doubled = search({}, [("user", tmp_path.parent / ("/" + str(root)))])
+        assert doubled["roots"] == [str(root.resolve())]
+        assert validate_call("devices.insert", {"to": TRACK_REF, "insert": doubled["presets"][0]["insert"]})[0][
+            "insert"
+        ]["path"] == str(preset.resolve())
+
+
 def test_a_presets_search_hit_inserts_unchanged(tmp_path):
     preset = tmp_path / "Warm Pad.bwpreset"
     preset.write_bytes(b"")
     hit = search({}, [("user", tmp_path)])["presets"][0]
     params, _ = validate_call("devices.insert", {"to": TRACK_REF, "insert": hit["insert"]})
-    assert params["insert"] == {"kind": "file", "path": str(preset)}
+    assert params["insert"] == {"kind": "file", "path": str(preset.resolve())}
 
 
 def test_an_integer_position_is_refused_in_one_readable_sentence():

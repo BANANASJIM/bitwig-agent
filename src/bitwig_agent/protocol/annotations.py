@@ -1,4 +1,4 @@
-"""Behaviour hints for a method: derived from its verb, explicit only for a custom verb."""
+"""Behaviour hints for a method: derived from its verb, overridden for methods with different effects."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def verb(method: str) -> str:
 
 
 def resolve(method: str, explicit: Annotations | None) -> Annotations:
-    """The explicit annotations of a custom verb, else the ones its verb carries."""
+    """Use the method's explicit hints when present, otherwise its verb's defaults."""
     return explicit if explicit is not None else VERBS[verb(method)]
 
 

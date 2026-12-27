@@ -20,6 +20,15 @@ def exported(**args):
     return host, out, intent.export(out)
 
 
+@pytest.mark.parametrize("signature", ["2+3/8", "3+3+2/8", "12+3/16", "3/4,16", "3+3+2/8,16"])
+def test_grouped_time_signature_survives_intent_export(signature):
+    _, view = run()
+    view["song"]["timeSignature"] = signature
+    doc = Intent.model_validate(intent.export(view))
+    assert doc.song is not None
+    assert doc.song.timeSignature == signature
+
+
 def test_the_example_round_trips_through_the_schema():
     parsed = Intent.model_validate(INTENT_EXAMPLE)
     assert parsed.model_dump(exclude_none=True, by_alias=True, mode="json") == INTENT_EXAMPLE
@@ -32,6 +41,12 @@ def test_the_example_round_trips_through_the_schema():
         {"intent": 2},
         {"intent": 1, "unknown": 1},
         {"intent": 1, "song": {"bpm": 0}},
+        {"intent": 1, "song": {"timeSignature": "2++3/8"}},
+        {"intent": 1, "song": {"timeSignature": "2+0/8"}},
+        {"intent": 1, "song": {"timeSignature": "2+3/0"}},
+        {"intent": 1, "song": {"timeSignature": "3/4,"}},
+        {"intent": 1, "song": {"timeSignature": "3/4,0"}},
+        {"intent": 1, "song": {"timeSignature": "3/4,16,8"}},
         {"intent": 1, "bars": {"x": {"chord": "F"}}},
         {"intent": 1, "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": "H4", "duration": 1}]}}}},
         {"intent": 1, "notes": {"Lead": {"rules": {"1-8": {"range": [80, 60]}}}}},

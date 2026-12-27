@@ -661,6 +661,7 @@ SPECS: dict[str, ToolSpec] = {
         AudioAnalyzeArgs,
         AUDIO_ANALYZE_DESCRIPTION,
         True,
+        annotations=SET,
         examples=(
             {"path": "/tmp/bitwig-capture.wav", "mode": "level"},
             {"path": "/tmp/ducked.wav", "mode": "level", "bpm": 128, "windowBeats": 1, "reference": "/tmp/dry.wav"},

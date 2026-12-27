@@ -987,6 +987,22 @@ def lines_of(*calls):
     return "\n".join(json.dumps(call) for call in calls) + "\n"
 
 
+def test_batch_only_lf_separates_json_lines():
+    params = {"name": "one\u2028two\u2029three"}
+    row = json.dumps({"method": "tracks.set", "params": params}, ensure_ascii=False)
+    assert cli.parse_batch(f"{row}\r\n\n{row}\n") == [(1, "tracks.set", params), (3, "tracks.set", params)]
+    with pytest.raises(ValueError, match="line 2: not strict JSON"):
+        cli.parse_batch(f"{row}\ninvalid")
+
+
+async def test_oversized_port_is_an_input_error_before_a_write(monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", "9" * 4301)
+    out = await cli.execute(["transport", "set", "--tempo=120"])
+    assert out.code == 2
+    assert "BITWIG_AGENT_PORT" in json.loads(out.stderr)["message"]
+    assert out.stdout == ""
+
+
 async def test_batch_runs_lines_in_order_and_prints_one_result_line_each(host, monkeypatch):
     monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
     reply_with(host, {"outcome": "applied"})

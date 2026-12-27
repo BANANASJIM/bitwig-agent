@@ -29,12 +29,31 @@ def test_committed_transcripts_load_under_their_scenario_and_fixtures_say_so():
     assert {name for name, item in found.items() if item.provenance == "fixture"} <= FIXTURES
 
 
-@pytest.mark.parametrize("text", ["/home/someone/x.bwpreset", "open '--path=/srv/p/a.bwproject'", "C:\\Users\\a"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/home/someone/x.bwpreset",
+        "open '--path=/srv/p/a.bwproject'",
+        "C:\\Users\\a",
+        "/My Library/Private Project.bwproject",
+        "--path=/External Disk/Library/a.wav",
+        "/My Recording.wav",
+        "C:/Program Files/Library/a.wav",
+    ],
+)
 def test_a_transcript_with_an_absolute_path_is_refused(text):
     data = transcript.load(SCENARIO).model_dump()
     data["calls"][0]["argv"].append(text)
     with pytest.raises(ValidationError, match="an absolute path is left after scrubbing"):
         transcript.Transcript.model_validate(data)
+
+
+def test_known_root_with_spaces_is_scrubbed_without_flagging_relative_paths_or_labels():
+    scrub = transcript.scrubber({"/External Disk/My Library": "<run>"}, "tester")
+    data = transcript.load(SCENARIO).model_dump()
+    args = ["--path=/External Disk/My Library/a b.wav", "a/b", "C# / Db", "https://example.org/a"]
+    data["calls"][0]["argv"] = scrub(args)
+    assert transcript.Transcript.model_validate(data).calls[0].argv == ["--path=<run>/a b.wav", *args[1:]]
 
 
 def test_scrubbing_replaces_paths_and_the_user_and_blanks_licence_fields():

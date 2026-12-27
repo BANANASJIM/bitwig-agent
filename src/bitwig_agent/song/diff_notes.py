@@ -16,13 +16,17 @@ that was incomplete (that bar is `unknown`).
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 from bitwig_agent.analysis.pitch import note_name, parse_key, pitch_class
 from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.project_analysis.model import Region
+from bitwig_agent.protocol.base import InputError
+from bitwig_agent.protocol.clips import canonical
 from bitwig_agent.song import suggest
 from bitwig_agent.song.constants import DEFAULT_VELOCITY
 from bitwig_agent.song.findings import EPS, Context, bars_of, finding, span, within
@@ -35,13 +39,56 @@ Edit = tuple[Region | None, float]
 """A clip and the content beat an edit touches."""
 
 
+class NoteError(InputError):
+    """An invalid note or note-rule specification in a song.diff intent."""
+
+
 def midi_of(pitch: int | str) -> int:
     """A MIDI number, or a scientific name where 60 is C4: "Bb3" -> 58."""
-    if isinstance(pitch, int):
+    if isinstance(pitch, int) and not isinstance(pitch, bool):
         return pitch
-    name, octave = NAME.fullmatch(pitch).groups()  # type: ignore[union-attr]  # schema-checked
+    match = NAME.fullmatch(pitch) if isinstance(pitch, str) else None
+    if match is None:
+        raise NoteError(f"invalid pitch: {pitch!r}")
+    name, octave = match.groups()
     natural = pitch_class(name[0]) + {"#": 1, "b": -1}.get(name[1:], 0)
     return (int(octave) + 1) * 12 + natural
+
+
+def grid_step(spec: Any, path: str = "grid") -> float:
+    """Beat spacing for a grid rule such as '1/16'; rejects zero or non-positive denominators."""
+    match = GRID_STEP.fullmatch(spec) if isinstance(spec, str) else None
+    denom = int(match.group(1)) if match is not None else 0
+    if denom <= 0:
+        raise NoteError(f"{path} ({spec!r}) must have a positive denominator, such as '1/16'")
+    return 4 / denom
+
+
+def normalize_note(note: dict[str, Any], path: str, beats_per_bar: float, bar_start: float) -> dict[str, Any]:
+    """Validate an exact-note onset against [0, beatsPerBar) under Bitwig tick canonicalization and drop null optionals."""
+    beat = note["beat"]
+    if (
+        isinstance(beat, bool)
+        or not isinstance(beat, (int, float))
+        or not math.isfinite(beat)
+        or not (0 <= beat < beats_per_bar)
+        or not (Decimal(0) <= canonical(beat) < Decimal(beats_per_bar))
+        or not (canonical(bar_start) <= canonical(bar_start + beat) < canonical(bar_start + beats_per_bar))
+    ):
+        raise NoteError(f"{path}.beat ({beat!r}) must satisfy 0 <= beat < beatsPerBar ({beats_per_bar:g})")
+    cleaned = {k: v for k, v in note.items() if v is not None}
+    cleaned["pitch"] = midi_of(cleaned["pitch"])
+    return cleaned
+
+
+def normalize_rule(rule: dict[str, Any], path: str) -> dict[str, Any]:
+    """Drop explicit null optional fields from a note rule and validate non-null grid/scale specs."""
+    cleaned = {k: v for k, v in rule.items() if v is not None}
+    if "grid" in cleaned:
+        grid_step(cleaned["grid"], f"{path}.grid")
+    if "scale" in cleaned:
+        parse_key(cleaned["scale"])
+    return cleaned
 
 
 class Index:
@@ -65,7 +112,9 @@ class Index:
         return self.by.get((track, bar), [])
 
     def unknown(self, track: str, bar: int) -> str | None:
-        """Why a track's notes in a bar are not known: a clip that could not be read whole there, or the view's cut."""
+        """Why a track's notes in a bar are not known: excluded by trackFilter, an unreadable clip, or the view's cut."""
+        if not self.c.track_included(track):
+            return "not_in_file"
         if self.c.unreadable(track, bar):
             return "notes"
         return "truncated" if self.cut is not None and bar >= self.cut else None
@@ -82,7 +131,8 @@ class Index:
 
 def want_tracks(c: Context, ix: Index, name: str) -> list[str]:
     if name == "*":
-        return [t for t in dict.fromkeys(ix.tracks) if t not in c.skip and c.scope.track(t)]
+        tracks = list(dict.fromkeys([*ix.tracks, *c.filtered_out_tracks(note_only=True)]))
+        return [t for t in tracks if t not in c.skip and c.scope.track(t)]
     return [] if name in c.skip or not c.scope.track(name) else [name]
 
 
@@ -147,8 +197,10 @@ def offer_edit(ix: Index, found: dict[str, Any], calls: list[dict[str, Any]], ed
 
 
 def new_note(want: dict[str, Any], beat: float, matched: dict[str, Any] | None = None) -> dict[str, Any]:
-    out: dict[str, Any] = {"beat": beat, "pitch": want["pitch"], "duration": want["duration"]}
-    out["velocity"] = want.get("velocity", matched["velocity"] if matched else DEFAULT_VELOCITY)
+    velocity = want.get("velocity")
+    if velocity is None:
+        velocity = matched["velocity"] if matched else DEFAULT_VELOCITY
+    out: dict[str, Any] = {"beat": beat, "pitch": want["pitch"], "duration": want["duration"], "velocity": velocity}
     return out | ({"channel": want["channel"]} if want.get("channel") else {})
 
 
@@ -172,7 +224,7 @@ def pair_notes(
                     j
                     for j in pool
                     if abs(actual[j]["beat"] - want[i]["beat"]) <= tolerance
-                    and want[i].get("channel", actual[j]["channel"]) == actual[j]["channel"]
+                    and (want[i].get("channel") is None or want[i]["channel"] == actual[j]["channel"])
                 ),
                 key=lambda j: (abs(actual[j]["beat"] - want[i]["beat"]), j),
             )
@@ -195,14 +247,27 @@ def pair_notes(
     return matched, [i for i in range(len(want)) if i not in matched]
 
 
+def track_refs(c: Context, track: str) -> dict[str, Any]:
+    rows = c.track_rows(track)
+    return {"track": rows[0]["ref"]} if len(rows) == 1 else {"tracks": [r["ref"] for r in rows]}
+
+
+def scope_span(c: Context, key: str) -> tuple[int, int] | None:
+    first, last = span(key)
+    if c.scope.bars is not None:
+        first = max(first, c.scope.bars[0])
+        last = min(last, c.scope.bars[1])
+    return (first, last) if first <= last else None
+
+
 def exact_bar(c: Context, ix: Index, at: tuple[str, int, str], notes: list[dict[str, Any]]) -> None:
     track, bar, key = at
     id0, path = f"L2.{track}.{bar}", f"notes.{track}.exact.{key}"
-    refs = {"track": c.track_rows(track)[0]["ref"]}
+    want = [normalize_note(n, f"{path}[{i}]", c.beats_per_bar, c.bar_start(bar)) for i, n in enumerate(notes)]
+    refs = track_refs(c, track)
     if (why := ix.unknown(track, bar)) is not None:
         c.add(finding(f"{id0}.notes", 2, "unknown", path=path, bar=bar, reason=why, refs=refs))
         return
-    want = [{**n, "pitch": midi_of(n["pitch"])} for n in notes]
     actual = ix.at(track, bar)
     matched, left = pair_notes(c, want, actual)
     for i, j in matched.items():
@@ -247,7 +312,8 @@ def compare_note(
 ) -> None:
     track, bar, key, i = at
     for name, tolerance in (("duration", c.tol("durationBeats")), ("velocity", c.tol("velocity"))):
-        if name not in want or within(note[name], want[name], tolerance):
+        expected = want.get(name)
+        if expected is None or within(note[name], expected, tolerance):
             continue
         found = finding(
             f"L2.{track}.{bar}[{i}].{name}",
@@ -339,7 +405,7 @@ def off_range(bounds: list[int], notes: list[dict[str, Any]], _: Context) -> lis
 
 
 def off_grid(spec: str, notes: list[dict[str, Any]], c: Context) -> list[dict[str, Any]]:
-    step = 4 / int(GRID_STEP.fullmatch(spec).group(1))  # type: ignore[union-attr]  # schema-checked
+    step = grid_step(spec)
     return [n for n in notes if not within(n["beat"], round(n["beat"] / step) * step, c.tol("onsetBeats"))]
 
 
@@ -353,18 +419,22 @@ OFFENDERS: dict[str, Callable[[Any, list[dict[str, Any]], Context], list[dict[st
     "grid": off_grid,
     "operators": off_operators,
 }
+RULE_KEYS = frozenset((*OFFENDERS, "onsetsPerBar"))
 
 
 def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[str, Any]) -> None:
     track, bar, key = at
     id0, path = f"L2.{track}.{bar}", f"notes.{track}.rules.{key}"
-    source, refs = rule.get("source"), {"track": c.track_rows(track)[0]["ref"]}
+    active = normalize_rule(rule, path)
+    if not (RULE_KEYS & active.keys()):
+        return
+    source, refs = active.get("source"), track_refs(c, track)
     if (why := ix.unknown(track, bar)) is not None:
         c.add(finding(f"{id0}.rules", 2, "unknown", path=path, bar=bar, reason=why, refs=refs, source=source))
         return
     actual = ix.at(track, bar)
     for name, check in OFFENDERS.items():
-        if name in rule and (bad := check(rule[name], actual, c)):
+        if name in active and (bad := check(active[name], actual, c)):
             found = finding(
                 f"{id0}.{name}",
                 2,
@@ -372,7 +442,7 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
                 path=f"{path}.{name}",
                 bar=bar,
                 rule=name,
-                expected=rule[name],
+                expected=active[name],
                 actual=[offender(bar, n) for n in bad],
                 source=source,
                 refs=refs,
@@ -391,7 +461,7 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
                 ]
                 offer_edit(ix, found, calls, [(ix.place.region(track, n["clip"]), n["contentBeat"]) for n in bad])
             c.add(found)
-    if "onsetsPerBar" in rule and not rule["onsetsPerBar"][0] <= len(actual) <= rule["onsetsPerBar"][1]:
+    if "onsetsPerBar" in active and not active["onsetsPerBar"][0] <= len(actual) <= active["onsetsPerBar"][1]:
         c.add(
             finding(
                 f"{id0}.onsetsPerBar",
@@ -400,7 +470,7 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
                 path=f"{path}.onsetsPerBar",
                 bar=bar,
                 rule="onsetsPerBar",
-                expected=rule["onsetsPerBar"],
+                expected=active["onsetsPerBar"],
                 actual=len(actual),
                 source=source,
                 refs=refs,
@@ -408,7 +478,23 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
         )
 
 
+def validate_notes(c: Context) -> None:
+    for name, block in c.intent.get("notes", {}).items():
+        if name != "*" and not c.scope.track(name):
+            continue
+        for key, notes in block.get("exact", {}).items():
+            if notes and (bounds := scope_span(c, key)) is not None:
+                for bar in dict.fromkeys(bounds):
+                    bar_start = c.bar_start(bar)
+                    for i, note in enumerate(notes):
+                        normalize_note(note, f"notes.{name}.exact.{key}[{i}]", c.beats_per_bar, bar_start)
+        for key, rule in block.get("rules", {}).items():
+            if scope_span(c, key) is not None:
+                normalize_rule(rule, f"notes.{name}.rules.{key}")
+
+
 def note_findings(c: Context) -> None:
+    validate_notes(c)
     ix = Index(c)
     for (track, bar), (key, notes) in sorted(winners(c, ix, "exact").items()):
         if c.scope.bar(bar):

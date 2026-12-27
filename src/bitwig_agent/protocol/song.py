@@ -22,6 +22,7 @@ from bitwig_agent.protocol.base import (
 )
 from bitwig_agent.protocol.sections import Beat
 
+TIME_SIGNATURE = re.compile(r"^[1-9][0-9]?(?:\+[1-9][0-9]?)*/[1-9][0-9]?(?:,[1-9][0-9]?)?$")
 MAX_NAMED_TRACKS = 64
 BAR_SPAN = re.compile(r"(-?\d{1,5})(?:-(-?\d{1,5}))?")
 MAX_BAR = 65536
@@ -194,7 +195,7 @@ class IntentTimeline(StrictModel):
 
 class IntentSong(IntentModel):
     bpm: float | None = omitted(gt=0, le=999, description="Tempo, compared within 0.01.")
-    timeSignature: str | None = omitted(pattern=r"^\d{1,2}/\d{1,2}$", description='Such as "4/4".')
+    timeSignature: str | None = omitted(pattern=TIME_SIGNATURE.pattern, description='Such as "4/4" or "3+3+2/8".')
     key: str | None = omitted(pattern=KEY_SPEC.pattern, description='The declared key, "F:ionian".')
     bars: int | None = omitted(ge=0, le=MAX_BAR, description="Song length in whole bars.")
 
