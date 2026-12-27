@@ -791,9 +791,18 @@ def test_exact_note_onset_outside_bar_is_refused_before_comparison_or_suggestion
     assert isinstance(env, Error)
     assert env.error["code"] == "invalid_params"
 
-    for bad_beat in (4.5, 4 - 1e-9):
+    for bad_beat in (4.5, 4 - 1e-9, 3.9999999, 4 - 0.5 / 1048576):
         with pytest.raises(BridgeError, match="beatsPerBar"):
             run(exact("Lead", 5, [{"beat": bad_beat, "pitch": 70, "duration": 1}]))
+
+    # The latest representable Bitwig tick inside bar 5 (4 - 1/1048576) stays in bar 5.
+    last_tick = 4 - 1 / 1048576
+    at_last_tick = only(
+        run(exact("Lead", 5, [lead_bar5(), {"beat": last_tick, "pitch": 70, "duration": 1}])),
+        "L2.Lead.5.missing[1]",
+    )
+    assert at_last_tick["suggestion"]["affects"] == ["bar 5"]
+    valid(at_last_tick)
 
     # An out-of-bar onset on an unreadable bar or under "*" on an empty song is still refused.
     unreadable = Host()
@@ -835,6 +844,12 @@ def test_exact_note_onset_outside_bar_is_refused_before_comparison_or_suggestion
 def test_filtered_view_file_marks_out_of_scope_tracks_unknown_and_incomplete(tmp_path):
     _, filtered = seen(Host(), level=2, tracks=["Drums"])
     assert filtered["trackFilter"] == ["Drums"]
+    # Strip optional music21 chord gap when music21 is absent so this viewFile test passes with and without [analysis].
+    non_chord_unknown = [u for u in filtered["source"]["unknown"] if u.get("element") != "chords"]
+    filtered = {
+        **filtered,
+        "source": {**filtered["source"], "unknown": non_chord_unknown, "complete": not non_chord_unknown},
+    }
     view_path = tmp_path / "drums-only.json"
     view_path.write_text(json.dumps(filtered), encoding="utf-8")
 
@@ -856,6 +871,12 @@ def test_filtered_view_file_marks_out_of_scope_tracks_unknown_and_incomplete(tmp
     rfound = only(lead_rules, "L2.Lead.5.rules")
     assert (rfound["kind"], rfound["reason"]) == ("unknown", "not_in_file")
     assert lead_rules["summary"]["complete"] is False
+
+    # Empty / all-null rules (even with source) impose no constraint and emit no spurious unknown finding.
+    for empty_rule in ({"grid": None}, {"grid": None, "source": "plan"}, {}):
+        empty_res = run(rules("Lead", "5", **empty_rule), viewFile=str(view_path))
+        assert empty_res["findings"] == []
+        assert empty_res["summary"]["complete"] is True
 
     # Wildcard notes mark filtered-out instrument tracks unknown unless song.diff narrows to Drums.
     star_all = run(exact("*", 5, []), viewFile=str(view_path))
