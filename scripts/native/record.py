@@ -63,7 +63,7 @@ def calls(run: Path) -> list[list[str]]:
     """The argv of each successful CLI call of the run, help requests left out."""
     found = (CALL.fullmatch(line) for line in (run / "cli.log").read_text(encoding="utf-8").splitlines())
     argvs = [shlex.split(match.group(1)) for match in found if match]
-    return [argv for argv in argvs if "--help" not in argv]
+    return [argv for argv in argvs if "-h" not in argv and "--help" not in argv]
 
 
 def called(method: str, argvs: list[list[str]]) -> bool:

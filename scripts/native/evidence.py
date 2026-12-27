@@ -66,19 +66,24 @@ def _silent(path: Path) -> bool:
     return result.get("outcome") in SILENT_OUTCOMES and result.get("silent") is True
 
 
+def _unchanged(run: Path) -> tuple[bool, str]:
+    required = ("real-before.tsv.gz", "real-after.tsv.gz", "real.diff")
+    missing = [name for name in required if not (run / name).is_file()]
+    if missing:
+        return False, f"real directories unchecked: missing {', '.join(missing)}"
+    changed = (run / "real.diff").read_text(encoding="utf-8").splitlines()
+    return not changed, f"real directories unchanged: {len(changed)} diff lines"
+
+
 def checks(run: Path) -> list[tuple[bool, str]]:
     """Each proof line of a finished run as (passed, text)."""
     data = read_run(run)
     targets = data.get("mounts", [])
     missing = sandbox.missing_mounts(_text(run / "mountinfo.txt"), targets)
-    changed = _text(run / "real.diff").splitlines()
     return [
         (data.get("jarSha256") == data.get("expectedJarSha256"), f"host jar sha256 {data.get('jarSha256')}"),
         (bool(targets) and not missing, f"mountinfo has all {len(targets)} sandbox mounts; missing: {missing}"),
-        (
-            (run / "real-after.tsv.gz").is_file() and not changed,
-            f"real directories unchanged: {len(changed)} diff lines",
-        ),
+        _unchanged(run),
         (
             bool(MONITOR_CLEAN.search(_text(run / "monitor.log"))),
             f"audio monitor saw no Bitwig link outside {pipewire.SINK} and pw-dump ran throughout",

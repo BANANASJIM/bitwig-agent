@@ -88,6 +88,25 @@ def test_set_takes_display_values_and_curves():
     assert validate_call("automation.points.set", args)[0] == args
 
 
+def test_range_membership_and_order_use_the_same_grid_as_point_beats():
+    bounds = {"start": 0.0000003, "end": 4.4999997}
+    args = {**SET, "range": bounds}
+    assert validate_call("automation.points.set", args)[0] == args
+    same_beat = {"target": PAN, "range": {"start": 1.0000003, "end": 0.9999997}}
+    assert validate_call("automation.points.get", same_beat)[0] == same_beat
+    with pytest.raises(ValidationError, match="inside range"):
+        validate_call("automation.points.set", {**SET, "range": {**bounds, "end": 4.4999994}})
+
+
+def test_shift_needs_positive_width_after_both_bounds_snap():
+    bounds = {"start": 0.9999997, "end": 1.0000003}
+    args = {"target": PAN, "shift": {"range": bounds, "offset": 1}}
+    with pytest.raises(ValidationError, match="start must be less than end"):
+        validate_call("automation.points.set", args)
+    bounds["end"] = 1.0000006
+    assert validate_call("automation.points.set", args)[0] == args
+
+
 def test_set_upsert_range_all_and_clear():
     assert validate_call("automation.points.set", SET)[0] == SET
     ranged = {**SET, "target": GRID, "range": {"start": 0, "end": 4.5}}

@@ -84,8 +84,9 @@ def split(name: str, arguments: Mapping[str, Any]) -> tuple[dict[str, Any], Shap
 
 
 def is_partial(result: dict[str, Any], key: str, returned: int) -> bool:
-    """A window decides alone: its complete flag, else offset + returned < total; without one, the complete flag or
-    a truncated note beside the records."""
+    """Check for dropped diagnostics, an incomplete page or a truncation beside the records."""
+    if result.get("droppedOlderEvents", 0) > 0:
+        return True
     window = result.get("window")
     if not isinstance(window, dict):
         beside = rows.lookup(result, key.rpartition(".")[0])[1] if "." in key else result

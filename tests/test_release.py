@@ -381,6 +381,26 @@ def test_verify_tag_rejects_version_disagreement(project: Path) -> None:
         cli.verify_tag(project, "v0.2.0")
 
 
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("wrong", ["v0.1.0", "v0.2.01", "v0.2.0-rc1", "0.2.0"])
+def test_verify_tag_requires_exact_tag_in_each_source_url(project: Path, index: int, wrong: str) -> None:
+    tag_release(project, "0.2.0", {"bitwig_agent-0.2.0.tar.gz": "3" * 64, EXTENSION: "4" * 64})
+    recipe = Recipe.read(project)
+    source = recipe.fields("source")[index]
+    stale = source.replace("/v0.2.0/", f"/{wrong}/")
+    Recipe(recipe.pkgbuild, recipe.srcinfo.replace(source, stale)).write(project)
+    with pytest.raises(ReleaseError, match=r"AUR source.*tag v0\.2\.0"):
+        cli.verify_tag(project, "v0.2.0")
+
+
+def test_verify_tag_requires_the_extension_as_well_as_the_sdist(project: Path) -> None:
+    tag_release(project, "0.2.0", {"bitwig_agent-0.2.0.tar.gz": "3" * 64, EXTENSION: "4" * 64})
+    recipe = Recipe.read(project)
+    Recipe(recipe.pkgbuild, recipe.srcinfo.replace(f"/{EXTENSION}", "/other.bwextension")).write(project)
+    with pytest.raises(ReleaseError, match=re.escape(f"does not download {EXTENSION}")):
+        cli.verify_tag(project, "v0.2.0")
+
+
 def test_verify_tag_requires_the_recipe_to_download_the_sdist(project: Path) -> None:
     tag_release(project, "0.2.0", {"bitwig_agent-0.2.0.tar.gz": "3" * 64, EXTENSION: "4" * 64})
     recipe = Recipe.read(project)

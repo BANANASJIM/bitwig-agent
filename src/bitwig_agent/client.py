@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import uuid
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Protocol
@@ -83,7 +84,7 @@ def bitwig_support(status: dict[str, Any]) -> dict[str, str]:
 
 def configured_port() -> int:
     text = os.environ.get("BITWIG_AGENT_PORT", str(DEFAULT_PORT))
-    if not text.isdecimal() or not 1 <= int(text) <= MAX_PORT:
+    if not re.fullmatch(r"[0-9]{1,5}", text) or not 1 <= int(text) <= MAX_PORT:
         raise InputError(f"BITWIG_AGENT_PORT must be in 1..{MAX_PORT}")
     return int(text)
 

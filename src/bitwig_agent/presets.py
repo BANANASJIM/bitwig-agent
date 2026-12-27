@@ -33,11 +33,12 @@ CREATOR_AND_PACKAGE_PARTS = 2
 def default_roots() -> list[tuple[str, Path]]:
     """(source, root) pairs: BITWIG_PRESET_ROOTS (os.pathsep list) replaces the defaults."""
     if os.environ.get("BITWIG_PRESET_ROOTS"):
-        return [
-            ("package" if "installed-packages" in Path(r).parts else "user", Path(r))
-            for r in os.environ["BITWIG_PRESET_ROOTS"].split(os.pathsep)
-            if r
-        ]
+        roots = []
+        for r in os.environ["BITWIG_PRESET_ROOTS"].split(os.pathsep):
+            if r:
+                resolved = Path(r).resolve()
+                roots.append(("package" if "installed-packages" in resolved.parts else "user", resolved))
+        return roots
     home = Path.home()
     user = [home / "Bitwig Studio" / "Library", home / "Documents" / "Bitwig Studio" / "Library"]
     packages = [
@@ -141,9 +142,10 @@ def _entry(source: str, path: Path, parts: tuple[str, ...]) -> dict[str, Any]:
 
 def scan(roots: list[tuple[str, Path]]) -> tuple[list[dict[str, Any]], list[str]]:
     entries, searched = [], []
-    for source, root in roots:
-        if not root.is_dir():
+    for source, candidate in roots:
+        if not candidate.is_dir():
             continue
+        root = candidate.resolve()
         searched.append(str(root))
         # installed-packages holds one folder per Bitwig version, then creator/package/...
         bases = (

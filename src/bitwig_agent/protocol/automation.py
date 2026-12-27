@@ -5,6 +5,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
+from bitwig_agent.protocol.annotations import EDIT
 from bitwig_agent.protocol.base import MAX_BEAT, STOPPED, StatusArgs, StrictModel, ToolSpec, omitted
 from bitwig_agent.protocol.limits import DEVICE_WINDOW, LANE_POINTS, MAX_CURVE, POINT_BEAT_DIVISOR
 from bitwig_agent.protocol.refs import AutomationParameterRef, ClipRef, TrackRef
@@ -20,9 +21,13 @@ class AutomationRange(StrictModel):
     start: float = Field(ge=0, le=MAX_BEAT)
     end: float = Field(ge=0, le=MAX_BEAT)
 
+    def bounds(self) -> tuple[float, float]:
+        return snap(self.start), snap(self.end)
+
     @model_validator(mode="after")
     def validate_order(self) -> Self:
-        if self.start > self.end:
+        start, end = self.bounds()
+        if start > end:
             raise ValueError("start must not exceed end")
         return self
 
@@ -44,7 +49,8 @@ class AutomationShift(StrictModel):
 
     @model_validator(mode="after")
     def validate_range(self) -> Self:
-        if self.range.start == self.range.end:
+        start, end = self.range.bounds()
+        if start == end:
             raise ValueError("start must be less than end")
         return self
 
@@ -143,8 +149,10 @@ class AutomationPointsSetArgs(StatusArgs):
         beats = [snap(point.beat) for point in self.points]
         if any(b < a for a, b in itertools.pairwise(beats)):
             raise ValueError("point beats must be non-decreasing")
-        if isinstance(self.range, AutomationRange) and any(not self.range.start <= b <= self.range.end for b in beats):
-            raise ValueError("every point must lie inside range")
+        if isinstance(self.range, AutomationRange):
+            start, end = self.range.bounds()
+            if any(not start <= b <= end for b in beats):
+                raise ValueError("every point must lie inside range")
         return self
 
 
@@ -243,6 +251,7 @@ SPECS: dict[str, ToolSpec] = {
         AutomationPointsSetArgs,
         AUTOMATION_POINTS_SET_DESCRIPTION,
         False,
+        annotations=EDIT,
         examples=(
             {"target": TRACK_PAN, "points": [{"beat": 0, "value": 0.5, "interpolation": "hold"}], "range": "all"},
             {"target": TRACK_VOLUME, "points": [{"beat": 8, "value": 0.7}, {"beat": 12, "value": 0.4}]},

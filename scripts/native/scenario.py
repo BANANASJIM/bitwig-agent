@@ -155,13 +155,24 @@ def field(document: Any, path: str) -> Any:
     return node
 
 
+def json_equal(left: Any, right: Any) -> bool:
+    """JSON numbers compare by value, but booleans are a separate type even inside arrays and objects."""
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(json_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(json_equal(a, b) for a, b in zip(left, right, strict=True))
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    return bool(left == right)
+
+
 def holds(expect: Expect, value: Any) -> bool:
     if expect.op == "present":
         return value is not MISSING
     if expect.op == "absent":
         return value is MISSING
     if expect.op == "equals":
-        return bool(value == expect.value)
+        return json_equal(value, expect.value)
     return number(value) and abs(value - expect.value) <= expect.tolerance
 
 
