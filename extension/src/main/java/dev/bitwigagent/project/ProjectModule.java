@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class ProjectModule implements HostModule, JobsModule.Source {
@@ -624,6 +625,23 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 done -> finishSaveAs(op, current, bridge));
     }
 
+    private void verifyAsync(HostOperation op, SaveJob current, SaveAsAccess bridge, Consumer<JsonObject> onResult) {
+        JsonObject cached = current.verified;
+        if (cached != null) {
+            onResult.accept(cached.deepCopy());
+            return;
+        }
+        if (!saveObserved(current.plan)) {
+            onResult.accept(null);
+            return;
+        }
+        scheduler.afterNative(
+                op,
+                bridge::execute,
+                () -> bridge.projectFile(project),
+                selected -> onResult.accept(verify(current, bridge, current.plan.file.equals(selected))));
+    }
+
     private JsonObject verify(SaveJob current, SaveAsAccess bridge, boolean settleReady) {
         JsonObject cached = current.verified;
         if (cached != null) return cached.deepCopy();
@@ -662,19 +680,14 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             return;
         }
         if (done) {
-            if (current.verified != null) {
-                op.result.complete(current.verified.deepCopy());
-                return;
-            }
-            if (saveObserved(current.plan)) {
-                scheduler.afterNative(op, bridge::execute, () -> bridge.projectFile(project), selected -> {
-                    JsonObject verified = verify(current, bridge, current.plan.file.equals(selected));
-                    op.result.complete(verified != null ? verified : running(current, "verifying"));
-                });
-                return;
-            }
+            verifyAsync(
+                    op,
+                    current,
+                    bridge,
+                    verified -> op.result.complete(verified != null ? verified : running(current, "verifying")));
+            return;
         }
-        op.result.complete(running(current, done ? "verifying" : "saving"));
+        op.result.complete(running(current, "saving"));
     }
 
     private JsonObject running(SaveJob current, String phase) {
@@ -736,28 +749,17 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         SaveAsAccess bridge = access.get(op);
         String failure = current.failure;
         if (failure == null) {
-            if (current.verified != null) {
-                op.result.complete(JobsModule.ended(
-                        current.verified.deepCopy(), current.id, current.method, "completed", current.abandoned));
-                return;
-            }
-            if (saveObserved(current.plan)) {
-                scheduler.afterNative(op, bridge::execute, () -> bridge.projectFile(project), selected -> {
-                    JsonObject verified = verify(current, bridge, current.plan.file.equals(selected));
-                    if (verified != null) {
-                        op.result.complete(
-                                JobsModule.ended(verified, current.id, current.method, "completed", current.abandoned));
-                        return;
-                    }
-                    JsonObject row = new JsonObject();
-                    Results.stamp(row, Outcome.UNKNOWN, Verification.FILE_READBACK);
-                    row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
-                    evidence(row, current, bridge);
-                    op.result.complete(
-                            JobsModule.ended(row, current.id, current.method, "completed", current.abandoned));
-                });
-                return;
-            }
+            verifyAsync(op, current, bridge, verified -> completeJob(op, current, bridge, null, verified));
+            return;
+        }
+        completeJob(op, current, bridge, failure, null);
+    }
+
+    private void completeJob(
+            HostOperation op, SaveJob current, SaveAsAccess bridge, String failure, JsonObject verified) {
+        if (verified != null) {
+            op.result.complete(JobsModule.ended(verified, current.id, current.method, "completed", current.abandoned));
+            return;
         }
         JsonObject row = new JsonObject();
         Outcome outcome = failure != null ? current.refused ? Outcome.NOT_APPLIED : Outcome.UNKNOWN : Outcome.UNKNOWN;
