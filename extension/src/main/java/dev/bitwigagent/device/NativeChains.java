@@ -3,6 +3,7 @@ package dev.bitwigagent.device;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -10,6 +11,7 @@ import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.StepGrid;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.host.TransportSafety;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -150,11 +152,18 @@ public final class NativeChains {
 
     private final Scheduler scheduler;
     private final DeviceSources sources;
+    private final TransportSafety transportSafety;
     private final PortHandle<Access> access;
 
     public NativeChains(Scheduler scheduler, DeviceSources sources, PortHandle<Access> access) {
+        this(scheduler, sources, null, access);
+    }
+
+    public NativeChains(
+            Scheduler scheduler, DeviceSources sources, TransportSafety transportSafety, PortHandle<Access> access) {
         this.scheduler = scheduler;
         this.sources = sources;
+        this.transportSafety = transportSafety;
         this.access = access;
     }
 
@@ -356,6 +365,8 @@ public final class NativeChains {
         /** {@link #dispatch()} after {@code guard}, the method's own safety check, runs once more right here. */
         void dispatch(Runnable guard) {
             check.run();
+            if (transportSafety != null && op.transport != null && op.transport != MethodSpecs.Transport.ANY)
+                transportSafety.recheck(op);
             guard.run();
             op.markDispatched();
         }

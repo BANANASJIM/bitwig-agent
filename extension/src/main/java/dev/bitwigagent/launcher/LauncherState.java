@@ -7,6 +7,7 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
@@ -114,6 +115,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
     public boolean clipExistsReady, lengthReady;
     // Only positive completion releases these holds; completed futures and later callbacks cannot release one.
     private Mutation cursorMutation;
+    private final List<Reservation> reservations = new ArrayList<>();
 
     public LauncherState(
             ControllerHost host,
@@ -188,7 +190,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
         cursorMutation = null;
     }
 
-    void requireResolved(String id, int scene) {
+    synchronized void requireResolved(String id, int scene) {
         lock.requireNoSettingsWrite();
         for (Mutation mutation : mutations())
             if (mutation.trackId.equals(id) && mutation.scene == scene)
@@ -196,6 +198,45 @@ public final class LauncherState implements RenderModule.LauncherContent {
                         LauncherStructureLock.MUTATION,
                         mutation.description() + " Writes on this slot are held; reads still work.",
                         "Inspect launcher.list and notes.get");
+        for (Reservation pending : reservations)
+            if (pending.trackId.equals(id) && pending.scene == scene)
+                throw Errors.notApplied(
+                        Reason.BUSY,
+                        "Another " + pending.method + " is already in flight on the clip slot of track " + id
+                                + " at scene " + scene + "; nothing was changed.");
+    }
+
+    synchronized Reservation reserve(HostOperation op, Target target, String method) {
+        requireResolved(target.id(), target.scene());
+        Reservation reservation = new Reservation(target, method);
+        reservations.add(reservation);
+        op.result.whenComplete((r, e) -> releaseReservation(reservation));
+        return reservation;
+    }
+
+    synchronized Object promote(Reservation reservation) {
+        if (reservation.hold != null) return reservation.hold;
+        Object hold = hold(reservation.target, reservation.method);
+        reservation.hold = hold;
+        reservations.remove(reservation);
+        return hold;
+    }
+
+    synchronized void releaseReservation(Reservation reservation) {
+        reservations.remove(reservation);
+    }
+
+    synchronized void release(Reservation reservation) {
+        reservations.remove(reservation);
+        Object hold = reservation.hold;
+        if (hold != null) {
+            reservation.hold = null;
+            release(hold);
+        }
+    }
+
+    void recheckDeclaredTransport(HostOperation op) {
+        if (op.transport != null && op.transport != MethodSpecs.Transport.ANY) transportSafety.recheck(op);
     }
 
     private List<Mutation> mutations() {
@@ -521,6 +562,20 @@ public final class LauncherState implements RenderModule.LauncherContent {
                 && slot.api.hasContent().get()
                 && clipTrack.exists().get()
                 && trackId.equals(clipTrack.channelId().get());
+    }
+
+    static final class Reservation {
+        final Target target;
+        final String trackId, method;
+        final int scene;
+        volatile Object hold;
+
+        Reservation(Target target, String method) {
+            this.target = target;
+            this.trackId = target.id();
+            this.scene = target.scene();
+            this.method = method;
+        }
     }
 
     static final class Mutation {

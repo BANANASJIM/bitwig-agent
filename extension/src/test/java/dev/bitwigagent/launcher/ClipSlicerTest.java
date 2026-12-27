@@ -383,4 +383,73 @@ final class ClipSlicerTest {
         assertEquals("track-1", launchOut.getAsJsonObject("track").get("id").getAsString());
         assertTrue(launcherFake.services.holds.list().isEmpty());
     }
+
+    @Test
+    void clipsSliceRechecksNotRecordingAfterSceneScrollAndBeforeNativeDispatch() {
+        // Off-window launcher clip: recording enabled during scene scroll must refuse before dispatch.
+        LauncherFake scrollFake = LauncherFake.withNativeNotes();
+        scrollFake.scenes = 40;
+        scrollFake.scrollEchoMs = 200;
+        scrollFake.slots[30].content = true;
+        scrollFake.slots[30].name = "Loop";
+        dev.bitwigagent.core.HostOperation scrollOp = scrollFake.start(
+                new dev.bitwigagent.core.HostOperation(scrollFake.tasks.after(5000)),
+                "clips.slice",
+                slice(scrollFake, scrollFake.clip(30)));
+        scrollFake.recordNode.emit(true);
+        scrollFake.drain(scrollOp);
+        assertRpcError("unsafe_state", scrollOp);
+        assertFalse(scrollOp.dispatched());
+        assertEquals(0, scrollFake.slices.dispatched);
+
+        // In-window launcher clip: recording enabled after enterClip queued native work, before native dispatch.
+        LauncherFake nativeFake = loop();
+        nativeFake.slices.defer = true;
+        dev.bitwigagent.core.HostOperation nativeOp = nativeFake.start(
+                new dev.bitwigagent.core.HostOperation(nativeFake.tasks.after(5000)),
+                "clips.slice",
+                params("target", nativeFake.clip(2), "to", "slicedSampler"));
+        nativeFake.recordNode.emit(true);
+        nativeFake.slices.runQueued();
+        nativeFake.drain(nativeOp);
+        assertRpcError("unsafe_state", nativeOp);
+        assertFalse(nativeOp.dispatched());
+        assertEquals(0, nativeFake.slices.dispatched);
+        assertTrue(nativeFake.services.holds.list().isEmpty());
+
+        // Arranger clip: recording enabled after admission before native dispatch.
+        LauncherFake arrangerFake = LauncherFake.withNativeNotes();
+        arrangerFake.slices.defer = true;
+        dev.bitwigagent.core.HostOperation arrOp = arrangerFake.start(
+                new dev.bitwigagent.core.HostOperation(arrangerFake.tasks.after(5000)),
+                "clips.slice",
+                slice(arrangerFake, arranger(arrangerFake)));
+        arrangerFake.recordNode.emit(true);
+        arrangerFake.slices.runQueued();
+        arrangerFake.drain(arrOp);
+        assertRpcError("unsafe_state", arrOp);
+        assertFalse(arrOp.dispatched());
+        assertEquals(0, arrangerFake.slices.dispatched);
+    }
+
+    @Test
+    void expiredDeferredClipSliceReleasesSlotReservationAndAllowsFollowUpWrite() {
+        LauncherFake f = loop();
+        f.slices.defer = true;
+        dev.bitwigagent.core.HostOperation op = f.start(
+                new dev.bitwigagent.core.HostOperation(f.tasks.after(5000)),
+                "clips.slice",
+                params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals(1, f.slices.queued.size());
+        assertFalse(op.dispatched());
+        assertFalse(op.result.isDone());
+        assertTrue(((dev.bitwigagent.rpc.RpcServer.Expiring) op.result).expire());
+        f.slices.runQueued();
+        while (!f.tasks.isEmpty()) f.next();
+        assertEquals(0, f.slices.dispatched);
+        assertTrue(f.services.holds.list().isEmpty());
+        f.slices.defer = false;
+        JsonObject followUp = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals("applied", followUp.get("outcome").getAsString(), followUp.toString());
+    }
 }

@@ -47,11 +47,17 @@ public final class HostOperation {
         this.parent = parent;
     }
 
-    /** One step of this request with its own result; its dispatch marks this operation dispatched first. */
     public HostOperation child() {
         HostOperation step = new HostOperation(deadline, inspect, this);
         step.safetyAtEnqueue = safetyAtEnqueue;
         step.transport = transport;
+        result.whenComplete((value, error) -> {
+            if (!step.result.isDone())
+                step.result.completeExceptionally(
+                        error != null
+                                ? error
+                                : Errors.of(Reason.CANCELLED, "Parent operation completed.", step.dispatched()));
+        });
         return step;
     }
 
@@ -122,11 +128,11 @@ public final class HostOperation {
 
     /** Called right before the native call; an operation the transport already expired never dispatches. */
     public synchronized void markDispatched() {
-        if (parent != null) parent.markDispatched();
         if (expired) throw Errors.notApplied(Reason.DEADLINE, "The request expired before dispatch; nothing was sent.");
         if (terminal)
             throw Errors.notApplied(
                     Reason.INTERNAL, "The request already completed before dispatch; nothing was sent.");
+        if (parent != null) parent.markDispatched();
         dispatched = true;
     }
 

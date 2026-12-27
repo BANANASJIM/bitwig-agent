@@ -287,13 +287,15 @@ public final class SamplerModule implements HostModule {
                         && !setting.getValue().contains(params.get("mode").getAsString()))
                     throw Errors.invalid(
                             setting.getKey() + " goes with mode " + String.join(" or ", setting.getValue()));
-        if (method.equals(ZONE)
-                && params.get("index").getAsInt()
-                        >= params.getAsJsonObject("expect").get("count").getAsInt())
-            throw Errors.invalid("index must be below expect.count.");
+        if (method.equals(ZONE)) {
+            int index = Params.integer(params, "index", 0, Integer.MAX_VALUE);
+            int count = Params.integer(params.getAsJsonObject("expect"), "count", 1, Integer.MAX_VALUE);
+            if (index >= count) throw Errors.invalid("index must be below expect.count.");
+        }
         if (!OPS.containsKey(method) || !params.has("index")) return;
         int slices = params.getAsJsonObject("expect").getAsJsonArray("starts").size();
-        if (params.get("index").getAsInt() >= slices) throw Errors.invalid("index must name one of expect.starts.");
+        if (Params.integer(params, "index", 0, Integer.MAX_VALUE) >= slices)
+            throw Errors.invalid("index must name one of expect.starts.");
     }
 
     @Override
@@ -328,7 +330,7 @@ public final class SamplerModule implements HostModule {
         }
         SliceEdit edit = new SliceEdit(
                 OPS.get(method),
-                params.has("index") ? params.get("index").getAsInt() : -1,
+                params.has("index") ? Params.integer(params, "index", 0, Integer.MAX_VALUE) : -1,
                 params.has("start") ? params.get("start").getAsDouble() : Double.NaN);
         List<Double> expected = new ArrayList<>();
         for (JsonElement start : params.getAsJsonObject("expect").getAsJsonArray("starts"))
@@ -425,19 +427,29 @@ public final class SamplerModule implements HostModule {
     /** Loads an audio file into the Sampler and reads back the single sample it plays. */
     private void load(HostOperation op, Access bridge, JsonObject target, JsonObject params) {
         String path = params.get("file").getAsString();
+        String expectedName = Path.of(path).getFileName().toString();
         boolean keyTracking =
                 !params.has("keyTracking") || params.get("keyTracking").getAsBoolean();
         chains.run(op, target, walk -> {
             Object sampler = sampler(bridge, walk.owner(target));
             Object file = bridge.file(path);
+            Object before = bridge.resource(sampler);
             walk.dispatch();
             bridge.load(sampler, file, keyTracking);
             Object resource = bridge.resource(sampler);
-            boolean loaded = resource != null && bridge.kind(resource) == Kind.SAMPLE;
+            Sample sample = resource != null && bridge.kind(resource) == Kind.SAMPLE ? bridge.sample(resource) : null;
+            boolean loaded = sample != null
+                    && resource != before
+                    && expectedName.equals(sample.name)
+                    && sample.keyTracking == keyTracking;
             JsonObject result = loaded
                     ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
-                    : Errors.unknownResult(Errors.unknown(
-                            Reason.READBACK_MISMATCH, "The Sampler does not play a single sample after the load."));
+                    : Errors.unknownResult(
+                            Errors.unknown(
+                                    Reason.READBACK_MISMATCH,
+                                    sample == null
+                                            ? "The Sampler does not play a single sample after the load."
+                                            : "The Sampler read back does not match the requested file or keyTracking after the load."));
             result.add("ref", target);
             result.add("resource", read(bridge, resource));
             bridge.provenance(result);

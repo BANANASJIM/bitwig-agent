@@ -5,6 +5,7 @@ import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
+import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.launcher.LauncherFake;
 import dev.bitwigagent.launcher.Note;
@@ -547,6 +548,47 @@ final class ArrangerEditsTest {
         assertEquals("unknown", entry.get("outcome").getAsString());
         assertEquals("readback_mismatch", entry.get("reason").getAsString());
         heldThenRefused();
+    }
+
+    @Test
+    void reverseTransformMarksParentDispatchedBeforeEntryCompletes() {
+        HostOperation parent = f.start("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        while (timeline.reverses == 0) {
+            assertFalse(f.tasks.isEmpty(), "expected native reverse to run");
+            f.next();
+        }
+        assertFalse(parent.result.isDone(), "entry completion callback has not delivered parent result yet");
+        assertTrue(parent.dispatched(), "child dispatch must synchronously mark parent dispatched");
+        assertFalse(
+                ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).expire(),
+                "parent must not expire claiming nothing changed after notes were reversed");
+        f.drain(parent);
+        assertEquals("applied", parent.result.join().get("outcome").getAsString());
+    }
+
+    @Test
+    void abandoningArrangerTransformAfterDispatchReleasesPendingAndKeepsAckableQuarantine() {
+        HostOperation parent = f.start("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        while (timeline.reverses == 0) {
+            assertFalse(f.tasks.isEmpty());
+            f.next();
+        }
+        assertFalse(parent.result.isDone());
+        assertTrue(parent.dispatched());
+        assertTrue(f.services.holds.held("arranger.pending"));
+        assertTrue(f.services.holds.held("arranger.quarantine"));
+        JsonObject abandoned = ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result)
+                .abandon(dev.bitwigagent.core.Errors.of(dev.bitwigagent.core.Reason.DEADLINE, "timed out", true));
+        assertNotNull(abandoned);
+        assertEquals("unknown", abandoned.get("outcome").getAsString());
+        assertFalse(f.services.holds.held("arranger.pending"));
+        assertTrue(f.services.holds.held("arranger.quarantine"));
+        while (!f.tasks.isEmpty()) f.next();
+        assertTrue(f.services.holds.held("arranger.quarantine"));
+        JsonObject read = f.call("notes.get", params("target", verse()));
+        assertEquals(2, read.get("count").getAsInt());
+        assertNotNull(f.services.holds.ack("arranger.quarantine"));
+        assertTrue(f.services.holds.list().isEmpty());
     }
 
     // ---- consolidate ----

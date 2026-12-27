@@ -543,4 +543,94 @@ final class ClipCommandsTest {
         assertEquals("restored", out.get("focusSideEffect").getAsString());
         assertFalse(f.services.selection.held());
     }
+
+    @Test
+    void launcherTransformMarksParentDispatchedBeforeEntryCompletes() {
+        LauncherFake f = clips(ClipCommands.Kind.NOTES, 3);
+        f.onAction = id -> f.put(3, 0, 3, 67, 80, 1);
+        HostOperation parent = f.start("clips.transform", params("targets", targets(f, 3), "op", "reverse"));
+        while (f.actions.isEmpty()) {
+            assertFalse(f.tasks.isEmpty(), "expected launcher reverse action to be invoked");
+            f.next();
+        }
+        assertFalse(parent.result.isDone(), "parent completion has not run yet");
+        assertTrue(parent.dispatched(), "child dispatch must synchronously mark parent dispatched");
+        assertFalse(
+                ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).expire(),
+                "parent must not expire claiming nothing changed after reverse ran");
+        f.drain(parent);
+        assertEquals("applied", parent.result.join().get("outcome").getAsString());
+    }
+
+    @Test
+    void partialLauncherGainHoldsSlotAndReportsOnlyAttemptedActions() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2);
+        f.onAction = id -> {
+            if ("increase_gain_6db".equals(id)) throw new IllegalStateException("action failed after +6 dB");
+        };
+        JsonObject out = f.call("clips.gain", params("target", f.clip(2), "deltaDb", 7));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertEquals(List.of("increase_gain_6db"), f.actions);
+        assertEquals(
+                List.of("increase_gain_6db"),
+                strings(out.getAsJsonArray("actions")),
+                "uninvoked increase_gain_1db must not be reported");
+        assertTrue(out.get("next").getAsString().contains("ack "), out.toString());
+        assertFalse(f.services.holds.list().isEmpty(), "partial gain must leave the slot held");
+        assertRpcError("unresolved", f.startAndDrain("clips.gain", params("target", f.clip(2), "deltaDb", 1)));
+
+        // Unbinding cursor between action 0 and action 1 also stops before action 1, keeps hold, and reports action 0.
+        LauncherFake unbound = clips(ClipCommands.Kind.AUDIO, 2);
+        unbound.onAction = id -> {
+            if ("increase_gain_6db".equals(id)) unbound.selected = -1;
+        };
+        JsonObject mid = unbound.call("clips.gain", params("target", unbound.clip(2), "deltaDb", 7));
+        assertEquals("unknown", mid.get("outcome").getAsString(), mid.toString());
+        assertEquals(List.of("increase_gain_6db"), unbound.actions);
+        assertEquals(List.of("increase_gain_6db"), strings(mid.getAsJsonArray("actions")));
+        assertFalse(unbound.services.holds.list().isEmpty());
+
+        // Missing second action handle fails closed before the first action runs.
+        LauncherFake missing = clips(ClipCommands.Kind.AUDIO, 2);
+        missing.base.application.on("getAction", a -> {
+            String id = (String) a[0];
+            if ("increase_gain_1db".equals(id)) return null;
+            return dev.bitwigagent.FakeHost.of(com.bitwig.extension.controller.api.Action.class, "action")
+                    .on("invoke", b -> {
+                        missing.actions.add(id);
+                        return null;
+                    })
+                    .proxy(com.bitwig.extension.controller.api.Action.class);
+        });
+        JsonObject refused = missing.call("clips.gain", params("target", missing.clip(2), "deltaDb", 7));
+        assertEquals("not_applied", refused.get("outcome").getAsString(), refused.toString());
+        assertEquals("host_refused", refused.get("reason").getAsString());
+        assertEquals(List.of(), missing.actions);
+        assertEquals(List.of(), strings(refused.getAsJsonArray("actions")));
+        assertTrue(missing.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void parentExpiryAfterSelectionInLauncherTransformReleasesSelectionAndReservation() {
+        LauncherFake f = clips(ClipCommands.Kind.NOTES, 3);
+        f.selectDelayMs = 200;
+        HostOperation parent = f.start("clips.transform", params("targets", targets(f, 3), "op", "reverse"));
+        while (f.selected != 3) {
+            assertFalse(f.tasks.isEmpty());
+            f.next();
+        }
+        assertTrue(f.services.selection.held());
+        assertFalse(parent.dispatched());
+        assertTrue(f.actions.isEmpty());
+        assertTrue(((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).expire());
+        assertFalse(f.services.selection.held());
+        while (!f.tasks.isEmpty()) f.next();
+        assertTrue(f.actions.isEmpty());
+        assertTrue(f.services.holds.list().isEmpty());
+        f.selectDelayMs = 0;
+        f.onAction = id -> f.put(3, 0, 3, 67, 80, 1);
+        JsonObject followUp = transform(f, "reverse", 3);
+        assertEquals("applied", followUp.get("outcome").getAsString(), followUp.toString());
+        assertFalse(f.services.selection.held());
+    }
 }

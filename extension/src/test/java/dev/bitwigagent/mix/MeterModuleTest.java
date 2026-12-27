@@ -208,4 +208,38 @@ public final class MeterModuleTest {
         f.drain();
         assertTrue(op.result.isCancelled());
     }
+
+    @Test
+    void abaSlotRebindInvalidatesWindowAndClearsStandingLevels() {
+        HostFixture f = fixture(false);
+        MeterModule m = f.services.meter();
+        HostOperation op =
+                f.submit(m, "meters.get", params("{\"targets\":" + targets(HostFixture.A) + ",\"windowMs\":60}"));
+        f.next();
+        f.tracks[0].child("channelId").emit(HostFixture.C);
+        fire(0, 0, "peak", 115);
+        fire(0, 1, "peak", 105);
+        fire(0, 0, "rms", 85);
+        fire(0, 1, "rms", 70);
+        f.tracks[0].child("channelId").emit(HostFixture.A);
+        while (!op.result.isDone()) f.next();
+        JsonObject row = op.result.join().getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertFalse(row.get("targetUnchanged").getAsBoolean());
+        assertFalse(row.has("peakMax"));
+        assertFalse(row.has("rmsMax"));
+        assertFalse(row.has("rmsMean"));
+
+        HostOperation clean =
+                f.submit(m, "meters.get", params("{\"targets\":" + targets(HostFixture.A) + ",\"windowMs\":60}"));
+        while (!clean.result.isDone()) f.next();
+        JsonObject after = clean.result.join().getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertTrue(after.get("targetUnchanged").getAsBoolean());
+        assertTrue(after.get("silent").getAsBoolean());
+        assertEquals(0, after.getAsJsonObject("peakMax").get("left").getAsInt());
+        assertEquals(0, after.getAsJsonObject("peakMax").get("right").getAsInt());
+        assertEquals(0, after.getAsJsonObject("rmsMax").get("left").getAsInt());
+        assertEquals(0, after.getAsJsonObject("rmsMax").get("right").getAsInt());
+        assertEquals(0.0, after.getAsJsonObject("rmsMean").get("left").getAsDouble());
+        assertEquals(0.0, after.getAsJsonObject("rmsMean").get("right").getAsDouble());
+    }
 }

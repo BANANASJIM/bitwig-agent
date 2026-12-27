@@ -111,6 +111,8 @@ public final class HostOperationTest {
         assertTrue(parent.isTerminal());
         assertTrue(child.isTerminal(), "abandoning parent fences child operations");
         assertTrue(grandchild.isTerminal(), "abandoning parent fences nested child operations");
+        assertTrue(child.result.isDone(), "abandoning parent completes child result");
+        assertTrue(grandchild.result.isDone(), "abandoning parent completes grandchild result");
     }
 
     @Test
@@ -161,5 +163,26 @@ public final class HostOperationTest {
         assertFalse(read.result.isCancelled());
         assertEquals(Reason.DEADLINE, Errors.cause(assertThrows(RuntimeException.class, read.result::join)).reason);
         assertEquals(Reason.INTERNAL, assertThrows(RpcException.class, read::markDispatched).reason);
+    }
+
+    @Test
+    void childMarkDispatchedBlocksParentExpiryAndTerminalChildDoesNotTaintParent() {
+        HostOperation parent = new HostOperation(Long.MAX_VALUE, "arranger.list");
+        HostOperation deadChild = parent.child();
+        assertTrue(((dev.bitwigagent.rpc.RpcServer.Expiring) deadChild.result).expire());
+        assertEquals(Reason.DEADLINE, assertThrows(RpcException.class, deadChild::markDispatched).reason);
+        assertFalse(parent.dispatched(), "expired child must not mark parent dispatched");
+
+        HostOperation terminalChild = parent.child();
+        assertTrue(terminalChild.result.completeExceptionally(Errors.notApplied(Reason.CANCELLED, "stopped")));
+        assertEquals(Reason.INTERNAL, assertThrows(RpcException.class, terminalChild::markDispatched).reason);
+        assertFalse(parent.dispatched(), "terminal child must not mark parent dispatched");
+
+        HostOperation liveChild = parent.child();
+        liveChild.markDispatched();
+        assertTrue(parent.dispatched());
+        assertFalse(
+                ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).expire(),
+                "parent cannot expire claiming nothing changed once a child dispatched");
     }
 }

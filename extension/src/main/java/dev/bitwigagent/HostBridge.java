@@ -113,7 +113,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         NativePorts natives = new NativePorts(host, scheduler);
         dialogs = new Dialogs(scheduler, natives.dialogs());
         trackParents = new TrackParents(scheduler, window, natives.trackParents());
-        NativeChains chains = new NativeChains(scheduler, sources, natives.chains());
+        NativeChains chains = new NativeChains(scheduler, sources, transportSafety, natives.chains());
         SelectionLease selection = new SelectionLease();
         Holds holds = new Holds();
         LauncherStructureLock lock = new LauncherStructureLock(selection, holds);
@@ -251,7 +251,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 natives.clipImports()));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project, launchClock));
         register(markers);
-        register(new MeterModule(scheduler, window, trackRefs, transportSafety));
+        register(new MeterModule(scheduler, window, epochs, trackRefs, transportSafety));
         register(arranger);
         register(new ArrangerTime(scheduler, arranger, natives.arrangerTime(), transport));
         register(new ArrangerSelection(scheduler, arranger, natives.arrangerSelection()));

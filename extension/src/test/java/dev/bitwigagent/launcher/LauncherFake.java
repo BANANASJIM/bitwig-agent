@@ -922,7 +922,8 @@ public final class LauncherFake {
      */
     final class NotesAccess implements NativeNotes.Access {
         int reads, edits, creates, transactions;
-        boolean drop, failAfterDispatch, occupied;
+        boolean drop, failAfterDispatch, occupied, defer;
+        final Queue<Runnable> queued = new ArrayDeque<>();
         /** The clip name the native model reports, when it differs from the slot's public name. */
         String rename;
         /** Record keys whose bindings do not bind on this host. */
@@ -930,7 +931,12 @@ public final class LauncherFake {
 
         @Override
         public void execute(Runnable work) {
-            work.run();
+            if (defer) queued.add(work);
+            else work.run();
+        }
+
+        void runQueued() {
+            while (!queued.isEmpty()) queued.poll().run();
         }
 
         @Override
@@ -1091,12 +1097,20 @@ public final class LauncherFake {
         /** Delay in ms before the sliced track appears in the controller's track bank (0: immediate). */
         public long appearAfterMs;
 
+        public boolean defer;
+        public final Queue<Runnable> queued = new ArrayDeque<>();
+
         private String made;
         private int notes;
 
         @Override
         public void execute(Runnable work) {
-            work.run();
+            if (defer) queued.add(work);
+            else work.run();
+        }
+
+        public void runQueued() {
+            while (!queued.isEmpty()) queued.poll().run();
         }
 
         @Override

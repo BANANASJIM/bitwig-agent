@@ -587,4 +587,100 @@ public final class SamplerModuleTest {
         expect.addProperty("highKey", 127);
         return expect;
     }
+
+    @Test
+    void nativeSamplerWritesRecheckNotRecordingInWalkDispatch() {
+        String path = TestPaths.absolute("/samples/next.wav");
+        fake.audioFiles.add(path);
+        // Trigger recording AFTER admission (once chains.run has already entered the document thread),
+        // right before Walk.dispatch() runs.
+        SamplerModule.Access midRecord = (SamplerModule.Access) java.lang.reflect.Proxy.newProxyInstance(
+                SamplerModule.Access.class.getClassLoader(),
+                new Class<?>[] {SamplerModule.Access.class},
+                (proxy, method, args) -> {
+                    if ("file".equals(method.getName()) || "requireTuning".equals(method.getName()))
+                        f.host.transport.child("isArrangerRecordEnabled").emit(true);
+                    return method.invoke(fake, args);
+                });
+        SamplerModule guarded = f.services.sampler(midRecord);
+
+        JsonObject loadParams = params("file", path, "keyTracking", false);
+        loadParams.add("target", target());
+        HostOperation loadOp = f.finishOrError(f.submit(guarded, SamplerModule.LOAD, loadParams));
+        assertRpcError("unsafe_state", loadOp);
+        assertFalse(loadOp.dispatched());
+        assertEquals(0, fake.edits);
+
+        f.host.transport.child("isArrangerRecordEnabled").emit(false);
+        JsonObject tuneParams = params("keyTracking", false);
+        tuneParams.add("target", target());
+        HostOperation tuneOp = f.finishOrError(f.submit(guarded, SamplerModule.SET, tuneParams));
+        assertRpcError("unsafe_state", tuneOp);
+        assertFalse(tuneOp.dispatched());
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void loadRefusesUnchangedPreviousSampleWrongNameOrWrongKeyTracking() {
+        String aPath = TestPaths.absolute("/samples/A.wav");
+        String bPath = TestPaths.absolute("/samples/B.wav");
+        String otherA = TestPaths.absolute("/other/A.wav");
+        fake.audioFiles.add(aPath);
+        fake.audioFiles.add(bPath);
+        fake.audioFiles.add(otherA);
+
+        // First load A.wav with keyTracking: true.
+        assertOutcome("applied", run(SamplerModule.LOAD, "file", aPath, "keyTracking", true));
+
+        // Replacing A.wav (keyTracking: true) with B.wav (keyTracking: false) as a no-op must NOT verify as applied.
+        fake.misreport = true;
+        JsonObject unchanged = assertOutcome("unknown", run(SamplerModule.LOAD, "file", bPath, "keyTracking", false));
+        assertEquals("readback_mismatch", unchanged.get("reason").getAsString());
+        assertEquals(
+                "A.wav",
+                unchanged
+                        .getAsJsonObject("resource")
+                        .getAsJsonObject("sample")
+                        .get("name")
+                        .getAsString());
+
+        // Replacing /samples/A.wav with /other/A.wav (same filename and keyTracking) as a no-op must also fail.
+        JsonObject sameName = assertOutcome("unknown", run(SamplerModule.LOAD, "file", otherA, "keyTracking", true));
+        assertEquals("readback_mismatch", sameName.get("reason").getAsString());
+        fake.misreport = false;
+
+        // A new resource object with mismatched keyTracking must also fail readback verification.
+        SamplerModule.Access wrongKeyTrack = (SamplerModule.Access) java.lang.reflect.Proxy.newProxyInstance(
+                SamplerModule.Access.class.getClassLoader(),
+                new Class<?>[] {SamplerModule.Access.class},
+                (proxy, method, args) -> {
+                    if ("load".equals(method.getName())) {
+                        fake.load(args[0], args[1], !(Boolean) args[2]);
+                        return null;
+                    }
+                    return method.invoke(fake, args);
+                });
+        SamplerModule mismatchMod = f.services.sampler(wrongKeyTrack);
+        JsonObject p = params("file", bPath, "keyTracking", false);
+        p.add("target", target());
+        JsonObject wrongKt = assertOutcome("unknown", f.finishOrError(f.submit(mismatchMod, SamplerModule.LOAD, p)));
+        assertEquals("readback_mismatch", wrongKt.get("reason").getAsString());
+    }
+
+    @Test
+    void zoneEditRefusesIntegerOverflowInIndexAndExpectCount() {
+        multisample();
+        JsonObject wrappedExpect = zoneExpect(2);
+        wrappedExpect.addProperty("count", 4294967298L);
+        JsonObject wrappedParams = params("index", 4294967296L, "lowKey", 12, "expect", wrappedExpect);
+        wrappedParams.add("target", target());
+
+        // Refused through validate() and schema path.
+        assertRpcError("invalid_params", f.finishOrError(f.submit(module, SamplerModule.ZONE, wrappedParams)));
+        // Also refused if ZoneEdit / dispatch() is invoked directly bypassing validate().
+        HostOperation direct = new HostOperation(Long.MAX_VALUE);
+        assertRpcError("invalid_params", () -> module.dispatch(direct, SamplerModule.ZONE, wrappedParams));
+        assertEquals(0, fake.edits, "zone 0 must not be modified on integer overflow");
+        assertEquals(0, fake.zone(fake.zones(fake.resource(fake.sampler(root))).get(0)).lowKey);
+    }
 }

@@ -514,6 +514,7 @@ public final class ClipModule implements HostModule {
             if (target.slot.api.hasContent().get())
                 throw Errors.notApplied(Reason.TARGET_EXISTS, "Insert only accepts an observed empty slot");
             state.guard(op, target);
+            transportSafety.recheck(op);
             NativeNotes.Access access = notes.natives.access(op);
             if (p.has("notes"))
                 NoteModule.refuseUnread(
@@ -546,6 +547,7 @@ public final class ClipModule implements HostModule {
                 access::execute,
                 () -> access.create(target.slot.api, id, name, length, requested, check, () -> {
                     check.run();
+                    transportSafety.recheck(op);
                     op.markDispatched();
                     state.beginMutation(target, "clips.insert");
                 }),
@@ -750,6 +752,7 @@ public final class ClipModule implements HostModule {
                         () -> {
                             access.insert(target.slot.api, target.id(), path.toString(), stretch, check, () -> {
                                 check.run();
+                                transportSafety.recheck(op);
                                 op.markDispatched();
                                 state.beginMutation(target, "clips.import");
                             });
@@ -955,6 +958,7 @@ public final class ClipModule implements HostModule {
             throw Errors.notApplied(Reason.TARGET_EXISTS, "clips.copy only accepts an observed empty target slot");
         String name = source.slot.api.name().get();
         state.guard(op, source);
+        transportSafety.recheck(op);
         op.markDispatched();
         state.beginMutation(to, "clips.copy");
         long before = state.contentBefore();
@@ -1590,10 +1594,10 @@ public final class ClipModule implements HostModule {
             return;
         }
         JsonObject ref = refs.get(i).getAsJsonObject();
-        HostOperation child = new HostOperation(op.deadline);
+        HostOperation child = op.child();
         child.result.whenComplete((result, error) -> {
             state.selection.handOff(op);
-            if (child.dispatched()) op.markDispatched();
+            if (op.isTerminal()) return;
             JsonObject entry = error == null ? result : Errors.entryResult(error);
             if (batch.record(entry)) transformNext(op, refs, i + 1, batch, command, restore);
             else op.result.complete(batch.result());
@@ -1625,7 +1629,6 @@ public final class ClipModule implements HostModule {
                 return;
             }
             long contentVersion = target.slot.contentVersion;
-            op.markDispatched();
             state.bind(
                     child,
                     target,
