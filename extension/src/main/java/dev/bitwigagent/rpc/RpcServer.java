@@ -28,6 +28,16 @@ public final class RpcServer implements AutoCloseable {
     public interface Expiring {
         /** True when the operation had not dispatched and now never will; false when it already dispatched. */
         boolean expire();
+
+        /**
+         * Called when the grace period after the deadline ends and the transport delivers {@code error} itself;
+         * settles the operation's future so holds and leases wired to it transition with the wire response. Returns
+         * the unknown result to send on the wire when the operation carries recovery metadata (such as a job
+         * descriptor), or null to send {@code error}'s default envelope.
+         */
+        default JsonObject abandon(RpcException error) {
+            return null;
+        }
     }
 
     /** One cap for requests and responses (protocol limits.py). */
@@ -229,6 +239,7 @@ public final class RpcServer implements AutoCloseable {
             if (delivered.get()) return;
             if (pending instanceof Expiring && ((Expiring) pending).expire()) {
                 deliverError(
+                        null,
                         id,
                         spec,
                         Errors.notApplied(
@@ -239,6 +250,7 @@ public final class RpcServer implements AutoCloseable {
             schedule(
                     graceTask,
                     () -> deliverError(
+                            pending,
                             id,
                             spec,
                             Errors.of(
@@ -249,11 +261,19 @@ public final class RpcServer implements AutoCloseable {
                     TimeUnit.MILLISECONDS);
         }
 
-        private void deliverError(String id, MethodSpecs.Spec spec, RpcException error) {
+        private void deliverError(
+                CompletableFuture<JsonObject> abandon, String id, MethodSpecs.Spec spec, RpcException error) {
             if (!delivered.compareAndSet(false, true)) return;
             cancel(deadlineTask);
             cancel(graceTask);
-            submitReply(() -> sendBounded(socket, id, errorEnvelope(id, error, spec), !spec.readOnly, spec));
+            JsonObject abandoned = null;
+            try {
+                if (abandon instanceof Expiring) abandoned = ((Expiring) abandon).abandon(error);
+            } finally {
+                JsonObject payload =
+                        abandoned != null ? resultEnvelope(id, abandoned, spec) : errorEnvelope(id, error, spec);
+                submitReply(() -> sendBounded(socket, id, payload, !spec.readOnly, spec));
+            }
         }
 
         private void writeCompleted(String id, MethodSpecs.Spec spec, JsonObject result, Throwable error) {
@@ -274,9 +294,7 @@ public final class RpcServer implements AutoCloseable {
                         spec);
                 return;
             }
-            JsonObject response = envelope(id);
-            response.add("result", Errors.withInspect(result, spec.inspect));
-            sendBounded(socket, id, response, write, spec);
+            sendBounded(socket, id, resultEnvelope(id, result, spec), write, spec);
         }
 
         private void submitReply(Runnable task) {
@@ -335,6 +353,12 @@ public final class RpcServer implements AutoCloseable {
                 ? "Response exceeds " + mebibytes(MAX_MESSAGE_BYTES) + "; inspect state before another write."
                 : "Response exceeds " + mebibytes(MAX_MESSAGE_BYTES) + "; narrow or page the query.";
         return Errors.of(Reason.OUT_OF_BOUNDS, message, write);
+    }
+
+    private static JsonObject resultEnvelope(String id, JsonObject result, MethodSpecs.Spec spec) {
+        JsonObject response = envelope(id);
+        response.add("result", Errors.withInspect(result, spec.inspect));
+        return response;
     }
 
     private static JsonObject errorEnvelope(String id, RpcException error, MethodSpecs.Spec spec) {
@@ -449,6 +473,12 @@ public final class RpcServer implements AutoCloseable {
 
     private static ByteArrayOutputStream encode(JsonObject response) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream() {
+            @Override
+            public void write(int b) {
+                if ((long) count + 1 > MAX_MESSAGE_BYTES) throw new ResponseTooLarge();
+                super.write(b);
+            }
+
             @Override
             public void write(byte[] b, int off, int len) {
                 if ((long) count + len > MAX_MESSAGE_BYTES) throw new ResponseTooLarge();

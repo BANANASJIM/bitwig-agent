@@ -299,7 +299,7 @@ public final class SchemaValidator {
         if (type.equals("string")) return primitive.isString();
         if (type.equals("boolean")) return primitive.isBoolean();
         if (type.equals("integer")) return isInteger(primitive);
-        return primitive.isNumber() && (isInteger(primitive) || Double.isFinite(primitive.getAsDouble()));
+        return primitive.isNumber() && Double.isFinite(primitive.getAsDouble());
     }
 
     private static boolean same(JsonElement a, JsonElement b) {
@@ -339,7 +339,10 @@ public final class SchemaValidator {
     }
 
     private static void number(Node node, JsonPrimitive value, String path) {
-        if (!matches("number", value)) throw fail(path, "must be a finite number");
+        boolean delegates =
+                node.type == null && (node.reference != null || !node.anyOf.isEmpty() || !node.oneOf.isEmpty());
+        if (!"integer".equals(node.type) && !delegates && !matches("number", value))
+            throw fail(path, "must be a finite number");
         if (node.minimum != null && node.minimum.compare(value) < 0)
             throw fail(path, "must be at least " + node.minimum.exact.toPlainString());
         if (node.maximum != null && node.maximum.compare(value) > 0)
