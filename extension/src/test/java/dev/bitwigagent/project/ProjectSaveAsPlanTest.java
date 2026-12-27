@@ -118,6 +118,69 @@ public final class ProjectSaveAsPlanTest {
     }
 
     @Test
+    void saveAsRefusesSymlinkResolvingIntoAutoBackupsAndCurrentRefusesLexicalAutoBackupsSymlink() throws IOException {
+        Path home = Files.createDirectories(temp.resolve("sym-home"));
+        Path root = Files.createDirectories(home.resolve("Projects"));
+        Path song = Files.createDirectories(root.resolve("Song"));
+        Files.createFile(song.resolve(ProjectSaveAsPlan.MARKER));
+        Path backups = Files.createDirectories(song.resolve("Auto-Backups/Song"));
+
+        // Save As via a symlink pointing into Auto-Backups must be refused with both allowAnyPath=false and true.
+        Path insideShortcut = root.resolve("Shortcut");
+        Path outsideShortcut = home.resolve("OutsideShortcut");
+        Assumptions.assumeTrue(
+                FileJobsTest.symlink(insideShortcut, backups) && FileJobsTest.symlink(outsideShortcut, backups),
+                "symlinks unavailable");
+        assertTrue(assertRpcError(
+                        "invalid_target",
+                        () -> ProjectSaveAsPlan.resolve(
+                                insideShortcut.resolve("Take.bwproject"), root, home, false, false))
+                .getMessage()
+                .contains("auto-backups"));
+        assertTrue(assertRpcError(
+                        "invalid_target",
+                        () -> ProjectSaveAsPlan.resolve(
+                                outsideShortcut.resolve("Take.bwproject"), root, home, false, true))
+                .getMessage()
+                .contains("auto-backups"));
+
+        // current() via a symlink pointing into Auto-Backups is also refused.
+        Path backupFile = Files.write(backups.resolve("Take.bwproject"), new byte[] {1});
+        assertTrue(assertRpcError(
+                        "invalid_target",
+                        () -> ProjectSaveAsPlan.current(insideShortcut.resolve("Take.bwproject"), root, home, false))
+                .getMessage()
+                .contains("auto-backups"));
+        assertTrue(Files.exists(backupFile));
+
+        // Lexical auto-backups symlink pointing to Song/archive must STILL be refused in current().
+        Path otherSong = Files.createDirectories(root.resolve("OtherSong"));
+        Files.createFile(otherSong.resolve(ProjectSaveAsPlan.MARKER));
+        Path archive = Files.createDirectories(otherSong.resolve("archive"));
+        Path archived = Files.write(archive.resolve("v2.bwproject"), new byte[] {2});
+        Path lexicalBackups = otherSong.resolve("Auto-Backups");
+        assertTrue(FileJobsTest.symlink(lexicalBackups, archive));
+
+        assertTrue(assertRpcError(
+                        "invalid_target",
+                        () -> ProjectSaveAsPlan.current(lexicalBackups.resolve("v2.bwproject"), root, home, false))
+                .getMessage()
+                .contains("auto-backups"));
+
+        Path linkRoot = home.resolve("ProjectsLink");
+        assertTrue(FileJobsTest.symlink(linkRoot, root));
+        assertTrue(assertRpcError(
+                        "invalid_target",
+                        () -> ProjectSaveAsPlan.current(
+                                linkRoot.resolve("OtherSong/Auto-Backups/v2.bwproject"), root, home, false))
+                .getMessage()
+                .contains("auto-backups"));
+
+        // Opening the same file directly via archive/ (not through auto-backups) remains allowed.
+        assertEquals(otherSong.toRealPath(), ProjectSaveAsPlan.current(archived, root, home, false).folder);
+    }
+
+    @Test
     void realAndResolveHandleMissingWindowsDriveRootAndResolutionErrors() throws IOException {
         Path missingSong = FileJobsTest.missingDrivePath("Z:\\", "Dir", "Song", "Song.bwproject");
         assertEquals(missingSong, ProjectSaveAsPlan.real(missingSong));

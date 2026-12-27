@@ -282,13 +282,16 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         return text.substring(0, text.length() - ProjectSaveAsPlan.EXTENSION.length());
     }
 
-    /** True when both paths name the same file (handling symlinks, APFS/NTFS casing, and NFC/NFD). */
+    /**
+     * True when both paths resolve to the same canonical path (handling symlinks, APFS/NTFS casing, and macOS NFC/NFD
+     * while keeping distinct hard links separate).
+     */
     static boolean sameFile(Path a, Path b) {
         if (a == null || b == null) return false;
         if (a.equals(b)) return true;
         if (!Files.exists(a) || !Files.exists(b)) return false;
         try {
-            return Files.isSameFile(a, b);
+            return a.toRealPath().equals(b.toRealPath());
         } catch (IOException error) {
             return false;
         }

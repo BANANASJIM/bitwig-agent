@@ -801,6 +801,36 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void hardLinkedProjectsInDistinctFoldersStayDistinct() throws IOException {
+        Sim sim = new Sim();
+        Path folderA = sim.openProject("Alpha");
+        Path fileA = folderA.resolve("Alpha.bwproject");
+        Path folderB = Files.createDirectories(sim.root.resolve("Beta"));
+        Path fileB = folderB.resolve("Beta.bwproject");
+        try {
+            Files.createLink(fileB, fileA);
+        } catch (UnsupportedOperationException | FileSystemException error) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "hard links unavailable");
+        }
+        assertFalse(
+                ProjectModule.sameFile(fileA, fileB),
+                "hard links in different folders must not collapse into the same project");
+
+        JsonObject opened = assertOutcome("applied", sim.open(fileB, 5000));
+        assertEquals("Beta", opened.get("projectName").getAsString());
+        assertEquals(
+                1,
+                sim.dispatches,
+                "opening a hard-linked project in another folder must dispatch, not already_matched");
+
+        Path sameNameB = Files.createDirectories(sim.root.resolve("Clone")).resolve("Beta.bwproject");
+        Files.createLink(sameNameB, fileB);
+        sim.selects = false;
+        assertUnknown("readback_mismatch", sim.open(sameNameB, 5000));
+        assertEquals(2, sim.dispatches);
+    }
+
+    @Test
     void anOpenThatIsRefusedFailsOrIsNotSeenIsReportedAndNeverRetried() throws IOException {
         Sim sim = new Sim();
         Path other = Files.write(sim.root.resolve("Other.bwproject"), new byte[] {1});
