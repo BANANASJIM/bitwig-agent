@@ -5,6 +5,7 @@ import com.google.gson.JsonPrimitive;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Verification;
@@ -15,13 +16,14 @@ import java.util.List;
  * played region (seconds), compare-and-set against the zone as read, in one Undo step, read back natively.
  */
 final class ZoneEdit {
-    private final int index;
+    private final int index, expectCount;
     private final JsonObject p, expect;
 
     ZoneEdit(JsonObject p) {
         this.p = p;
-        index = p.get("index").getAsInt();
         expect = p.getAsJsonObject("expect");
+        index = Params.integer(p, "index", 0, Integer.MAX_VALUE);
+        expectCount = Params.integer(expect, "count", 1, Integer.MAX_VALUE);
     }
 
     void run(HostOperation op, NativeChains chains, SamplerModule.Access bridge, JsonObject target) {
@@ -32,7 +34,7 @@ final class ZoneEdit {
                 throw Errors.notApplied(Reason.INVALID_TARGET, "The Sampler does not play a multisample.");
             List<Object> zones = bridge.zones(multisample);
             SamplerModule.Zone before = index < zones.size() ? bridge.zone(zones.get(index)) : null;
-            if (zones.size() != expect.get("count").getAsInt() || !matches(before, expect)) {
+            if (zones.size() != expectCount || !matches(before, expect)) {
                 JsonObject observed = new JsonObject();
                 observed.addProperty("count", zones.size());
                 if (before != null) observed.add("zone", SamplerModule.zone(index, before));
@@ -77,7 +79,7 @@ final class ZoneEdit {
     }
 
     private int integer(String key, int current) {
-        return p.has(key) ? p.get(key).getAsInt() : current;
+        return p.has(key) ? Params.integer(p, key, 0, 127) : current;
     }
 
     private double number(String key, double current) {

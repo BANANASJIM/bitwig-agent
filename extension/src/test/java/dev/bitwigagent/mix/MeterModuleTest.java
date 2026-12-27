@@ -208,4 +208,35 @@ public final class MeterModuleTest {
         f.drain();
         assertTrue(op.result.isCancelled());
     }
+
+    @Test
+    void abaSlotRebindInvalidatesWindowAndClearsStandingLevels() {
+        HostFixture f = fixture(false);
+        MeterModule m = f.services.meter();
+        HostOperation op =
+                f.submit(m, "meters.get", params("{\"targets\":" + targets(HostFixture.A) + ",\"windowMs\":60}"));
+        f.next();
+        // Mid-window ABA rebind: slot 0 moves from Track A to Track C (loud), then back to Track A.
+        f.tracks[0].child("channelId").emit(HostFixture.C);
+        fire(0, 0, "peak", 115);
+        fire(0, 0, "rms", 85);
+        f.tracks[0].child("channelId").emit(HostFixture.A);
+        while (!op.result.isDone()) f.next();
+        JsonObject row = op.result.join().getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertFalse(
+                row.get("targetUnchanged").getAsBoolean(),
+                "ABA rebind (A -> C -> A) must invalidate window via TrackEpochs generation");
+        assertFalse(row.has("peakMax"), "Track C's peak must not be attributed to Track A");
+        assertFalse(row.has("rmsMax"), "Track C's RMS must not be attributed to Track A");
+        assertFalse(row.has("rmsMean"));
+
+        // A new window after Track A returned must NOT inherit Track C's stale standing peak/RMS.
+        HostOperation clean =
+                f.submit(m, "meters.get", params("{\"targets\":" + targets(HostFixture.A) + ",\"windowMs\":60}"));
+        while (!clean.result.isDone()) f.next();
+        JsonObject after = clean.result.join().getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertTrue(after.get("targetUnchanged").getAsBoolean());
+        assertTrue(after.get("silent").getAsBoolean(), "stale Track C level must not seed Track A's new window");
+        assertEquals(0, after.getAsJsonObject("peakMax").get("left").getAsInt());
+    }
 }

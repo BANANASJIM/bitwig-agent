@@ -511,4 +511,22 @@ final class AutomationPlanTest {
                 new AutomationPlan(null, List.of(r(32, read, null)), null).apply(lane).desired,
                 "the value a read returned is accepted as its own code");
     }
+
+    @Test
+    void rejectsWritesExceedingMaxLaneBeforeDispatch() {
+        List<Point> full = new ArrayList<>(AutomationLane.MAX_LANE);
+        for (int i = 0; i < AutomationLane.MAX_LANE; i++) full.add(p(i, 0.5, true));
+        Observed observed = lane(full);
+
+        // Adding a 65,537th point exceeds AutomationLane.MAX_LANE and is refused before dispatch.
+        RpcException overflow = assertRpcError(
+                "out_of_bounds",
+                () -> new AutomationPlan(null, List.of(r(AutomationLane.MAX_LANE, 0.75, true)), null).apply(observed));
+        assertFalse(overflow.unknown);
+        assertTrue(overflow.getMessage().contains(String.valueOf(AutomationLane.MAX_LANE)), overflow.getMessage());
+
+        // Updating an existing point keeps size at MAX_LANE and is allowed.
+        AutomationPlan.Write update = new AutomationPlan(null, List.of(r(0, 0.75, true)), null).apply(observed);
+        assertEquals(AutomationLane.MAX_LANE, update.desired.size());
+    }
 }

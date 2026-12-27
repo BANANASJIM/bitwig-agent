@@ -122,11 +122,11 @@ public final class HostOperation {
 
     /** Called right before the native call; an operation the transport already expired never dispatches. */
     public synchronized void markDispatched() {
-        if (parent != null) parent.markDispatched();
         if (expired) throw Errors.notApplied(Reason.DEADLINE, "The request expired before dispatch; nothing was sent.");
         if (terminal)
             throw Errors.notApplied(
                     Reason.INTERNAL, "The request already completed before dispatch; nothing was sent.");
+        if (parent != null) parent.markDispatched();
         dispatched = true;
     }
 

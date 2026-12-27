@@ -72,6 +72,12 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
                     range == null ? null : p -> AutomationLane.inRange(p.beat, range),
                     AutomationLane.KIND);
             desired = RangeEdit.apply(current, change);
+            if (desired.size() > AutomationLane.MAX_LANE)
+                throw Errors.notApplied(
+                        Reason.OUT_OF_BOUNDS,
+                        "Write would leave " + desired.size()
+                                + " automation points on the lane, exceeding the limit of " + AutomationLane.MAX_LANE
+                                + "; nothing was written.");
             // RangeEdit.apply appends the written points after the kept ones: order the lane by beat, then place.
             desired.sort(
                     Comparator.<Point>comparingDouble(point -> point.beat).thenComparingInt(point -> point.ordinal));

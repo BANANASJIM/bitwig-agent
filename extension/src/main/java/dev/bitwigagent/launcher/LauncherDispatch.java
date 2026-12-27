@@ -1,5 +1,6 @@
 package dev.bitwigagent.launcher;
 
+import com.bitwig.extension.controller.api.Action;
 import com.bitwig.extension.controller.api.Application;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
@@ -31,19 +32,39 @@ final class LauncherDispatch {
                         + "Arrange view and close any dialog, then retry.");
     }
 
-    /** Focuses the launcher, then invokes {@code actions} on the target's selected clip and runs {@code dispatched}. */
+    /**
+     * Focuses the launcher, resolves every action before dispatching, promotes the slot hold via {@code beforeInvoke},
+     * then invokes each action while recording attempted action ids and runs {@code dispatched}.
+     */
     void dispatch(
             HostOperation op,
             LauncherState.Target target,
             ClipCommands.Access access,
             List<String> actions,
+            List<String> attempted,
+            Runnable beforeInvoke,
             Runnable dispatched) {
         Runnable check = state.nativeCheck(op, target);
         state.scheduler.afterNative(op, access::execute, () -> access.focusLauncher(check), focused -> {
             if (!focused) throw notFocused();
             state.cursorGuard(op, target);
+            state.recheckDeclaredTransport(op);
+            Action[] resolved = new Action[actions.size()];
+            for (int i = 0; i < actions.size(); i++) {
+                Action action = application.getAction(actions.get(i));
+                if (action == null)
+                    throw Errors.notApplied(
+                            Reason.HOST_REFUSED,
+                            "Bitwig action " + actions.get(i) + " is not available; nothing was sent.");
+                resolved[i] = action;
+            }
             op.markDispatched();
-            for (String action : actions) application.getAction(action).invoke();
+            beforeInvoke.run();
+            for (int i = 0; i < actions.size(); i++) {
+                if (i > 0) state.cursorGuard(op, target);
+                attempted.add(actions.get(i));
+                resolved[i].invoke();
+            }
             dispatched.run();
         });
     }

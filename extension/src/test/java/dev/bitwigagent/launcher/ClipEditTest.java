@@ -1287,4 +1287,52 @@ public final class ClipEditTest {
         assertEquals(0, dbl.duplicates);
         assertTrue(dbl.services.holds.list().isEmpty());
     }
+
+    @Test
+    void clipsCopyAndInsertRecheckNotRecordingAfterSceneScroll() {
+        // clips.copy onto off-window scene: recording enabled mid-scroll must refuse before dispatch.
+        LauncherFake copyFake = new LauncherFake();
+        copyFake.scenes = 40;
+        copyFake.scrollEchoMs = 200;
+        copyFake.slots[30].content = true;
+        copyFake.slots[30].name = "Hook";
+        HostOperation copyOp = copyFake.start(
+                new HostOperation(copyFake.tasks.after(5000)),
+                "clips.copy",
+                params("from", copyFake.clip(30), "to", copyFake.slot(31)));
+        copyFake.recordNode.emit(true);
+        copyFake.drain(copyOp);
+        assertRpcError("unsafe_state", copyOp);
+        assertFalse(copyOp.dispatched());
+        assertEquals(0, copyFake.copies);
+
+        // clips.insert (public path) onto off-window slot: recording enabled mid-scroll refuses before dispatch.
+        LauncherFake insertPub = new LauncherFake();
+        insertPub.scenes = 40;
+        insertPub.scrollEchoMs = 200;
+        HostOperation pubOp = insertPub.start(
+                new HostOperation(insertPub.tasks.after(5000)),
+                "clips.insert",
+                params("to", insertPub.slot(30), "loop", obj("{\"length\":4}"), "name", "Lead"));
+        insertPub.recordNode.emit(true);
+        insertPub.drain(pubOp);
+        assertRpcError("unsafe_state", pubOp);
+        assertFalse(pubOp.dispatched());
+        assertEquals(0, insertPub.creates);
+
+        // clips.insert (native path) onto in-window slot: recording enabled after admission before native beforeWrite.
+        LauncherFake insertNat = LauncherFake.withNativeNotes();
+        insertNat.nativeNotes.defer = true;
+        HostOperation natOp = insertNat.start(
+                new HostOperation(insertNat.tasks.after(5000)),
+                "clips.insert",
+                params("to", insertNat.slot(0), "loop", obj("{\"length\":4}"), "name", "Lead"));
+        insertNat.recordNode.emit(true);
+        insertNat.nativeNotes.runQueued();
+        insertNat.drain(natOp);
+        assertRpcError("unsafe_state", natOp);
+        assertFalse(natOp.dispatched());
+        assertEquals(0, insertNat.nativeNotes.transactions);
+        assertFalse(insertNat.slots[0].content);
+    }
 }

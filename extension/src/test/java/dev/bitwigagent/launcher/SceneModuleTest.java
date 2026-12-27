@@ -727,4 +727,18 @@ public final class SceneModuleTest {
         assertEquals("Verse", deleted.get("deletedName").getAsString());
         assertTrue(delFake.tasks.now() - delStart >= 1_200_000_000L);
     }
+
+    @Test
+    void scenesDuplicateRechecksNotRecordingAfterSceneScroll() {
+        LauncherFake f = world(40);
+        f.sceneNames[30] = "Bridge";
+        f.scrollEchoMs = 200;
+        HostOperation op =
+                f.start(new HostOperation(f.tasks.after(5000)), "scenes.duplicate", params("target", f.scene(30)));
+        f.recordNode.emit(true);
+        f.drain(op);
+        assertRpcError("unsafe_state", op);
+        assertFalse(op.dispatched());
+        assertEquals(0, f.sceneDuplicates);
+    }
 }

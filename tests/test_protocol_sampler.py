@@ -112,6 +112,19 @@ def test_zone_edit_takes_key_tracking_and_compares_it_when_expected():
     assert validate_call("devices.sampler.zones.set", call)[0] == call
 
 
+def test_zone_edit_rejects_int32_overflow_for_index_and_count():
+    max_int32 = 2**31 - 1
+    valid = {**TARGET, "index": max_int32 - 1, "lowKey": 48, "expect": {**ZONE, "count": max_int32}}
+    assert validate_call("devices.sampler.zones.set", valid)[0] == valid
+    for bad in (
+        {"index": 2**31, "expect": {**ZONE, "count": 2**31 + 1}},
+        {"index": 4294967296, "expect": {**ZONE, "count": 4294967298}},
+        {"index": 0, "expect": {**ZONE, "count": 2**31}},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("devices.sampler.zones.set", {**TARGET, **bad})
+
+
 def test_sample_edit_takes_key_tracking_or_a_root_key():
     for fields in ({"keyTracking": True}, {"rootKey": 82}, {"sliceTrigger": "velocity", "rootKey": 36}):
         call = {**TARGET, **fields}

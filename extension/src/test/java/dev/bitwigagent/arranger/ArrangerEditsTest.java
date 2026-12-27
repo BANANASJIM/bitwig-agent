@@ -5,6 +5,7 @@ import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
+import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.launcher.LauncherFake;
 import dev.bitwigagent.launcher.Note;
@@ -547,6 +548,22 @@ final class ArrangerEditsTest {
         assertEquals("unknown", entry.get("outcome").getAsString());
         assertEquals("readback_mismatch", entry.get("reason").getAsString());
         heldThenRefused();
+    }
+
+    @Test
+    void reverseTransformMarksParentDispatchedBeforeEntryCompletes() {
+        HostOperation parent = f.start("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        while (timeline.reverses == 0) {
+            assertFalse(f.tasks.isEmpty(), "expected native reverse to run");
+            f.next();
+        }
+        assertFalse(parent.result.isDone(), "entry completion callback has not delivered parent result yet");
+        assertTrue(parent.dispatched(), "child dispatch must synchronously mark parent dispatched");
+        assertFalse(
+                ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).expire(),
+                "parent must not expire claiming nothing changed after notes were reversed");
+        f.drain(parent);
+        assertEquals("applied", parent.result.join().get("outcome").getAsString());
     }
 
     // ---- consolidate ----

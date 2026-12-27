@@ -134,7 +134,7 @@ public final class TestServices {
         trackRefs = new TrackRefs(window);
         sources = new DeviceSources(window, trackRefs, projectState);
         natives = new NativePorts(host, scheduler);
-        chains = new NativeChains(scheduler, sources, port(nativeChains, natives.chains()));
+        chains = new NativeChains(scheduler, sources, transportSafety, port(nativeChains, natives.chains()));
         deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);
@@ -541,7 +541,7 @@ public final class TestServices {
     }
 
     public MeterModule meter() {
-        return new MeterModule(scheduler, window, trackRefs, transportSafety);
+        return new MeterModule(scheduler, window, epochs, trackRefs, transportSafety);
     }
 
     private MixModule shared;

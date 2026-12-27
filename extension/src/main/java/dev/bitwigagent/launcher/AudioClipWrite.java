@@ -53,17 +53,25 @@ public final class AudioClipWrite {
         final ArrangerModule.Session session;
 
         private volatile Object hold;
+        private final LauncherState.Reservation reservation;
 
-        private Write(Clip clip, Runnable check, LauncherTargets.Loc at, ArrangerModule.Session session) {
+        private Write(
+                Clip clip,
+                Runnable check,
+                LauncherTargets.Loc at,
+                ArrangerModule.Session session,
+                LauncherState.Reservation reservation) {
             this.clip = clip;
             this.check = check;
             this.at = at;
             this.session = session;
+            this.reservation = reservation;
         }
 
         /** What was written read back: the slot hold or the arranger quarantine is lifted. */
         void settle() {
             if (session != null) session.settled();
+            else if (reservation != null) state.release(reservation);
             else state.release(hold);
         }
 
@@ -118,7 +126,7 @@ public final class AudioClipWrite {
             ArrangerModule.Session s = arranger.open(op, ref, holds);
             A access = port.get(op);
             claim.run();
-            Write write = new Write(new Clip(s.track, s.id, null, ref), s.check, null, s);
+            Write write = new Write(new Clip(s.track, s.id, null, ref), s.check, null, s, null);
             step.result.whenComplete((result, error) -> {
                 if (error != null && !s.dispatched()) op.fail(error);
                 else done.accept(s.finish(result, error));
@@ -127,6 +135,7 @@ public final class AudioClipWrite {
                     ? s.beforeWrite
                     : () -> {
                         s.check.run();
+                        state.recheckDeclaredTransport(step);
                         step.markDispatched();
                     };
             state.scheduler.afterNative(
@@ -139,15 +148,19 @@ public final class AudioClipWrite {
         state.targets.enterClip(op, ref, false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
+            state.guard(op, target);
+            state.recheckDeclaredTransport(op);
             state.requireResolved(target.id(), target.scene());
             A access = port.get(op);
             claim.run();
+            LauncherState.Reservation reservation = holds ? state.reserve(step, target, method) : null;
             Write write = new Write(
                     new Clip(
                             target.slot.api, target.id(), target.slot.api.name().get(), null),
                     state.nativeCheck(op, target),
                     at,
-                    null);
+                    null,
+                    reservation);
             step.result.whenComplete((result, error) -> {
                 if (error != null) op.fail(error);
                 else {
@@ -157,14 +170,24 @@ public final class AudioClipWrite {
                     done.accept(result);
                 }
             });
-            state.scheduler.afterNative(
-                    step,
-                    access::execute,
-                    () -> body.run(access, write, () -> {
-                        step.markDispatched();
-                        if (holds) write.hold = state.hold(target, method);
-                    }),
-                    value -> then.run(step, write, value));
+            try {
+                state.scheduler.afterNative(
+                        step,
+                        access::execute,
+                        () -> body.run(access, write, () -> {
+                            write.check.run();
+                            state.recheckDeclaredTransport(step);
+                            step.markDispatched();
+                            if (reservation != null) write.hold = state.promote(reservation);
+                        }),
+                        value -> {
+                            if (reservation != null && write.hold == null) state.releaseReservation(reservation);
+                            then.run(step, write, value);
+                        });
+            } catch (RuntimeException | Error failure) {
+                if (reservation != null) state.releaseReservation(reservation);
+                throw failure;
+            }
         });
     }
 }

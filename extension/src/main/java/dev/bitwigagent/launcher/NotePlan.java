@@ -248,7 +248,7 @@ public final class NotePlan {
      * channel and pitch. Pure: the native adapter calls it inside its transaction.
      */
     RangeEdit.Change<Note> plan(List<Note> observed, long loopEnd) {
-        if (update != null) return planUpdate(observed);
+        if (update != null) return planUpdate(observed, loopEnd);
         Map<Long, Note> byKey = new HashMap<>();
         for (Note n : observed) byKey.putIfAbsent(n.key(), n);
         List<Object[]> out = new ArrayList<>();
@@ -292,7 +292,7 @@ public final class NotePlan {
      * removed and written at the new one. Refused together: observed notes sharing a key, a note landing on a note outside the range, or a shifted note
      * sustaining into or under a neighbour that stays on its new pitch.
      */
-    private RangeEdit.Change<Note> planUpdate(List<Note> observed) {
+    private RangeEdit.Change<Note> planUpdate(List<Note> observed, long loopEnd) {
         List<Note> in = new ArrayList<>();
         for (Note n : observed) if (range.test(n)) in.add(n);
         in.sort(Note.ORDER);
@@ -315,6 +315,7 @@ public final class NotePlan {
         List<Object[]> out = new ArrayList<>();
         List<Note> moved = new ArrayList<>(in.size());
         Set<Note> movedSet = new HashSet<>();
+        Map<Note, Integer> movedIndex = new IdentityHashMap<>();
         for (int i = 0; i < in.size(); i++) {
             Note n = in.get(i);
             String problem = update.problem(n, i);
@@ -333,25 +334,53 @@ public final class NotePlan {
                                 + ": widen range.pitches to include it, or shift by another amount");
             moved.add(after);
             movedSet.add(after);
+            movedIndex.put(after, i);
         }
         refuse(out);
         RangeEdit.Change<Note> planned =
                 RangeEdit.plan(observed, moved, n -> range.test(n) || movedSet.contains(n), Note.KIND);
-        for (List<Note> row : rows(RangeEdit.apply(observed, planned))) {
-            for (int k = 0; k + 1 < row.size(); k++) {
-                Note a = row.get(k), b = row.get(k + 1);
-                if (update.pitchShift != null && a.end() > b.beat && movedSet.contains(a) != movedSet.contains(b))
-                    add(
-                            out,
-                            k,
-                            "update would make the note at beat " + plain(a.beat) + " on pitch " + a.pitch
-                                    + " sustain into the note at beat " + plain(b.beat)
-                                    + ": narrow range.pitches or shift by another amount");
+        for (Note n : planned.written()) {
+            if (n.end() <= loopEnd) continue;
+            int i = movedIndex.get(n);
+            Note before = in.get(i);
+            add(
+                    out,
+                    i,
+                    n.beat >= loopEnd
+                            ? "update (note " + i + " at beat " + plain(before.beat) + ", pitch " + before.pitch
+                                    + ") starts at beat " + plain(n.beat) + ", at or past the clip loop end "
+                                    + plain(loopEnd) + ": lengthen the loop (clips.set) first"
+                            : "update (note " + i + " at beat " + plain(before.beat) + ", pitch " + before.pitch
+                                    + ") ends at beat " + plain(n.end()) + ", past the clip loop end " + plain(loopEnd)
+                                    + ": shorten it or lengthen the loop (clips.set) first");
+        }
+        if (update.pitchShift != null) {
+            for (List<Note> row : rows(RangeEdit.apply(observed, planned))) {
+                Note maxMoved = null, maxUnmoved = null;
+                for (int k = 0; k < row.size(); k++) {
+                    Note b = row.get(k);
+                    if (movedSet.contains(b)) {
+                        if (maxUnmoved != null && maxUnmoved.end() > b.beat) updateOverlap(maxUnmoved, b, k, out);
+                        if (maxMoved == null || b.end() > maxMoved.end()) maxMoved = b;
+                    } else {
+                        if (maxMoved != null && maxMoved.end() > b.beat) updateOverlap(maxMoved, b, k, out);
+                        if (maxUnmoved == null || b.end() > maxUnmoved.end()) maxUnmoved = b;
+                    }
+                }
             }
         }
         refuse(out);
         change = planned;
         return planned;
+    }
+
+    private static void updateOverlap(Note a, Note b, int order, List<Object[]> out) {
+        add(
+                out,
+                order,
+                "update would make the note at beat " + plain(a.beat) + " on pitch " + a.pitch
+                        + " sustain into the note at beat " + plain(b.beat)
+                        + ": narrow range.pitches or shift by another amount");
     }
 
     /** The notes of each channel and pitch, in onset order. */
@@ -364,37 +393,49 @@ public final class NotePlan {
         return rows.values();
     }
 
-    /** Each written note against its neighbours on its channel and pitch: none may sustain into the next onset. */
+    /** Each written note against every sustaining note on its channel and pitch: none may overlap another onset. */
     private static void overlaps(
             List<Note> after, Map<Note, Integer> written, boolean ranged, String about, List<Object[]> out) {
         for (List<Note> row : rows(after)) {
-            for (int k = 0; k + 1 < row.size(); k++) {
-                Note a = row.get(k), b = row.get(k + 1);
-                if (a.end() <= b.beat) continue;
-                Integer ia = written.get(a), ib = written.get(b);
-                if (ia == null && ib == null) continue; // both left as they were
-                if (ia != null)
-                    add(
-                            out,
-                            ia,
-                            "notes[" + ia + "] on pitch " + a.pitch + " ends at beat " + plain(a.end())
-                                    + ", past the onset of " + (ib != null ? "notes[" + ib + "]" : "the note")
-                                    + " at " + (ib != null ? "" : about) + "beat " + plain(b.beat) + ": shorten notes["
-                                    + ia + "] to duration <= " + (ib != null ? "" : about) + plain(b.beat - a.beat)
-                                    + (ib == null && ranged ? ", or include beat " + plain(b.beat) + " in range" : ""));
-                else
-                    add(
-                            out,
-                            ib,
-                            "notes[" + ib + "] starts at beat " + plain(b.beat) + " while the note at " + about
-                                    + "beat "
-                                    + plain(a.beat) + " on pitch " + b.pitch + " sustains to " + about + "beat "
-                                    + plain(a.end())
-                                    + (ranged
-                                            ? ": include beat " + plain(a.beat) + " in range"
-                                            : ": list that note with duration <= " + about + plain(b.beat - a.beat)));
+            Note maxWritten = null, maxExisting = null;
+            for (Note b : row) {
+                Integer ib = written.get(b);
+                if (ib != null) {
+                    if (maxWritten != null && maxWritten.end() > b.beat)
+                        reportOverlap(maxWritten, b, written.get(maxWritten), ib, ranged, about, out);
+                    if (maxExisting != null && maxExisting.end() > b.beat)
+                        reportOverlap(maxExisting, b, null, ib, ranged, about, out);
+                    if (maxWritten == null || b.end() > maxWritten.end()) maxWritten = b;
+                } else {
+                    if (maxWritten != null && maxWritten.end() > b.beat)
+                        reportOverlap(maxWritten, b, written.get(maxWritten), null, ranged, about, out);
+                    if (maxExisting == null || b.end() > maxExisting.end()) maxExisting = b;
+                }
             }
         }
+    }
+
+    private static void reportOverlap(
+            Note a, Note b, Integer ia, Integer ib, boolean ranged, String about, List<Object[]> out) {
+        if (ia != null)
+            add(
+                    out,
+                    ia,
+                    "notes[" + ia + "] on pitch " + a.pitch + " ends at beat " + plain(a.end())
+                            + ", past the onset of " + (ib != null ? "notes[" + ib + "]" : "the note") + " at "
+                            + (ib != null ? "" : about) + "beat " + plain(b.beat) + ": shorten notes[" + ia
+                            + "] to duration <= " + (ib != null ? "" : about) + plain(b.beat - a.beat)
+                            + (ib == null && ranged ? ", or include beat " + plain(b.beat) + " in range" : ""));
+        else
+            add(
+                    out,
+                    ib,
+                    "notes[" + ib + "] starts at beat " + plain(b.beat) + " while the note at " + about + "beat "
+                            + plain(a.beat) + " on pitch " + b.pitch + " sustains to " + about + "beat "
+                            + plain(a.end())
+                            + (ranged
+                                    ? ": include beat " + plain(a.beat) + " in range"
+                                    : ": list that note with duration <= " + about + plain(b.beat - a.beat)));
     }
 
     private static void add(List<Object[]> out, int index, String message) {

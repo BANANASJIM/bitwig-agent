@@ -542,4 +542,135 @@ public final class NativeNoteWriteTest {
         assertTrue(e.getMessage().contains("two notes at beat 0, pitch 60"), e.getMessage());
         assertNull(plan.change);
     }
+
+    @Test
+    void concurrentNativeNotesSetOnSameSlotIsRefusedBeforeEnqueueAndRespectsHold() {
+        LauncherFake f = riff();
+        clipAt(f, 1);
+        f.nativeNotes.failAfterDispatch = true;
+        f.nativeNotes.defer = true;
+        // First notes.set enters the slot, reserves it, and queues native work (not yet run).
+        HostOperation first = f.start("notes.set", set(f, 0, null, note(3, 50, 90, .5)));
+        assertFalse(first.result.isDone());
+        assertEquals(0, f.nativeNotes.transactions, "native work has not executed yet");
+        assertEquals(1, f.nativeNotes.queued.size());
+        // Second notes.set on the SAME slot must be refused immediately with busy rather than queuing past holds.
+        HostOperation second = f.start("notes.set", set(f, 0, null, note(3.5, 50, 90, .25)));
+        assertRpcError("busy", second);
+        assertFalse(second.dispatched());
+        assertEquals(1, f.nativeNotes.queued.size(), "second notes.set was never enqueued");
+        // A different slot on the same track is NOT blocked by slot 0's reservation.
+        HostOperation otherSlot = f.start("notes.set", set(f, 1, null, note(0, 60, 90, .5)));
+        assertEquals(2, f.nativeNotes.queued.size());
+        // Run first queued native job (fails after dispatch -> promotes reservation to unresolved hold).
+        f.nativeNotes.queued.poll().run();
+        f.drain(first);
+        assertEquals("unknown", first.result.join().get("outcome").getAsString());
+        assertTrue(f.services.holds.held(LauncherStructureLock.MUTATION));
+        // Run otherSlot's queued native job with failAfterDispatch off -> succeeds cleanly.
+        f.nativeNotes.failAfterDispatch = false;
+        f.nativeNotes.defer = false;
+        f.nativeNotes.runQueued();
+        f.drain(otherSlot);
+        assertEquals("applied", otherSlot.result.join().get("outcome").getAsString());
+        // Slot 0 remains held and rejects further notes.set with unresolved.
+        assertRpcError("unresolved", f.startAndDrain("notes.set", set(f, 0, null, note(3.5, 50, 90, .25))));
+        // Acking the hold releases slot 0; a pre-dispatch failure or already_matched releases its reservation cleanly.
+        f.services.holds.list().forEach(h -> f.services.holds.ack(h.id));
+        assertRpcError("invalid_params", f.startAndDrain("notes.set", set(f, 0, null, note(.5, 60, 90, .25))));
+        assertEquals(
+                "applied",
+                f.call("notes.set", set(f, 0, null, note(3.5, 50, 90, .25)))
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(
+                "already_matched",
+                f.call("notes.set", set(f, 0, null, note(3.5, 50, 90, .25)))
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(
+                "applied",
+                f.call("notes.set", set(f, 0, null, note(3.5, 50, 80, .25)))
+                        .get("outcome")
+                        .getAsString());
+    }
+
+    @Test
+    void mismatchTracksDuplicateNoteMultiplicities() {
+        Note a = Note.canonical(0, 60, 0, 1, 100);
+        Note b = Note.canonical(0, 64, 1, 1, 90);
+        assertNull(NoteModule.mismatch(List.of(a, a, b), List.of(b, a, a)));
+        JsonObject diff = NoteModule.mismatch(List.of(a, a, b), List.of(a, b, b));
+        assertNotNull(diff, "[A, A, B] vs [A, B, B] must not pass as matching");
+        assertEquals(1, diff.getAsJsonArray("missing").size());
+        assertEquals(
+                60,
+                diff.getAsJsonArray("missing")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("pitch")
+                        .getAsInt());
+        assertEquals(1, diff.getAsJsonArray("unexpected").size());
+        assertEquals(
+                64,
+                diff.getAsJsonArray("unexpected")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("pitch")
+                        .getAsInt());
+    }
+
+    @Test
+    void overlapSweepCatchesSustainingNoteBehindShorterNoteForInsertAndPitchShift() {
+        // Direct insert: 0..4 sustains behind short 1..1.25, overlapping new note at 2..3.
+        LauncherFake direct = LauncherFake.withNativeNotes();
+        clipAt(direct, 0);
+        direct.put(0, 0, 0, 60, 100, 4);
+        direct.put(0, 0, 1, 60, 80, .25);
+        HostOperation inserted = direct.startAndDrain("notes.set", set(direct, 0, null, note(2, 60, 90, 1)));
+        String message = assertRpcError("invalid_params", inserted).getMessage();
+        assertTrue(message.contains("sustains to beat 4"), message);
+        assertEquals(0, direct.nativeNotes.transactions);
+
+        // pitchShift into existing pitch holding 0..4 + 1..1.25: moved note at 2..3 overlaps 0..4.
+        LauncherFake into = LauncherFake.withNativeNotes();
+        clipAt(into, 0);
+        into.put(0, 0, 0, 64, 100, 4);
+        into.put(0, 0, 1, 64, 80, .25);
+        into.put(0, 0, 2, 60, 90, 1);
+        HostOperation shiftedInto = into.startAndDrain(
+                "notes.set", update(into, obj("{\"start\":2,\"end\":3,\"pitches\":[60,60]}"), "{\"pitchShift\":4}"));
+        assertTrue(assertRpcError("invalid_params", shiftedInto).getMessage().contains("sustain into"));
+        assertEquals(0, into.nativeNotes.transactions);
+
+        // Symmetric pitchShift: moved 0..4 + moved 1..1.25 onto pitch holding unmoved 2..3.
+        LauncherFake over = LauncherFake.withNativeNotes();
+        clipAt(over, 0);
+        over.put(0, 0, 0, 60, 100, 4);
+        over.put(0, 0, 1, 60, 80, .25);
+        over.put(0, 0, 2, 64, 90, 1);
+        HostOperation shiftedOver = over.startAndDrain(
+                "notes.set", update(over, obj("{\"start\":0,\"end\":2,\"pitches\":[60,60]}"), "{\"pitchShift\":4}"));
+        assertTrue(assertRpcError("invalid_params", shiftedOver).getMessage().contains("sustain into"));
+        assertEquals(0, over.nativeNotes.transactions);
+    }
+
+    @Test
+    void updateEnforcesClipLoopEndBoundary() {
+        LauncherFake pastStart = LauncherFake.withNativeNotes();
+        clipAt(pastStart, 0); // loop length 4 -> loopEnd = 4
+        pastStart.put(0, 0, 5, 60, 80, 1);
+        HostOperation beyond = pastStart.startAndDrain("notes.set", update(pastStart, "all", "{\"velocity\":100}"));
+        String msgBeyond = assertRpcError("invalid_params", beyond).getMessage();
+        assertTrue(msgBeyond.contains("loop end 4"), msgBeyond);
+        assertEquals(0, pastStart.nativeNotes.transactions);
+
+        LauncherFake pastEnd = LauncherFake.withNativeNotes();
+        clipAt(pastEnd, 0);
+        pastEnd.put(0, 0, 3.5, 60, 80, 1);
+        HostOperation overhang = pastEnd.startAndDrain("notes.set", update(pastEnd, "all", "{\"velocity\":100}"));
+        String msgOverhang = assertRpcError("invalid_params", overhang).getMessage();
+        assertTrue(msgOverhang.contains("loop end 4"), msgOverhang);
+        assertEquals(0, pastEnd.nativeNotes.transactions);
+    }
 }

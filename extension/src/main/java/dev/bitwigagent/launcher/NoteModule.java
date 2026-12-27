@@ -16,7 +16,7 @@ import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -281,36 +281,44 @@ public final class NoteModule implements HostModule {
         state.guard(op, target);
         String id = target.id(), expected = target.slot.api.name().get();
         Runnable check = state.nativeCheck(op, target);
+        LauncherState.Reservation reservation = state.reserve(op, target, "notes.set");
         List<Note> before = new ArrayList<>();
-        Object[] hold = new Object[1];
-        scheduler.afterNative(
-                op,
-                access::execute,
-                () -> access.edit(
-                        target.slot.api,
-                        id,
-                        expected,
-                        check,
-                        observed -> {
-                            before.addAll(observed.notes);
-                            return plan.plan(observed.notes, observed.loopEnd());
-                        },
-                        () -> {
-                            check.run();
-                            op.markDispatched();
-                            hold[0] = state.hold(target, "notes.set");
-                        }),
-                after -> op.result.complete(nativeWritten(
-                        state.clipRef(target),
-                        range,
-                        plan,
-                        before,
-                        after,
-                        () -> state.release(hold[0]),
-                        () -> state.unresolved(
-                                new JsonObject(),
-                                Reason.READBACK_MISMATCH,
-                                "The notes did not read back as planned."))));
+        try {
+            scheduler.afterNative(
+                    op,
+                    access::execute,
+                    () -> access.edit(
+                            target.slot.api,
+                            id,
+                            expected,
+                            check,
+                            observed -> {
+                                before.addAll(observed.notes);
+                                return plan.plan(observed.notes, observed.loopEnd());
+                            },
+                            () -> {
+                                check.run();
+                                op.markDispatched();
+                                state.promote(reservation);
+                            }),
+                    after -> {
+                        if (plan.change.isEmpty()) state.releaseReservation(reservation);
+                        op.result.complete(nativeWritten(
+                                state.clipRef(target),
+                                range,
+                                plan,
+                                before,
+                                after,
+                                () -> state.release(reservation),
+                                () -> state.unresolved(
+                                        new JsonObject(),
+                                        Reason.READBACK_MISMATCH,
+                                        "The notes did not read back as planned.")));
+                    });
+        } catch (RuntimeException | Error failure) {
+            state.releaseReservation(reservation);
+            throw failure;
+        }
     }
 
     /**
@@ -347,11 +355,18 @@ public final class NoteModule implements HostModule {
 
     /** Notes expected but not read back and notes read back but not expected; null when they agree. */
     static JsonObject mismatch(List<Note> expected, List<Note> actual) {
-        List<Note> missing = new ArrayList<>(expected), extra = new ArrayList<>(actual);
-        Set<Note> seen = new HashSet<>(actual), wanted = new HashSet<>(expected);
-        missing.removeIf(seen::contains);
-        extra.removeIf(wanted::contains);
-        if (missing.isEmpty() && extra.isEmpty() && expected.size() == actual.size()) return null;
+        Map<Note, Integer> counts = new HashMap<>();
+        for (Note n : actual) counts.merge(n, 1, Integer::sum);
+        List<Note> missing = new ArrayList<>();
+        for (Note n : expected) {
+            int remaining = counts.getOrDefault(n, 0);
+            if (remaining > 0) counts.put(n, remaining - 1);
+            else missing.add(n);
+        }
+        List<Note> extra = new ArrayList<>();
+        for (Map.Entry<Note, Integer> entry : counts.entrySet())
+            for (int i = 0; i < entry.getValue(); i++) extra.add(entry.getKey());
+        if (missing.isEmpty() && extra.isEmpty()) return null;
         JsonObject out = new JsonObject();
         out.add("missing", notes(missing));
         out.add("unexpected", notes(extra));

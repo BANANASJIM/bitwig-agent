@@ -9,6 +9,7 @@ import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
@@ -23,19 +24,32 @@ public final class MeterModule implements HostModule {
     static final int RANGE = 128;
     private final Scheduler scheduler;
     private final TrackWindow window;
+    private final TrackEpochs epochs;
     private final TrackRefs trackRefs;
     private final TransportSafety transportSafety;
     // [track][channel] last callback value: observers only fire on change, so these are the standing levels.
     private final int[][] peak = new int[HostLimits.TRACKS][2], rms = new int[HostLimits.TRACKS][2];
+    private final long[] sampleEpoch = new long[HostLimits.TRACKS];
     private final List<Window> windows = new ArrayList<>();
     private String unavailable;
 
     public MeterModule(Scheduler scheduler, TrackWindow window, TrackRefs trackRefs, TransportSafety transportSafety) {
+        this(scheduler, window, new TrackEpochs(window), trackRefs, transportSafety);
+    }
+
+    public MeterModule(
+            Scheduler scheduler,
+            TrackWindow window,
+            TrackEpochs epochs,
+            TrackRefs trackRefs,
+            TransportSafety transportSafety) {
         this.scheduler = scheduler;
         this.window = window;
+        this.epochs = epochs;
         this.trackRefs = trackRefs;
         this.transportSafety = transportSafety;
         for (int t = 0; t < HostLimits.TRACKS; t++) {
+            sampleEpoch[t] = epochs.get(t);
             Track track = window.at(t);
             for (int c = 0; c < 2; c++) {
                 final int ti = t, ci = c;
@@ -52,6 +66,14 @@ public final class MeterModule implements HostModule {
     }
 
     private void record(int t, int c, boolean isPeak, int value) {
+        long epoch = epochs.get(t);
+        if (sampleEpoch[t] != epoch) {
+            peak[t][0] = 0;
+            peak[t][1] = 0;
+            rms[t][0] = 0;
+            rms[t][1] = 0;
+            sampleEpoch[t] = epoch;
+        }
         (isPeak ? peak : rms)[t][c] = value;
         for (Window w : windows) w.add(t, c, isPeak, value);
     }
@@ -79,15 +101,17 @@ public final class MeterModule implements HostModule {
         final HostOperation op;
         final int[] slots;
         final JsonObject[] refs;
+        final long[] slotEpochs;
         final int[][] peakMax = new int[HostLimits.TRACKS][2], rmsMax = new int[HostLimits.TRACKS][2];
         final long[][] rmsSum = new long[HostLimits.TRACKS][2];
         final int[] callbacks = new int[HostLimits.TRACKS];
         int ticks;
 
-        Window(HostOperation op, int[] slots, JsonObject[] refs) {
+        Window(HostOperation op, int[] slots, JsonObject[] refs, long[] slotEpochs) {
             this.op = op;
             this.slots = slots;
             this.refs = refs;
+            this.slotEpochs = slotEpochs;
         }
 
         void add(int t, int c, boolean isPeak, int value) {
@@ -141,12 +165,17 @@ public final class MeterModule implements HostModule {
             throw Errors.notApplied(
                     Reason.INVALID_PARAMS, "timeoutMs is too short for windowMs; allow windowMs plus about 200 ms.");
         windows.removeIf(old -> old.op.result.isDone());
-        Window w = new Window(op, slots, refs);
-        for (int t : slots)
+        long[] slotEpochs = new long[slots.length];
+        for (int i = 0; i < slots.length; i++) slotEpochs[i] = epochs.get(slots[i]);
+        Window w = new Window(op, slots, refs, slotEpochs);
+        for (int i = 0; i < slots.length; i++) {
+            int t = slots[i];
+            if (sampleEpoch[t] != slotEpochs[i]) continue;
             for (int c = 0; c < 2; c++) {
                 w.peakMax[t][c] = peak[t][c];
                 w.rmsMax[t][c] = rms[t][c];
             }
+        }
         windows.add(w);
         op.result.whenComplete((r, e) -> scheduler.post(() -> windows.remove(w), 0));
         Boolean playingAtStart = transportSafety.playing();
@@ -169,7 +198,8 @@ public final class MeterModule implements HostModule {
         for (int i = 0; i < w.slots.length; i++) {
             int t = w.slots[i];
             JsonObject row = new JsonObject();
-            boolean same = window.trackMatches(w.refs[i].get("id").getAsString(), window.at(t));
+            boolean same = epochs.get(t) == w.slotEpochs[i]
+                    && window.trackMatches(w.refs[i].get("id").getAsString(), window.at(t));
             row.add("ref", same ? trackRefs.ref(t) : w.refs[i]);
             row.addProperty("targetUnchanged", same);
             if (same) {

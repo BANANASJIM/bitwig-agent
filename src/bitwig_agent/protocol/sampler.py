@@ -7,7 +7,7 @@ from pydantic import Field, field_validator, model_validator
 from bitwig_agent.protocol.annotations import SET
 from bitwig_agent.protocol.base import NOT_RECORDING, StatusArgs, ToolSpec, omitted, validate_local_path
 from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE
-from bitwig_agent.protocol.refs import DeviceRef
+from bitwig_agent.protocol.refs import JAVA_INT_MAX, DeviceRef
 from bitwig_agent.protocol.values import Expect
 
 SLICES_MAX = 4096
@@ -110,6 +110,13 @@ class ZoneExpect(Expect):
     start: Seconds = Field(description="The zone's sample.start.")
     end: Seconds = Field(description="The zone's sample.end.")
 
+    @field_validator("count")
+    @classmethod
+    def validate_count(cls, value: int) -> int:
+        if value > JAVA_INT_MAX:
+            raise ValueError(f"count must be at most {JAVA_INT_MAX}")
+        return value
+
 
 class ZoneSetArgs(StatusArgs):
     target: DeviceRef = Field(description="A Sampler playing a multisample.")
@@ -127,6 +134,13 @@ class ZoneSetArgs(StatusArgs):
     )
     start: Seconds = omitted(description="Where the zone's sample starts playing, seconds from the file's start.")
     end: Seconds = omitted(description="Where the zone's sample stops playing, seconds from the file's start.")
+
+    @field_validator("index")
+    @classmethod
+    def validate_index_bound(cls, value: int) -> int:
+        if value > JAVA_INT_MAX:
+            raise ValueError(f"index must be at most {JAVA_INT_MAX}")
+        return value
 
     @model_validator(mode="after")
     def validate_index(self) -> Self:

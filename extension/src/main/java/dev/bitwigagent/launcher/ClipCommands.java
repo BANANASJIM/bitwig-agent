@@ -315,37 +315,45 @@ public final class ClipCommands {
         NativeNotes.Access reader = command.verify.containsValue(Verify.NOTES) ? notes.get(op) : null;
         String id = target.id(), name = target.slot.api.name().get();
         Runnable check = state.nativeCheck(op, target);
-        state.scheduler.afterNative(
-                op,
-                access::execute,
-                () -> {
-                    Verify verify = admit(command, access.kind(target.slot.api, id, name, check), target);
-                    List<Note> before =
-                            verify == Verify.NOTES ? sorted(reader.read(target.slot.api, id, name, check)) : null;
-                    Snapshot clip =
-                            SNAPSHOTS.contains(verify) ? access.snapshot(target.slot.api, id, name, check) : null;
-                    if (EVENTS.contains(verify) && clip.ranges.isEmpty())
-                        throw Errors.notApplied(
-                                Reason.UNSUPPORTED_SCOPE,
-                                command.name
-                                        + " has nothing to change on a clip without audio events; nothing was sent.");
-                    // A clip already in the state the command makes is left alone: nothing to select or send.
-                    if (matched(command, verify, clip)) return new Read(verify, null, clip);
-                    if (!restore.focusRead) {
-                        restore.focus = access.focused(check);
-                        restore.focusRead = true;
-                    }
-                    if (!access.focusLauncher(check)) {
-                        // A focus request that half-moved focus is undone before refusing.
-                        refocus(access, restore, check);
-                        throw LauncherDispatch.notFocused();
-                    }
-                    return new Read(verify, before, clip);
-                },
-                read -> {
-                    if (matched(command, read.verify, read.clip)) done.accept(alreadyMatched(command, read, target));
-                    else select(op, method, target, command, read, restore, access, reader, done);
-                });
+        LauncherState.Reservation reservation = state.reserve(op, target, method);
+        try {
+            state.scheduler.afterNative(
+                    op,
+                    access::execute,
+                    () -> {
+                        Verify verify = admit(command, access.kind(target.slot.api, id, name, check), target);
+                        List<Note> before =
+                                verify == Verify.NOTES ? sorted(reader.read(target.slot.api, id, name, check)) : null;
+                        Snapshot clip =
+                                SNAPSHOTS.contains(verify) ? access.snapshot(target.slot.api, id, name, check) : null;
+                        if (EVENTS.contains(verify) && clip.ranges.isEmpty())
+                            throw Errors.notApplied(
+                                    Reason.UNSUPPORTED_SCOPE,
+                                    command.name
+                                            + " has nothing to change on a clip without audio events; nothing was sent.");
+                        // A clip already in the state the command makes is left alone: nothing to select or send.
+                        if (matched(command, verify, clip)) return new Read(verify, null, clip);
+                        if (!restore.focusRead) {
+                            restore.focus = access.focused(check);
+                            restore.focusRead = true;
+                        }
+                        if (!access.focusLauncher(check)) {
+                            // A focus request that half-moved focus is undone before refusing.
+                            refocus(access, restore, check);
+                            throw LauncherDispatch.notFocused();
+                        }
+                        return new Read(verify, before, clip);
+                    },
+                    read -> {
+                        if (matched(command, read.verify, read.clip)) {
+                            state.releaseReservation(reservation);
+                            done.accept(alreadyMatched(command, read, target));
+                        } else select(op, method, target, command, read, restore, access, reader, reservation, done);
+                    });
+        } catch (RuntimeException | Error failure) {
+            state.releaseReservation(reservation);
+            throw failure;
+        }
     }
 
     /**
@@ -399,11 +407,23 @@ public final class ClipCommands {
             Restore restore,
             Access access,
             NativeNotes.Access reader,
+            LauncherState.Reservation reservation,
             Consumer<JsonObject> done) {
         JsonObject ref = state.clipRef(target);
+        List<String> attempted = new ArrayList<>();
         HostOperation step = op.child();
         step.result.whenComplete((result, error) -> {
+            state.releaseReservation(reservation);
             JsonObject out = error == null ? result : Errors.entryResult(error);
+            if (reservation.hold != null
+                    && out.has("outcome")
+                    && Results.outcomeOf(out) == Outcome.UNKNOWN
+                    && (!out.has("next") || !out.get("next").getAsString().contains("ack "))) {
+                String message = out.has("message")
+                        ? out.get("message").getAsString()
+                        : "Bitwig's " + command.name + " was dispatched and its outcome is unknown.";
+                out.addProperty("next", state.heldNext(message));
+            }
             // Putting back runs under its own operation and deadline, so it never replaces the command's result: what
             // it could not confirm stays launcher / replaced.
             HostOperation back = new HostOperation(state.scheduler.now() + RESTORE_NANOS);
@@ -414,16 +434,23 @@ public final class ClipCommands {
                 if (!out.has("selectionSideEffect")) out.addProperty("selectionSideEffect", "replaced");
                 out.addProperty("op", command.name);
                 out.add("ref", ref);
-                out.add("actions", command.actionsJson());
+                out.add("actions", actionsJson(attempted));
                 done.accept(out);
             });
             state.scheduler.schedule(back, () -> putBack(back, access, restore, out), 0);
         });
         state.selection.handOff(step);
         state.bind(step, target, false, null, state.until(step), (o, t, end, w) -> {
-            Effect effect = new Effect(o, method, t, command, read, access, reader, step.result::complete);
-            dispatch.dispatch(o, t, access, command.actions, effect::await);
+            Effect effect = new Effect(o, method, t, command, read, access, reader, reservation, step.result::complete);
+            dispatch.dispatch(
+                    o, t, access, command.actions, attempted, () -> state.promote(reservation), effect::await);
         });
+    }
+
+    private static JsonArray actionsJson(List<String> actions) {
+        JsonArray out = new JsonArray();
+        actions.forEach(out::add);
+        return out;
     }
 
     /** Puts focus and the cursor clip back under {@code back}, recording each in {@code out}; completes {@code back}. */
@@ -527,7 +554,7 @@ public final class ClipCommands {
         final Consumer<JsonObject> finish;
         final String name;
         final boolean[] occupied;
-        Object hold;
+        final LauncherState.Reservation reservation;
 
         Effect(
                 HostOperation op,
@@ -537,6 +564,7 @@ public final class ClipCommands {
                 Read read,
                 Access access,
                 NativeNotes.Access reader,
+                LauncherState.Reservation reservation,
                 Consumer<JsonObject> finish) {
             this.op = op;
             this.method = method;
@@ -545,6 +573,7 @@ public final class ClipCommands {
             this.read = read;
             this.access = access;
             this.reader = reader;
+            this.reservation = reservation;
             this.finish = finish;
             name = target.slot.api.name().get();
             occupied = occupied();
@@ -553,10 +582,10 @@ public final class ClipCommands {
         /** Runs right after the actions were invoked, on the controller thread. */
         void await() {
             if (read.verify == Verify.NONE) {
+                state.release(reservation);
                 finish.accept(Results.sent());
                 return;
             }
-            hold = state.hold(target, method);
             // The put-back has its own deadline but must end inside op's, or a batch could not go on.
             long until = state.scheduler.deadlineUntil(op) - RESTORE_NANOS;
             if (read.verify == Verify.NOTES) awaitNotes(until);
@@ -580,7 +609,7 @@ public final class ClipCommands {
                         else if (!state.scheduler.expired(until))
                             state.scheduler.schedule(op, () -> awaitSnapshot(until), Scheduler.POLL_MS);
                         else if (read.verify == Verify.NORMALIZED) {
-                            state.release(hold);
+                            state.release(reservation);
                             finish.accept(Results.sent());
                         } else if (read.verify == Verify.GAIN && !AudioReadback.close(read.clip.gains, now.gains))
                             finish.accept(
@@ -613,7 +642,7 @@ public final class ClipCommands {
                             : gains(applied(Verification.NATIVE_READBACK), now);
                 default:
                     if (now.patternClips != 1) return null;
-                    state.release(hold);
+                    state.release(reservation);
                     return unique(command, Outcome.APPLIED, state.clipRef(target), 1);
             }
         }
@@ -669,7 +698,7 @@ public final class ClipCommands {
         }
 
         private JsonObject applied(Verification how) {
-            state.release(hold);
+            state.release(reservation);
             return Results.outcome(Outcome.APPLIED, how);
         }
 

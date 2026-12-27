@@ -177,6 +177,7 @@ public final class SceneModule implements HostModule {
         if (!window.scenesObserved())
             throw Errors.notApplied(Reason.NOT_READY, "Scene bank has not reported its size yet.");
         int before = window.sceneCount();
+        transportSafety.recheck(op);
         op.markDispatched();
         // Project.createScene() is documented to create "a new empty scene as the last scene"; existing slot indices do
         // not move.
@@ -314,6 +315,7 @@ public final class SceneModule implements HostModule {
         int index = at.scene, offset = at.offset, position = at.position(), count = window.sceneCount();
         List<String> before = shown(offset);
         int clips = occupied(position).size();
+        transportSafety.recheck(op);
         scheduler.check(op);
         op.markDispatched();
         window.scene(position).duplicateObject();
