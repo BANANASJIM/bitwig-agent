@@ -153,7 +153,6 @@ def used_names(c: Context) -> list[str]:
         names |= dict.fromkeys(n for n in notes if n != "*")
         if "*" in notes:
             names |= dict.fromkeys(t["track"] for t in c.view.get("notes", []))
-            names |= dict.fromkeys(c.filtered_out_tracks(note_only=True))
     if MIX_LEVEL in c.scope.levels:
         mix = c.intent.get("mix", {})
         names |= dict.fromkeys(mix)

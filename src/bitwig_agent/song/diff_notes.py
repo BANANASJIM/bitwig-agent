@@ -247,11 +247,24 @@ def pair_notes(
     return matched, [i for i in range(len(want)) if i not in matched]
 
 
+def track_refs(c: Context, track: str) -> dict[str, Any]:
+    rows = c.track_rows(track)
+    return {"track": rows[0]["ref"]} if len(rows) == 1 else {"tracks": [r["ref"] for r in rows]}
+
+
+def scope_span(c: Context, key: str) -> tuple[int, int] | None:
+    first, last = span(key)
+    if c.scope.bars is not None:
+        first = max(first, c.scope.bars[0])
+        last = min(last, c.scope.bars[1])
+    return (first, last) if first <= last else None
+
+
 def exact_bar(c: Context, ix: Index, at: tuple[str, int, str], notes: list[dict[str, Any]]) -> None:
     track, bar, key = at
     id0, path = f"L2.{track}.{bar}", f"notes.{track}.exact.{key}"
     want = [normalize_note(n, f"{path}[{i}]", c.beats_per_bar, c.bar_start(bar)) for i, n in enumerate(notes)]
-    refs = {"track": c.track_rows(track)[0]["ref"]}
+    refs = track_refs(c, track)
     if (why := ix.unknown(track, bar)) is not None:
         c.add(finding(f"{id0}.notes", 2, "unknown", path=path, bar=bar, reason=why, refs=refs))
         return
@@ -415,7 +428,7 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
     active = normalize_rule(rule, path)
     if not (RULE_KEYS & active.keys()):
         return
-    source, refs = active.get("source"), {"track": c.track_rows(track)[0]["ref"]}
+    source, refs = active.get("source"), track_refs(c, track)
     if (why := ix.unknown(track, bar)) is not None:
         c.add(finding(f"{id0}.rules", 2, "unknown", path=path, bar=bar, reason=why, refs=refs, source=source))
         return
@@ -470,14 +483,13 @@ def validate_notes(c: Context) -> None:
         if name != "*" and not c.scope.track(name):
             continue
         for key, notes in block.get("exact", {}).items():
-            in_scope = [bar for bar in bars_of(key) if c.scope.bar(bar)]
-            if in_scope:
-                for bar in dict.fromkeys((in_scope[0], in_scope[-1])):
+            if notes and (bounds := scope_span(c, key)) is not None:
+                for bar in dict.fromkeys(bounds):
                     bar_start = c.bar_start(bar)
                     for i, note in enumerate(notes):
                         normalize_note(note, f"notes.{name}.exact.{key}[{i}]", c.beats_per_bar, bar_start)
         for key, rule in block.get("rules", {}).items():
-            if any(c.scope.bar(bar) for bar in bars_of(key)):
+            if scope_span(c, key) is not None:
                 normalize_rule(rule, f"notes.{name}.rules.{key}")
 
 
