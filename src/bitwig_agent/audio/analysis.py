@@ -60,10 +60,13 @@ def _peak(x: Signal) -> float:
     return float(np.max(np.abs(x))) if len(x) else 0.0
 
 
-def _envelope(x: Signal, hop: int) -> Signal:
-    """Peak of |x| over each full hop."""
-    count = len(x) // hop
-    return np.abs(x[: count * hop]).reshape(count, hop).max(axis=1)
+def _envelope(x: Signal, hop: int, *, include_tail: bool = False) -> Signal:
+    """Peak of |x| over each hop, optionally including a trailing partial hop."""
+    count, rem = divmod(len(x), hop)
+    full = np.abs(x[: count * hop]).reshape(count, hop).max(axis=1) if count else np.empty(0, dtype=np.float64)
+    if include_tail and rem:
+        return np.concatenate((full, [_peak(x[count * hop :])]))
+    return full
 
 
 def window_bounds(frames: int, rate: int, seconds: float) -> list[tuple[int, int]]:
@@ -121,12 +124,10 @@ def onsets(x: Signal, rate: int, threshold: float, skip: float) -> tuple[list[fl
     hop = max(1, int(HOP_SECONDS * rate))
     first_sample = _skip_sample(skip, rate)
     body = x[first_sample:]
-    env = _envelope(body, hop)
-    top = float(np.max(env)) if len(env) else _peak(body)
+    env = _envelope(body, hop, include_tail=True)
+    top = float(np.max(env)) if len(env) else 0.0
     if top < SILENT_PEAK:
         return [], {"silent": True, "peak": round(top, 4)}
-    if not len(env):
-        return [], {"silent": False, "peak": round(top, 4)}
     limit = threshold * top
     if first_sample == 0:
         rising = np.flatnonzero((env[1:] > limit) & (env[:-1] <= limit)) + 1
@@ -362,25 +363,33 @@ def _pitch_class_map(n: int, rate: float) -> tuple[int, NDArray[np.intp]]:
 
 
 def _chroma(x: Signal, rate: int) -> Signal:
-    """Pitch-class power of one window: anti-alias and decimate to ~CHROMA_RATE, one Hann FFT over the whole window
-    (resolution 1/window seconds, enough to separate semitones at 50 Hz), fold every bin's power in CHROMA_LOW..CHROMA_HIGH.
-    All zero when that power is below CHROMA_FLOOR of the window's total mean square, all frequencies included."""
+    """Pitch-class power of one window: anti-alias and decimate to ~CHROMA_RATE, Hann FFT(s) over the span
+    (resolution 1/block seconds, enough to separate semitones at 50 Hz), fold every bin's power in CHROMA_LOW..CHROMA_HIGH.
+    All zero when the duration-weighted in-range power is below CHROMA_FLOOR of the span's total mean square."""
     factor = max(1, rate // CHROMA_RATE)
     y = resample_poly(x, 1, factor, window=_chroma_lowpass(rate)) if factor > 1 else x
+    total = len(y)
+    if total < CHROMA_MIN_SAMPLES:
+        return np.zeros(12)
     yrate = rate / factor
+    blocks = math.ceil(total / CHROMA_MAX_SAMPLES)
     out = np.zeros(12)
-    in_range = 0.0
-    for begin in range(0, len(y) - CHROMA_MIN_SAMPLES + 1, CHROMA_MAX_SAMPLES):
-        seg = y[begin : begin + CHROMA_MAX_SAMPLES]
+    in_range_energy = 0.0
+    for idx in range(blocks):
+        begin = idx * total // blocks
+        end = (idx + 1) * total // blocks
+        seg = y[begin:end]
         n = len(seg)
         size = 1 << (n - 1).bit_length()
         w = get_window("hann", n)
         spectrum = np.fft.rfft((seg - seg.mean()) * w, size)
         lo, classes = _pitch_class_map(size, yrate)
         power = np.abs(spectrum[lo : lo + len(classes)]) ** 2
-        out += np.bincount(classes, weights=power, minlength=12)
-        in_range += 2 * power.sum() / (size * float(np.sum(w * w)))  # Parseval: one-sided bin power -> mean square
-    if in_range < CHROMA_FLOOR * float(np.mean(x * x)):
+        norm = 2.0 / (size * float(np.sum(w * w)))
+        block_chroma = np.bincount(classes, weights=power, minlength=12) * norm
+        out += block_chroma * n
+        in_range_energy += float(block_chroma.sum()) * n
+    if in_range_energy / total < CHROMA_FLOOR * float(np.mean(x * x)):
         out[:] = 0.0
     return out
 

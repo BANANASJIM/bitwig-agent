@@ -408,9 +408,42 @@ def test_close_custom_bands_have_unique_keys_and_duplicate_bands_are_rejected(tm
 
 
 def test_level_silence_ratio_uses_unrounded_window_rms(tmp_path):
-    # 0.00099 rounds to 0.001 (QUIET_RMS) at 4dp, yet is strictly below QUIET_RMS.
     quiet = np.full(RATE, 0.00099)
     path = write(tmp_path / "near_quiet.wav", quiet, quiet)
     out = run(path, mode="level", windowSeconds=0.5)
     assert out["rms"] == 0.001
     assert out["silenceRatio"] == 1.0
+
+
+def test_envelope_onsets_include_trailing_partial_hop(tmp_path):
+    x = np.zeros(RATE)
+    x[int(0.999 * RATE)] = 0.9
+    path = write(tmp_path / "trailing_click.wav", x, x)
+    out = run(path, mode="onsets", method="envelope", skipSeconds=0.007)
+    assert out["silent"] is False
+    assert out["peak"] == pytest.approx(0.9, abs=1e-3)
+    assert out["count"] == 1
+    assert 0.99 <= out["onsets"][0] < 1.0
+
+
+def test_whole_span_chroma_preserves_trailing_pitched_content_beyond_max_block(tmp_path):
+    x = np.zeros(17 * RATE)
+    tail = tone(0.5, db=-6, hz=440)
+    x[int(16.5 * RATE) : int(16.5 * RATE) + len(tail)] = tail
+    path = write(tmp_path / "trailing_tone_17s.wav", x, x)
+    out = run(path, mode="bands", key="A:aeolian", windowSeconds=1.0)
+    assert out["windows"][-1]["chroma"]["topPitchClasses"][0]["name"] == "A"
+    assert out["chroma"]["inKeyShare"] > 0.9
+    assert out["chroma"]["topPitchClasses"][0]["name"] == "A"
+    assert out["chroma"]["topPitchClasses"][0]["share"] > 0.9
+
+
+def test_whole_span_chroma_floor_stays_duration_invariant_across_blocks(tmp_path):
+    carrier = tone(34.0, db=-6, hz=3000)
+    quiet_a = tone(34.0, db=-69, hz=440)
+    mix = carrier + quiet_a
+    path = write(tmp_path / "below_floor_34s.wav", mix, mix)
+    out = run(path, mode="bands", key="A:aeolian", windowSeconds=2.0)
+    assert all(w["chroma"]["inKeyShare"] is None and w["chroma"]["topPitchClasses"] == [] for w in out["windows"])
+    assert out["chroma"]["inKeyShare"] is None
+    assert out["chroma"]["topPitchClasses"] == []

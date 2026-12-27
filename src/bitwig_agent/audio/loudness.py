@@ -163,25 +163,41 @@ def _record_over_bins(
         _record_bin(bins, int(bin_ids[s]), float(vals[s + local]), int(abs_pos[s + local]) / up_rate)
 
 
+def _seed_sample_peaks(
+    x: NDArray[np.float64],
+    bins: dict[int, tuple[float, float]],
+    hop: int,
+    up_rate: int,
+) -> tuple[float, int]:
+    peak = 0.0
+    sample_idx = 0
+    for start in range(0, len(x), TP_CHUNK):
+        chunk = np.abs(x[start : start + TP_CHUNK])
+        local_idx = int(np.argmax(chunk))
+        local_peak = float(chunk[local_idx])
+        if local_peak > peak:
+            peak = local_peak
+            sample_idx = start + local_idx
+        if local_peak > TP_OVER_THRESHOLD:
+            over = np.flatnonzero(chunk > TP_OVER_THRESHOLD).astype(np.int64, copy=False)
+            _record_over_bins(bins, (start + over) * TP_OVERSAMPLE, chunk[over], hop, up_rate)
+    return peak, sample_idx
+
+
 def _true_peak_profile(
     x: NDArray[np.float64], rate: int
 ) -> tuple[float, float, float | None, dict[int, tuple[float, float]]]:
     n = len(x)
     if not n:
         return 0.0, 0.0, None, {}
-    abs_x = np.abs(x)
-    sample_idx = int(np.argmax(abs_x))
-    peak = float(abs_x[sample_idx])
+    bins: dict[int, tuple[float, float]] = {}
+    up_rate = rate * TP_OVERSAMPLE
+    hop = max(1, round(TP_OVER_BIN_SECONDS * up_rate))
+    peak, sample_idx = _seed_sample_peaks(x, bins, hop, up_rate)
     if peak == 0.0:
         return 0.0, 0.0, None, {}
     best = peak
     best_seconds = sample_idx / rate
-    bins: dict[int, tuple[float, float]] = {}
-    up_rate = rate * TP_OVERSAMPLE
-    hop = max(1, round(TP_OVER_BIN_SECONDS * up_rate))
-    sample_over = np.flatnonzero(abs_x > TP_OVER_THRESHOLD).astype(np.int64, copy=False)
-    if len(sample_over):
-        _record_over_bins(bins, sample_over * TP_OVERSAMPLE, abs_x[sample_over], hop, up_rate)
     if n <= 2 * TP_EDGE:
         return peak, best, best_seconds, bins
     edge = TP_EDGE * TP_OVERSAMPLE
@@ -193,9 +209,9 @@ def _true_peak_profile(
         if val > best:
             best = val
             best_seconds = (start + TP_EDGE + idx / TP_OVERSAMPLE) / rate
-        over = np.flatnonzero(up > TP_OVER_THRESHOLD)
-        if not len(over):
+        if val <= TP_OVER_THRESHOLD:
             continue
+        over = np.flatnonzero(up > TP_OVER_THRESHOLD)
         abs_pos = (start + TP_EDGE) * TP_OVERSAMPLE + over.astype(np.int64, copy=False)
         _record_over_bins(bins, abs_pos, up[over], hop, up_rate)
     return peak, best, best_seconds, bins

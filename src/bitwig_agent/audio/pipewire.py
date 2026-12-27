@@ -17,6 +17,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
@@ -36,6 +38,7 @@ OUT_PORTS = {f"{NODE}:out1": f"{SINK}:playback_FL", f"{NODE}:out2": f"{SINK}:pla
 CAPTURE_PREFIX = "bwagent-capture-"
 TOOLS_NEEDED = ("pw-link", "pactl", "pw-record")
 RUN_TIMEOUT = 5.0
+LOCK_POLL_SECONDS = 0.02
 RATE = 48000
 
 
@@ -90,18 +93,27 @@ def lock_path() -> Path:
     return state_path().with_suffix(".lock")
 
 
+class _RouteCancelledError(Exception):
+    pass
+
+
+def _check_cancelled(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise _RouteCancelledError
+
+
 if sys.platform == "win32":  # pragma: no cover
     import msvcrt
 
-    def _lock_stream(handle: IO[bytes]) -> None:
-        while True:
-            handle.seek(0)
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                return
-            except OSError as exc:
-                if exc.errno != errno.EDEADLK:
-                    raise
+    def _try_lock_stream(handle: IO[bytes]) -> bool:
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EDEADLK):
+                return False
+            raise
 
     def _unlock_stream(handle: IO[bytes]) -> None:
         handle.seek(0)
@@ -109,16 +121,52 @@ if sys.platform == "win32":  # pragma: no cover
 else:
     import fcntl
 
-    def _lock_stream(handle: IO[bytes]) -> None:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    def _try_lock_stream(handle: IO[bytes]) -> bool:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
 
     def _unlock_stream(handle: IO[bytes]) -> None:
         fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def _acquire_route_lock(
+    handle: IO[bytes],
+    path: Path,
+    cancel: threading.Event | None,
+    deadline: float | None,
+) -> None:
+    while True:
+        _check_cancelled(cancel)
+        try:
+            if _try_lock_stream(handle):
+                return
+        except OSError as exc:
+            raise bridge_error("job_failed", f"Cannot lock PipeWire route state {path}: {exc}") from exc
+        wait = LOCK_POLL_SECONDS
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise bridge_error(
+                    "deadline",
+                    f"Timed out waiting for another PipeWire audio.route operation to release {path}.",
+                )
+            wait = min(wait, remaining)
+        if cancel is not None:
+            cancel.wait(wait)
+        else:
+            time.sleep(wait)
+
+
 @contextlib.contextmanager
-def _route_lock() -> Iterator[None]:
+def _route_lock(
+    cancel: threading.Event | None = None,
+    deadline: float | None = None,
+) -> Iterator[None]:
     """Serialize PipeWire route state reads, link mutations, readback verification, and state updates across processes."""
+    _check_cancelled(cancel)
     path = lock_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -126,11 +174,9 @@ def _route_lock() -> Iterator[None]:
     except OSError as exc:
         raise bridge_error("job_failed", f"Cannot open PipeWire route lock {path}: {exc}") from exc
     with handle:
+        _acquire_route_lock(handle, path, cancel, deadline)
         try:
-            _lock_stream(handle)
-        except OSError as exc:
-            raise bridge_error("job_failed", f"Cannot lock PipeWire route state {path}: {exc}") from exc
-        try:
+            _check_cancelled(cancel)
             yield
         finally:
             with contextlib.suppress(OSError):
@@ -437,10 +483,23 @@ def _route_restore(
 
 
 async def route(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return await asyncio.to_thread(_route, args)
+    cancel = threading.Event()
+    deadline = time.monotonic() + timeout_ms / 1000.0 if timeout_ms > 0 else None
+    return await checks.run_cancellable(
+        _route,
+        args,
+        cancel,
+        deadline,
+        on_cancel=cancel.set,
+        settle_timeout=RUN_TIMEOUT + 1.0,
+    )
 
 
-def _route(args: dict[str, Any]) -> dict[str, Any]:
+def _route(
+    args: dict[str, Any],
+    cancel: threading.Event | None = None,
+    deadline: float | None = None,
+) -> dict[str, Any]:
     mode = args["mode"]
     if mode == "status":
         links = current_links()
@@ -452,11 +511,12 @@ def _route(args: dict[str, Any]) -> dict[str, Any]:
             "savedPrevious": saved,
             "savedSinkModule": saved_module,
         }
-    with _route_lock():
+    with _route_lock(cancel=cancel, deadline=deadline):
         links = current_links()
         saved, saved_module = _load_saved()
         if mode == "silent" or saved:
             bitwig_outputs()
+        _check_cancelled(cancel)
         if mode == "silent":
             return _route_silent(links, saved, saved_module)
         return _route_restore(links, saved, saved_module)

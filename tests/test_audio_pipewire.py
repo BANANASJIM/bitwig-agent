@@ -1652,7 +1652,46 @@ def test_route_lock_failure_raises_job_failed(pw, monkeypatch):
     assert open_err.value.error["reason"] == "job_failed"
 
     pipewire.lock_path().rmdir()
-    monkeypatch.setattr(pipewire, "_lock_stream", lambda _h: (_ for _ in ()).throw(OSError("lock failed")))
+    monkeypatch.setattr(pipewire, "_try_lock_stream", lambda _h: (_ for _ in ()).throw(OSError("lock failed")))
     with pytest.raises(BridgeError) as lock_err:
         route("silent")
     assert lock_err.value.error["reason"] == "job_failed"
+
+
+def test_cancelled_route_waiter_never_mutates_links_after_lock_release(pw, monkeypatch):
+    original = set(pw.links)
+    attempted = threading.Event()
+    real_try_lock = pipewire._try_lock_stream
+
+    def spy_try_lock(handle):
+        locked = real_try_lock(handle)
+        if not locked:
+            attempted.set()
+        return locked
+
+    monkeypatch.setattr(pipewire, "_try_lock_stream", spy_try_lock)
+
+    async def scenario():
+        with pipewire._route_lock():
+            task = asyncio.create_task(pipewire.route(None, {"mode": "silent"}, 5000))
+            while not attempted.is_set():
+                await asyncio.sleep(0.005)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+    assert pw.calls == []
+    assert pw.links == original
+    assert not pipewire.state_path().exists()
+
+
+def test_route_lock_timeout_raises_deadline_without_mutating(pw):
+    original = set(pw.links)
+    with pipewire._route_lock(), pytest.raises(BridgeError) as exc:
+        asyncio.run(pipewire.route(None, {"mode": "silent"}, 40))
+    assert exc.value.error["reason"] == "deadline"
+    assert pw.calls == []
+    assert pw.links == original
+    assert not pipewire.state_path().exists()
