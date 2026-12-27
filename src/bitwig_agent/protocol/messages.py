@@ -62,18 +62,29 @@ def _branch_names(part: str) -> set[str]:
     return set(cleaned.split("|"))
 
 
+def _wire_name(name: str, field: Any) -> str:
+    return field.alias if isinstance(field.alias, str) else name
+
+
+def _field_for(model: type[BaseModel], key: str) -> Any | None:
+    if key in model.model_fields:
+        return model.model_fields[key]
+    return next((field for field in model.model_fields.values() if field.alias == key), None)
+
+
 def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
     models = [TOOLS[method].model]
     for part in parent:
         if isinstance(part, int):
             continue
-        if any(part in model.model_fields for model in models):
-            models = [
-                m
-                for model in models
-                if part in model.model_fields
-                for m in _models_in(model.model_fields[part].annotation)
-            ]
+        matched = [
+            m
+            for model in models
+            if (field := _field_for(model, str(part))) is not None
+            for m in _models_in(field.annotation)
+        ]
+        if matched:
+            models = matched
         else:
             branches = _branch_names(str(part))
             models = [model for model in models if {model.__name__, getattr(model, "TAG", None)} & branches] or models
@@ -82,7 +93,14 @@ def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
 
 def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
     models = _models_at(method, parent)
-    return list(dict.fromkeys(name for model in models for name in model.model_fields if name != "timeoutMs"))
+    return list(
+        dict.fromkeys(
+            _wire_name(name, field)
+            for model in models
+            for name, field in model.model_fields.items()
+            if name != "timeoutMs"
+        )
+    )
 
 
 def _path(loc: tuple[Any, ...]) -> str:
@@ -100,7 +118,7 @@ def _suggest(key: str, fields: list[str]) -> list[str]:
 def unknown_arguments_message(method: str, keys: Sequence[str | tuple[Any, ...]]) -> str:
     """Name the accepted fields and the closest match, so a mistyped field is fixable in one retry.
     A key is a top-level name or the full pydantic loc (tuple) of a nested one: the full path and the siblings at that level are named."""
-    top = [name for name in TOOLS[method].model.model_fields if name != "timeoutMs"]
+    top = _fields_at(method, ())
     hints, accepted = [], []
     for key in keys:
         loc = (key,) if isinstance(key, str) else tuple(key)
@@ -138,7 +156,9 @@ def _kinds(tags: Sequence[str]) -> str:
 def _or_fields(method: str, field: tuple[Any, ...]) -> str:
     """The other shapes a field takes besides a ref (clips.insert to: an arranger {track, start})."""
     others = [m for m in _models_at(method, field) if "kind" not in m.model_fields]
-    return "".join(f", or an object with {', '.join(m.model_fields)}" for m in others)
+    return "".join(
+        f", or an object with {', '.join(_wire_name(n, f) for n, f in m.model_fields.items())}" for m in others
+    )
 
 
 ARRANGER_CLIP_HINTS: dict[str, str] = {

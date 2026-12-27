@@ -1052,6 +1052,8 @@ public final class LauncherFake {
          * returns null, which only exercises that branch (the harness cannot stage it).
          */
         public boolean anotherTrackAppears;
+        /** Delay in ms before the sliced track appears in the controller's track bank (0: immediate). */
+        public long appearAfterMs;
 
         private String made;
         private int notes;
@@ -1120,6 +1122,18 @@ public final class LauncherFake {
             dispatched++;
             List<String> before = trackIds();
             if (anotherTrackAppears) trackCount++;
+            if (apply && appearAfterMs > 0) {
+                String delayed = "track-" + trackCount;
+                notes = Math.min(cut, slice.max);
+                made = delayed;
+                services.scheduler.post(
+                        () -> {
+                            trackCount++;
+                            if (this.noteClip) noteClip.run();
+                        },
+                        appearAfterMs);
+                return delayed;
+            }
             if (apply) trackCount++;
             if (apply && this.noteClip) {
                 noteClip.run();

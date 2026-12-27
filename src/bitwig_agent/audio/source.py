@@ -28,6 +28,12 @@ class WavError(ValueError):
     pass
 
 
+def is_all_zero(path: str | os.PathLike[str]) -> bool:
+    """Whether an audio file contains only digital silence (0.0 peak across all frames)."""
+    samples, _ = sf.read(path, dtype="float32", always_2d=False)
+    return bool(samples.size == 0 or float(np.max(np.abs(samples))) == 0.0)
+
+
 def _streamed_data_offset(path: str) -> int | None:
     with open(path, "rb") as handle:
         head = handle.read(HEADER_BYTES)

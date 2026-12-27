@@ -364,7 +364,7 @@ public final class ClipSlicer {
         LauncherTargets.Loc at = write.at;
         scheduler.poll(
                 step,
-                state.until(step),
+                scheduler.deadlineUntil(step),
                 () -> {
                     int track = state.window.find(made.track);
                     return track >= 0
@@ -399,7 +399,7 @@ public final class ClipSlicer {
         }
         scheduler.poll(
                 step,
-                state.until(step),
+                scheduler.deadlineUntil(step),
                 () -> state.window.find(made.track) >= 0,
                 () -> {
                     int track = state.window.find(made.track);

@@ -733,3 +733,49 @@ def test_a_second_resume_of_the_same_run_is_busy_and_deletes_nothing(tmp_path):
         resume(tmp_path, host, run_id)
     assert busy.value.error["reason"] == "busy"
     assert len(host.calls) == calls
+
+
+def test_cold_multisample_preset_all_zero_on_first_render_recovers_on_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(execute, "COLD_SAMPLE_WAIT_SECONDS", 0.01)
+    warm = Preset("Warm Vibes", device="Sampler", db=-18.0)
+    cold = Preset("Grand Piano", device="Sampler", db=-24.0, cold_silent_passes=1)
+    host = host_for(tmp_path, [warm, cold])
+    result = run(tmp_path, host, [warm, cold])
+    assert (result["outcome"], result["verification"]) == ("applied", "file_readback")
+    assert len(host.exports) == 2
+    assert [s["name"] for s in host.exports[0]["sources"]] == ["Audition 1", "Audition 2"]
+    assert [s["name"] for s in host.exports[1]["sources"]] == ["Audition 2"]
+    row_warm, row_cold = result["items"]
+    assert row_warm["silent"] is False
+    assert "warnings" not in row_warm
+    assert row_cold["silent"] is False
+    assert execute.COLD_SAMPLE_RECOVERED in row_cold["warnings"]
+    assert "matchedFile" in row_warm
+    assert "matchedFile" in row_cold
+    assert host.tracks == EXISTING
+    assert result["cost"]["renders"] == 2
+
+
+def test_cold_retry_that_returns_running_job_resumes_and_merges_first_pass_stems(tmp_path, monkeypatch, clock):
+    monkeypatch.setattr(execute, "COLD_SAMPLE_WAIT_SECONDS", 0.0)
+    warm = Preset("Warm Vibes", device="Sampler", db=-18.0)
+    cold = Preset("Grand Piano", device="Sampler", db=-24.0, cold_silent_passes=1)
+    host = host_for(tmp_path, [warm, cold])
+    original_export = host.export_audio
+
+    def slow_on_retry(params):
+        if len(host.exports) == 1:
+            host.follows = True
+        return original_export(params)
+
+    host.export_audio = slow_on_retry
+    host.kill_before = ("jobs.get", 1)
+    run_id = killed(tmp_path, host, [warm, cold])
+    host.kill_before = None
+    finished = resume(tmp_path, host, run_id)
+    assert (finished["outcome"], finished["verification"]) == ("applied", "file_readback")
+    row_warm, row_cold = finished["items"]
+    assert row_warm["silent"] is False
+    assert row_cold["silent"] is False
+    assert execute.COLD_SAMPLE_RECOVERED in row_cold["warnings"]
+    assert host.tracks == EXISTING
