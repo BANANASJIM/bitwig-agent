@@ -286,7 +286,9 @@ public final class NativeHost {
     /** The constants of the host enum {@code type} named {@code names}, by name; a missing one fails the binding. */
     static Map<String, Object> constants(Class<?> type, Collection<String> names) throws NoSuchFieldException {
         Map<String, Object> out = new HashMap<>();
-        for (Object constant : type.getEnumConstants())
+        Object[] constants = type.getEnumConstants();
+        if (constants == null) throw new NoSuchFieldException(type.getName() + " is not an enum");
+        for (Object constant : constants)
             if (names.contains(((Enum<?>) constant).name())) out.put(((Enum<?>) constant).name(), constant);
         for (String name : names)
             if (!out.containsKey(name)) throw new NoSuchFieldException(type.getName() + "." + name + " absent");

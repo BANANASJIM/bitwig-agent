@@ -344,10 +344,17 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
 
     private JsonObject written(Outcome outcome, Lane lane, String op, Object clip, JsonObject previous) {
         List<Object> after = lane.clips();
+        int index = clip == null ? -1 : identityIndex(after, clip);
+        if (clip != null && index < 0) {
+            if (outcome == Outcome.ALREADY_MATCHED)
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "The arranger clip left the lane before readback.");
+            throw mismatch("clip missing from lane after " + op);
+        }
         JsonObject out = result(Results.outcome(outcome, Verification.NATIVE_READBACK), lane, after);
         out.addProperty("op", op);
-        int index = clip == null ? -1 : after.indexOf(clip);
-        out.add("clip", index < 0 ? JsonNull.INSTANCE : describe(clip, index));
+        out.add(
+                "clip",
+                clip == null ? JsonNull.INSTANCE : out.getAsJsonArray("clips").get(index));
         if (previous != null) out.add("previous", previous);
         out.addProperty("nativeUndo", true);
         out.addProperty("undoGroupingVerified", false);
@@ -358,10 +365,13 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         return Math.abs(a - b) <= EPS;
     }
 
-    /** Whether {@code list} holds {@code item}, by identity. */
     static boolean contains(List<?> list, Object item) {
-        for (Object o : list) if (o == item) return true;
-        return false;
+        return identityIndex(list, item) >= 0;
+    }
+
+    private static int identityIndex(List<?> list, Object item) {
+        for (int i = 0; i < list.size(); i++) if (list.get(i) == item) return i;
+        return -1;
     }
 
     static RpcException mismatch(String what) {
@@ -615,8 +625,10 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 beforeWrite.run();
                 lane.transaction("Rename Arranger Clip", () -> a.invoke(rename, clip, to));
                 lane.guard(check);
-                if (!to.equals(a.invoke(name, clip))) throw mismatch("name after rename");
-                return written(lane, op, clip, previous);
+                JsonObject out = written(lane, op, clip, previous);
+                if (!args.get("name").equals(out.getAsJsonObject("clip").get("name")))
+                    throw mismatch("name after rename");
+                return out;
             }
             case "mute": {
                 boolean to = args.get("muted").getAsBoolean();

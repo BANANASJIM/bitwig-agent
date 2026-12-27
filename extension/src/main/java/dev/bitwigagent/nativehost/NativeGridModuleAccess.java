@@ -71,8 +71,8 @@ public final class NativeGridModuleAccess implements GridModuleWriter.Access {
 
     public static final class MoveCallback implements InvocationHandler {
         private final Method success, exception, message;
-        private volatile int successes;
-        private volatile boolean failed;
+        private boolean succeeded;
+        private boolean failed;
 
         public MoveCallback(Method success, Method exception, Method message) {
             this.success = success;
@@ -81,11 +81,11 @@ public final class NativeGridModuleAccess implements GridModuleWriter.Access {
         }
 
         @Override
-        public Object invoke(Object proxy, Method method, Object[] args) {
+        public synchronized Object invoke(Object proxy, Method method, Object[] args) {
             try {
                 if (method.equals(success)) {
-                    if (successes != 0 || args == null || args.length != 1 || args[0] == null) failed = true;
-                    successes = 1;
+                    if (succeeded || args == null || args.length != 1 || args[0] == null) failed = true;
+                    succeeded = true;
                 } else if (method.equals(exception) || method.equals(message)) failed = true;
                 else if (method.getDeclaringClass() == Object.class) {
                     if (method.getName().equals("equals")) return args != null && args.length == 1 && proxy == args[0];
@@ -99,8 +99,8 @@ public final class NativeGridModuleAccess implements GridModuleWriter.Access {
             return null;
         }
 
-        public void requireSuccess() {
-            if (failed || successes != 1)
+        public synchronized void requireSuccess() {
+            if (failed || !succeeded)
                 throw Errors.notApplied(
                         Reason.NATIVE_UNAVAILABLE,
                         "Native completion callback failed, was missing or had an unexpected shape; native return is not commit proof.");

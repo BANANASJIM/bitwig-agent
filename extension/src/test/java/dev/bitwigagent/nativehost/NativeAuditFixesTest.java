@@ -18,6 +18,7 @@ import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.grid.GridTopologyQuarantine;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.launcher.AudioClipWrite;
+import dev.bitwigagent.launcher.ClipImport;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import java.io.File;
@@ -25,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.URL;
@@ -55,10 +57,13 @@ final class NativeAuditFixesTest {
         StubFilePayload.class,
         StubInsertPoint.class,
         StubInterp.class,
+        StubMidiType.class,
         StubCopyMode.class,
         StubAudioClip.class,
+        StubEqualClip.class,
         StubSliceMode.class,
         StubTrackKind.class,
+        StubSourceGroup.class,
         StubSliceSource.class,
         StubSliceDest.class,
     };
@@ -503,13 +508,15 @@ final class NativeAuditFixesTest {
                     host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> channel);
 
             JsonObject volRef = Refs.parameter(Refs.track(TRACK_ID.toString(), "Track 0"), "volume", "Volume");
-            AutomationModule.Target volTarget = volumeTarget(volRef);
+            AutomationModule.Target volTarget = automationTarget(AutomationModule.Target.Kind.VOLUME, volRef);
             AutomationModule.Lanes listed =
                     access.lanes(trackProxy, TRACK_ID.toString(), List.of(volTarget), List.of(), () -> {});
             List<?> rows = (List<?>) readField(listed, "lanes");
             assertEquals(2, rows.size());
             assertNull(readField(rows.get(0), "name"));
             assertEquals(-1, readField(rows.get(0), "candidate"));
+            assertEquals(true, readField(rows.get(0), "readable"));
+            assertEquals(List.of(), readField(rows.get(0), "points"));
             assertEquals("Volume", readField(rows.get(1), "name"));
             assertEquals(0, readField(rows.get(1), "candidate"));
             List<?> lanePoints = (List<?>) readField(rows.get(1), "points");
@@ -520,6 +527,174 @@ final class NativeAuditFixesTest {
                     access.read(trackProxy, TRACK_ID.toString(), volTarget, List.of(), () -> {});
             assertEquals(1, observed.points.size());
             assertEquals(0.0, observed.points.get(0).spread);
+
+            host.set(volumeTimeline, "range", null);
+            assertRpcError(
+                    "native_unavailable",
+                    () -> access.lanes(trackProxy, TRACK_ID.toString(), List.of(volTarget), List.of(), () -> {}));
+            assertRpcError(
+                    "native_unavailable",
+                    () -> access.read(trackProxy, TRACK_ID.toString(), volTarget, List.of(), () -> {}));
+        }
+    }
+
+    @Test
+    void onlyMissingMidiParametersCanReachAutomationPlanning() throws Exception {
+        JsonObject table = baseTable();
+        JsonObject classes = table.getAsJsonObject("classes"), members = table.getAsJsonObject("members");
+        classes.addProperty("midi.parameters", StubNode.class.getName());
+        classes.addProperty("midi.parameter", StubNode.class.getName());
+        classes.addProperty("midi.parameterType", StubMidiType.class.getName());
+        addMember(members, "track.channel.midiParameters", "track.channel", "mixer");
+        addMember(members, "midi.parameters.find", "midi.parameters", "midiParameter");
+        addMember(members, "midi.parameters.obtain", "midi.parameters", "midiParameter");
+        addMember(members, "midi.parameters.list", "midi.parameters", "items");
+        addMember(members, "midi.parameter.channel", "midi.parameter", "intGet");
+        addMember(members, "midi.parameter.type", "midi.parameter", "midiType");
+        addMember(members, "midi.parameter.number", "midi.parameter", "intGet");
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeAutomationAccess access = new NativeAutomationAccess(host.runtime.access());
+            Object project = host.make(StubProject.class);
+            Object channel = host.make(StubChannel.class);
+            host.set(channel, "uuid", TRACK_ID);
+            host.set(channel, "project", project);
+            host.set(channel, "mix", host.make(StubNode.class));
+            host.set(channel, "lanes", channel);
+            Object proxy = Proxy.newProxyInstance(
+                    host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> channel);
+            JsonObject track = Refs.track(TRACK_ID.toString(), "Track");
+            AutomationModule.Target volume =
+                    automationTarget(AutomationModule.Target.Kind.VOLUME, Refs.parameter(track, "volume", "Volume"));
+            assertRpcError(
+                    "native_unavailable", () -> access.read(proxy, TRACK_ID.toString(), volume, List.of(), () -> {}));
+            assertRpcError(
+                    "native_unavailable",
+                    () -> access.edit(
+                            proxy,
+                            TRACK_ID.toString(),
+                            volume,
+                            List.of(),
+                            before -> fail("planned without a parameter"),
+                            () -> {},
+                            () -> fail("dispatched")));
+            AutomationModule.Target midi =
+                    automationTarget(AutomationModule.Target.Kind.MIDI, Refs.parameter(track, "midi/1/cc/7", "CC7"));
+            AutomationLane.Observed empty = access.read(proxy, TRACK_ID.toString(), midi, List.of(), () -> {});
+            assertFalse(empty.exists);
+            assertTrue(empty.points.isEmpty());
+            assertRpcError(
+                    "unsupported_unit", () -> access.read(proxy, TRACK_ID.toString(), midi, List.of("1"), () -> {}));
+            assertRpcError(
+                    "cancelled",
+                    () -> access.edit(
+                            proxy,
+                            TRACK_ID.toString(),
+                            midi,
+                            List.of(),
+                            before -> {
+                                throw Errors.notApplied(Reason.CANCELLED, "stop at planning");
+                            },
+                            () -> {},
+                            () -> fail("dispatched")));
+        }
+    }
+
+    @Test
+    void missingTransportParameterIsRejectedBeforeReferenceLookup() throws Exception {
+        JsonObject table = baseTable();
+        JsonObject classes = table.getAsJsonObject("classes"), members = table.getAsJsonObject("members");
+        classes.addProperty("proxy.project", StubProxy.class.getName());
+        for (String key : List.of(
+                "project.transport",
+                "transport.tempo",
+                "transport.timeSignature",
+                "project.tonalSpace",
+                "project.keySignature",
+                "project.rootKeyParam",
+                "project.scaleParam")) classes.addProperty(key, StubNode.class.getName());
+        addMember(members, "project.state.transport", "project", "rootTrack");
+        addMember(members, "project.transport.automationLanes", "project.transport", "automationLanes");
+        for (String key : List.of(
+                "project.transport.tempo",
+                "project.transport.timeSignature",
+                "project.transport.tonalSpace",
+                "project.tonalSpaceBase.keySignature",
+                "project.keySignatureBase.rootKey",
+                "project.keySignatureBase.scale")) addMember(members, key, "model.object", "volume");
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeAutomationAccess access = new NativeAutomationAccess(host.runtime.access());
+            Object project = host.make(StubProject.class);
+            host.set(project, "project", project);
+            host.set(project, "lanes", project);
+            Object proxy = Proxy.newProxyInstance(
+                    host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> project);
+            JsonObject ref = new JsonObject();
+            ref.addProperty("id", "tempo");
+            AutomationModule.Target target = AutomationModule.Target.transport(ref);
+            RpcException failure =
+                    assertRpcError("native_unavailable", () -> access.read(proxy, null, target, List.of(), () -> {}));
+            assertTrue(failure.getMessage().contains("automation parameter"));
+            host.set(project, "vol", project);
+            AutomationLane.Observed empty = access.read(proxy, null, target, List.of(), () -> {});
+            assertFalse(empty.exists);
+            assertTrue(empty.points.isEmpty());
+        }
+    }
+
+    @Test
+    void arrangerRenameVerifiesTheOriginalClipInTheReturnedLane() throws Exception {
+        try (SyntheticHost host = new SyntheticHost(baseTable())) {
+            NativeArrangerAccess access = new NativeArrangerAccess(host.runtime.access());
+            Object[] lane = setupArrangerLane(host);
+            Object clip = host.make(StubEqualClip.class), replacement = host.make(StubEqualClip.class);
+            assertTrue(NativeArrangerAccess.contains(List.of(clip), clip));
+            assertFalse(NativeArrangerAccess.contains(List.of(replacement), clip));
+            host.set(replacement, "name", "After");
+            List<Object> clips = new ArrayList<>();
+            host.set(lane[1], "eventList", clips);
+            JsonObject ref = Refs.arrangerClip(Refs.track(TRACK_ID.toString(), "Track"), 0, "Before");
+            JsonObject args = new JsonObject();
+            args.addProperty("name", "After");
+            for (Runnable detach : List.<Runnable>of(clips::clear, () -> clips.set(0, replacement))) {
+                clips.clear();
+                clips.add(clip);
+                host.set(clip, "name", "Before");
+                host.set(clip, "onRename", detach);
+                RpcException failure = assertThrows(
+                        RpcException.class, () -> access.edit(lane[2], ref, "rename", args, () -> {}, () -> {}));
+                assertEquals("After", host.get(clip, "name"));
+                assertTrue(failure.unknown && failure.is(Reason.READBACK_MISMATCH));
+            }
+            host.set(clip, "name", "Before");
+            host.set(replacement, "startVal", -4.0);
+            clips.add(clip);
+            host.set(clip, "onRename", null);
+            host.set(clip, "ignoreRename", true);
+            RpcException unchanged = assertThrows(
+                    RpcException.class, () -> access.edit(lane[2], ref, "rename", args, () -> {}, () -> {}));
+            assertTrue(unchanged.unknown && unchanged.is(Reason.READBACK_MISMATCH));
+            host.set(clip, "ignoreRename", false);
+            JsonObject result = access.edit(lane[2], ref, "rename", args, () -> {}, () -> {});
+            assertEquals("applied", result.get("outcome").getAsString());
+            assertEquals(1, result.getAsJsonObject("clip").get("clipIndex").getAsInt());
+            assertEquals("After", result.getAsJsonObject("clip").get("name").getAsString());
+        }
+    }
+
+    @Test
+    void alreadyMatchingRenameDoesNotReportAnUnknownWriteIfTheClipDisappears() throws Exception {
+        try (SyntheticHost host = new SyntheticHost(baseTable())) {
+            NativeArrangerAccess access = new NativeArrangerAccess(host.runtime.access());
+            Object[] lane = setupArrangerLane(host);
+            Object clip = host.make(StubNode.class);
+            host.set(clip, "name", "Beat");
+            List<Object> clips = new ArrayList<>(List.of(clip));
+            host.set(lane[1], "eventList", clips);
+            host.set(clip, "onNameRead", (Runnable) clips::clear);
+            JsonObject ref = Refs.arrangerClip(Refs.track(TRACK_ID.toString(), "Track"), 0, "Beat");
+            assertRpcError(
+                    "target_changed",
+                    () -> access.edit(lane[2], ref, "rename", ref, () -> {}, () -> fail("dispatched")));
         }
     }
 
@@ -660,6 +835,90 @@ final class NativeAuditFixesTest {
     }
 
     @Test
+    void sidechainTraversalClosesDescendantsOnSuccessAndBothLimits() throws Exception {
+        JsonObject table = baseTable();
+        JsonObject classes = table.getAsJsonObject("classes"), members = table.getAsJsonObject("members");
+        classes.addProperty("track.kind", StubTrackKind.class.getName());
+        classes.addProperty("routing.sourceGroup", StubSourceGroup.class.getName());
+        classes.addProperty("routing.channel", StubChannel.class.getName());
+        for (String key : List.of(
+                "track.mixer",
+                "model.labelled",
+                "modulator",
+                "routing.destinationSelector",
+                "routing.sourceSelector",
+                "routing.destination",
+                "routing.bus",
+                "routing.named",
+                "routing.source",
+                "routing.audioDestination",
+                "routing.noteDestination",
+                "routing.preFader",
+                "routing.postFader",
+                "routing.trackNotes",
+                "routing.component",
+                "routing.audioSidechain",
+                "routing.noteSidechain",
+                "routing.pluginSidechain",
+                "routing.audioIn",
+                "routing.selectable",
+                "routing.allInputs",
+                "routing.keyboardInput",
+                "routing.onscreenKeyboard")) classes.addProperty(key, StubNode.class.getName());
+        for (String key : List.of(
+                "routing.channel.output",
+                "routing.channel.input",
+                "routing.channel.audioInput",
+                "routing.channel.noteInput",
+                "routing.channel.preFader",
+                "routing.channel.postFader",
+                "routing.channel.notes",
+                "document.allInputs",
+                "document.keyboardInput",
+                "document.onscreenKeyboard",
+                "routing.selectable.selector")) addMember(members, key, "model.object", "mixer");
+        for (String selector : List.of("routing.destinationSelector", "routing.sourceSelector")) {
+            addMember(members, selector + ".current", selector, "mixer");
+            addMember(members, selector + ".set", selector, "setBus");
+            addMember(members, selector + ".clear", selector, "clearBus");
+            addMember(members, selector + ".accepts", selector, "accepts");
+        }
+        addMember(members, "track.mixer.channel", "track.mixer", "channel");
+        addMember(members, "routing.channel.kind", "routing.channel", "trackKind");
+        addMember(members, "routing.bus.owner", "routing.bus", "channel");
+        addMember(members, "routing.named.name", "routing.named", "paramName");
+        addMember(members, "model.tree.descendants", "model.object", "descendants");
+        addMember(members, "routing.component.kinds", "routing.component", "kinds");
+        addMember(members, "model.labelled.id", "model.labelled", "paramName");
+        addMember(members, "model.labelled.label", "model.labelled", "paramName");
+        addMember(members, "modulator.id", "modulator", "uuid");
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeRoutingAccess access = new NativeRoutingAccess(host.runtime.access());
+            Object device = host.make(StubDevice.class), component = host.make(StubNode.class);
+            host.set(component, "trackOwner", device);
+            int[] closed = {0};
+            host.set(device, "descendants", Stream.of(new Object(), component).onClose(() -> closed[0]++));
+            List<?> parts = (List<?>) callMethod(access, "parts", new Class<?>[] {Object.class}, device);
+            assertEquals(1, parts.size());
+            assertEquals(1, closed[0]);
+            for (Object repeated : List.of(component, new Object())) {
+                host.set(
+                        device,
+                        "descendants",
+                        Stream.generate(() -> repeated)
+                                .limit(NativeRoutingAccess.MAX_COMPONENTS * 4 + 1)
+                                .onClose(() -> closed[0]++));
+                InvocationTargetException failure = assertThrows(
+                        InvocationTargetException.class,
+                        () -> callMethod(access, "parts", new Class<?>[] {Object.class}, device));
+                assertTrue(
+                        assertInstanceOf(RpcException.class, failure.getCause()).is(Reason.OUT_OF_BOUNDS));
+            }
+            assertEquals(3, closed[0]);
+        }
+    }
+
+    @Test
     void nativeChainAccessNullChecksMixerAndSelectorOnWrites() throws Exception {
         JsonObject table = baseTable();
         addChainMembers(table.getAsJsonObject("members"));
@@ -683,11 +942,65 @@ final class NativeAuditFixesTest {
             Object selector = host.make(StubSelector.class);
             Object selParam = host.make(StubNode.class);
             Object indexProp = host.make(StubNode.class);
+            host.set(deviceWithSelector, "inner", selector);
+            assertNull(chains.activeChain(deviceWithSelector));
+            assertRpcError("native_unavailable", () -> chains.activeChain(deviceWithSelector, 1));
             host.set(selector, "selParam", selParam);
             host.set(selParam, "idxProp", indexProp);
-            host.set(deviceWithSelector, "inner", selector);
             chains.activeChain(deviceWithSelector, 2);
+            assertEquals(2, chains.activeChain(deviceWithSelector));
             assertEquals(2, host.get(indexProp, "intVal"));
+        }
+    }
+
+    @Test
+    void importedAudioUsesAbsoluteSecondsAndOnlyReportsTempoForPositiveLinearSpans() throws Exception {
+        JsonObject table = baseTable();
+        addAudioModelTable(table);
+        JsonObject classes = table.getAsJsonObject("classes"), members = table.getAsJsonObject("members");
+        addChainMembers(members);
+        classes.addProperty("insertion.launcherClip", StubInsertPoint.class.getName());
+        classes.addProperty("insertion.callback", StubNode.class.getName());
+        classes.addProperty("audio.stretchMode", StubInterp.class.getName());
+        for (String mode : List.of("stretched", "originalSpeed", "raw"))
+            addMember(members, "insertion.audioImport." + mode, "insertion.copyKind", "COPY_KIND");
+        addMember(members, "insertion.point.insertFile", "insertion.point", "insertFile");
+        addMember(members, "audio.event.stretchMode", "model.object", "interpolation");
+        try (SyntheticHost host = new SyntheticHost(table)) {
+            NativeClipImportAccess access = new NativeClipImportAccess(host.runtime.access());
+            Object project = host.make(StubProject.class), channel = host.make(StubChannel.class);
+            host.set(channel, "project", project);
+            host.set(channel, "uuid", TRACK_ID);
+            Object clip = host.make(StubAudioClip.class);
+            host.set(clip, "project", project);
+            host.set(clip, "trackOwner", channel);
+            host.set(clip, "name", "Audio");
+            Object proxy =
+                    Proxy.newProxyInstance(host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> clip);
+            Object content = host.make(StubNode.class), lane = host.make(StubNode.class);
+            host.set(clip, "content", content);
+            host.set(content, "audioLaneList", List.of(lane));
+            List<Object> events = new ArrayList<>();
+            for (double end : new double[] {0, 4, 8, 1}) {
+                Object event = host.make(StubNode.class);
+                host.set(event, "lengthVal", 8.0);
+                host.set(event, "sampleStartField", 4.0);
+                host.set(event, "sampleEndField", end);
+                host.set(event, "warpMapObj", event);
+                host.set(event, "warpPoints", end == 1 ? List.of(1, 2, 3) : List.of(1, 2));
+                events.add(event);
+            }
+            host.set(lane, "eventList", events);
+            List<ClipImport.Event> actual = access.events(proxy, TRACK_ID.toString(), "Audio", () -> {});
+            assertEquals(4, actual.size());
+            assertEquals(4.0, actual.get(0).seconds);
+            assertEquals(120.0, actual.get(0).tempo);
+            assertEquals(0.0, actual.get(1).seconds);
+            assertNull(actual.get(1).tempo);
+            assertEquals(4.0, actual.get(2).seconds);
+            assertEquals(120.0, actual.get(2).tempo);
+            assertEquals(3.0, actual.get(3).seconds);
+            assertNull(actual.get(3).tempo);
         }
     }
 
@@ -795,7 +1108,25 @@ final class NativeAuditFixesTest {
     }
 
     @Test
-    void trackReshapeConvertSkipsNullTargetWhenRestoringSelection() throws Exception {
+    void groupParentReadbackRejectsDetachedParentsAndMissingProjects() throws Exception {
+        try (SyntheticHost host = new SyntheticHost(baseTable())) {
+            NativeTrackResolver resolver = new NativeTrackResolver(host.runtime.access());
+            Object group = host.make(StubGroup.class), parent = host.make(StubGroup.class);
+            Map<String, Object> groups = Map.of("group", group);
+            for (Object value : new Object[] {null, parent}) {
+                host.set(group, "parentGroup", value);
+                RpcException failure = assertThrows(RpcException.class, () -> resolver.parentIds(groups));
+                assertTrue(!failure.unknown && failure.is(Reason.TARGET_CHANGED));
+            }
+            host.set(parent, "project", host.make(StubProject.class));
+            host.set(parent, "uuid", TRACK_ID);
+            assertEquals(
+                    TRACK_ID.toString(), resolver.parentIds(groups).get("group").getAsString());
+        }
+    }
+
+    @Test
+    void trackReshapeConvertRestoresOnlyMatchingChannelTargets() throws Exception {
         JsonObject table = baseTable();
         JsonObject classes = table.getAsJsonObject("classes");
         JsonObject members = table.getAsJsonObject("members");
@@ -830,28 +1161,57 @@ final class NativeAuditFixesTest {
             Object sel = host.make(StubNode.class);
             host.set(project, "selectionsObjVal", project);
             host.set(project, "tracksSelObj", sel);
-            host.set(sel, "selectionList", new ArrayList<>(List.of(other, track)));
-
+            host.set(rebuilt, "uuid", TRACK_ID);
+            Object wrongId = host.make(StubChannel.class), wrongKind = host.make(StubGroup.class);
+            host.set(wrongId, "uuid", MODULE_ID);
+            host.set(wrongKind, "uuid", TRACK_ID);
             Object[] currentTarget = {track};
-            Object proxy = Proxy.newProxyInstance(
-                    host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> currentTarget[0]);
-            host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = null);
-
-            JsonObject dropped = access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
-            assertTrue(dropped.get("selectionRestored").getAsBoolean());
-            List<?> restoredAfterNull = (List<?>) host.get(sel, "selectionList");
-            assertEquals(1, restoredAfterNull.size());
-            assertSame(other, restoredAfterNull.get(0));
+            boolean[] failProxy = {false};
+            Object proxy =
+                    Proxy.newProxyInstance(host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> {
+                        if (failProxy[0]) throw new IllegalStateException("disposed proxy");
+                        return currentTarget[0];
+                    });
+            for (Object next : new Object[] {null, wrongId, wrongKind, track, rebuilt}) {
+                currentTarget[0] = track;
+                failProxy[0] = false;
+                host.set(sel, "selectionList", List.of(other, track));
+                host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = next);
+                JsonObject result =
+                        access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
+                boolean valid = next == track || next == rebuilt;
+                assertEquals(valid, result.get("selectionRestored").getAsBoolean());
+                assertEquals(valid ? List.of(other, next) : List.of(other), host.get(sel, "selectionList"));
+            }
+            currentTarget[0] = track;
+            failProxy[0] = false;
+            host.set(sel, "selectionList", List.of(other, track));
+            host.set(sel, "onCommand", (Runnable) () -> failProxy[0] = true);
+            JsonObject disposed =
+                    access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
+            assertFalse(disposed.get("selectionRestored").getAsBoolean());
+            assertEquals(List.of(other), host.get(sel, "selectionList"));
 
             currentTarget[0] = track;
-            host.set(sel, "selectionList", new ArrayList<>(List.of(other, track)));
-            host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = rebuilt);
-            JsonObject swapped = access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
-            assertTrue(swapped.get("selectionRestored").getAsBoolean());
-            List<?> restoredAfterRebuild = (List<?>) host.get(sel, "selectionList");
-            assertEquals(2, restoredAfterRebuild.size());
-            assertSame(other, restoredAfterRebuild.get(0));
-            assertSame(rebuilt, restoredAfterRebuild.get(1));
+            failProxy[0] = false;
+            host.set(sel, "selectionList", List.of(other, track));
+            host.set(sel, "onCommand", (Runnable) () -> {
+                failProxy[0] = true;
+                throw new IllegalArgumentException("dispatch failed");
+            });
+            RpcException dispatchFailure = assertThrows(
+                    RpcException.class,
+                    () -> access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {}));
+            assertTrue(dispatchFailure.is(Reason.NATIVE_UNAVAILABLE));
+            assertEquals(List.of(other), host.get(sel, "selectionList"));
+
+            currentTarget[0] = track;
+            failProxy[0] = false;
+            host.set(sel, "selectionList", List.of(other));
+            host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = wrongId);
+            JsonObject result = access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
+            assertTrue(result.get("selectionRestored").getAsBoolean());
+            assertEquals(List.of(other), host.get(sel, "selectionList"));
         }
     }
 
@@ -1029,7 +1389,8 @@ final class NativeAuditFixesTest {
         return ctor.newInstance(proxy, null, null, ref);
     }
 
-    private static AutomationModule.Target volumeTarget(JsonObject ref) throws Exception {
+    private static AutomationModule.Target automationTarget(AutomationModule.Target.Kind kind, JsonObject ref)
+            throws Exception {
         Constructor<AutomationModule.Target> ctor = AutomationModule.Target.class.getDeclaredConstructor(
                 AutomationModule.Target.Kind.class,
                 DeviceSources.Source.class,
@@ -1039,7 +1400,7 @@ final class NativeAuditFixesTest {
                 JsonObject.class,
                 Object.class);
         ctor.setAccessible(true);
-        return ctor.newInstance(AutomationModule.Target.Kind.VOLUME, null, ref, null, null, null, null);
+        return ctor.newInstance(kind, null, ref, null, null, null, null);
     }
 
     private static Object readField(Object target, String name) throws Exception {
@@ -1080,6 +1441,12 @@ final class NativeAuditFixesTest {
         StubNode clip();
     }
 
+    public enum StubMidiType {
+        PITCH_BEND,
+        CHANNEL_PRESSURE,
+        CHANNEL_CONTROLLER
+    }
+
     public enum StubInterp {
         HOLD,
         LINEAR
@@ -1100,10 +1467,31 @@ final class NativeAuditFixesTest {
     }
 
     public enum StubTrackKind {
-        INSTRUMENT
+        INSTRUMENT,
+        AUDIO,
+        HYBRID
+    }
+
+    public enum StubSourceGroup {
+        HARDWARE_NOTE_SOURCES,
+        HARDWARE_AUDIO_SOURCES,
+        TRACK_AUDIO_SOURCES,
+        TRACK_NOTE_SOURCES
     }
 
     public static final class StubAudioClip extends StubNode {}
+
+    public static final class StubEqualClip extends StubNode {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof StubEqualClip;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+    }
 
     public static final class StubSliceSource extends StubNode {
         public static int constructed;
@@ -1126,6 +1514,8 @@ final class NativeAuditFixesTest {
     }
 
     public static final class StubInsertPoint extends StubNode {
+        public StubInsertPoint(StubNode slot, StubNode callback) {}
+
         public StubInsertPoint(StubNode list, int index, StubNode anchor) {}
 
         public StubInsertPoint(StubNode list, int index, boolean replace, boolean flag, StubNode anchor) {}
@@ -1189,6 +1579,8 @@ final class NativeAuditFixesTest {
         public boolean soloVal;
         public StubInterp interpVal = StubInterp.LINEAR;
         public Runnable onMakeUnique;
+        public Runnable onRename;
+        public boolean ignoreRename;
         public Runnable onCommand;
         public double stretchTempo;
         public List<?> stretchClips;
@@ -1252,12 +1644,14 @@ final class NativeAuditFixesTest {
             return uuid;
         }
 
+        public StubGroup parentGroup;
+
         public StubGroup parent() {
-            return null;
+            return parentGroup;
         }
 
         public StubNode slotTrack() {
-            return null;
+            return trackOwner;
         }
 
         public StubNode rootTrack() {
@@ -1290,6 +1684,14 @@ final class NativeAuditFixesTest {
 
         public void setSolo(boolean on) {
             soloVal = on;
+        }
+
+        public StubNode midiParameter(int channel, StubMidiType type, int number) {
+            return null;
+        }
+
+        public StubMidiType midiType() {
+            return StubMidiType.CHANNEL_CONTROLLER;
         }
 
         public StubNode automationLanes() {
@@ -1396,12 +1798,17 @@ final class NativeAuditFixesTest {
             return timeline;
         }
 
+        public Runnable onNameRead;
+
         public String clipName() {
+            if (onNameRead != null) onNameRead.run();
             return name;
         }
 
         public void rename(String next) {
+            if (ignoreRename) return;
             name = next;
+            if (onRename != null) onRename.run();
         }
 
         public boolean muted() {
@@ -1625,8 +2032,30 @@ final class NativeAuditFixesTest {
             return List.of();
         }
 
+        public Stream<?> descendants = Stream.empty();
+
         public static Stream<?> descendants(StubNode n, Class<?> c, String s) {
-            return Stream.empty();
+            return n.descendants;
+        }
+
+        public StubChannel channel() {
+            return null;
+        }
+
+        public StubTrackKind trackKind() {
+            return StubTrackKind.INSTRUMENT;
+        }
+
+        public void setBus(StubNode bus) {}
+
+        public void clearBus() {}
+
+        public boolean accepts(Object bus) {
+            return true;
+        }
+
+        public EnumSet<StubSourceGroup> kinds() {
+            return EnumSet.noneOf(StubSourceGroup.class);
         }
 
         public StubNode nameProp() {
@@ -1680,6 +2109,10 @@ final class NativeAuditFixesTest {
         }
 
         public void deleteObjects(Collection<?> items) {}
+
+        public boolean insertFile(File file, StubNode mods, StubNode task) {
+            return true;
+        }
 
         public boolean doInsert(StubNode payload, StubNode mods, StubNode listener) {
             return true;

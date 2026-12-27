@@ -158,10 +158,11 @@ final class NativeTrackResolver {
         return out;
     }
 
-    /** The public id of a track's parent: the root's marker, or the parent group's public trackId. */
     String parentId(Object parent) {
-        // The root is the project's own root track: a group is not told from it by class, which both share.
-        return parent == a.invoke(rootTrack, owner(parent, projectType))
+        if (parent == null) throw Errors.notApplied(Reason.TARGET_CHANGED, "Track no longer has a parent.");
+        Object project = owner(parent, projectType);
+        if (project == null) throw Errors.notApplied(Reason.TARGET_CHANGED, "Parent no longer belongs to a project.");
+        return parent == a.invoke(rootTrack, project)
                 ? TrackWindow.ROOT_PARENT
                 : identity(parent).toString();
     }
