@@ -39,6 +39,8 @@ public final class TrackLifecycleModule implements HostModule {
     private static final String INSERTION = TrackFactories.INSERTION,
             GROUP = TrackFactories.GROUP,
             DUPLICATE = TrackFactories.DUPLICATE;
+    /** Settle window for transient mid-flush TrackBank slot shifts where displaced track IDs briefly vanish. */
+    private static final long MISSING_SETTLE_NANOS = Scheduler.OBSERVE_WINDOW_NANOS;
 
     public interface GroupAccess {
         void execute(Runnable work);
@@ -470,13 +472,27 @@ public final class TrackLifecycleModule implements HostModule {
             BiPredicate<Creation, String> matches,
             Consumer<String> onAttributed) {
         String[] candidate = {null};
+        boolean[] missing = {false};
+        long[] missingUntil = {0L};
         scheduler.conclude(
                 op,
                 scheduler.deadlineUntil(op),
                 () -> {
                     Creation after = snapshot.get();
-                    if (after.offset != before.offset || !after.ids.containsAll(before.ids))
+                    if (after.offset != before.offset)
                         return unknown(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed", hold);
+                    if (!after.ids.containsAll(before.ids)) {
+                        candidate[0] = null;
+                        if (!missing[0]) {
+                            missing[0] = true;
+                            missingUntil[0] = scheduler.now() + MISSING_SETTLE_NANOS;
+                        } else if (scheduler.expired(missingUntil[0])) {
+                            return unknown(
+                                    op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed", hold);
+                        }
+                        return null;
+                    }
+                    missing[0] = false;
                     if (after.ids.size() > before.ids.size() + 1 || after.total > before.total + 1)
                         return unknown(op, p, Reason.SIDE_EFFECT, "ambiguous_added_tracks", hold);
                     String id = TrackFactories.added(before.ids, after.ids);

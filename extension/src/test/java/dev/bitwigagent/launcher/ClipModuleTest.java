@@ -1402,4 +1402,85 @@ public final class ClipModuleTest {
         assertRpcError("outside_window", f.startAndDrain("clips.insert", insertAt(far, 4, "X")));
         assertEquals(0, f.creates);
     }
+
+    @Test
+    void slowInsertCopyAndDeleteAreObservedPastObserveWindowBeforeDeadline() {
+        LauncherFake pubInsert = new LauncherFake();
+        pubInsert.selected = 5;
+        pubInsert.createDelayMs = 400;
+        pubInsert.selectDelayMs = 400;
+        pubInsert.nameDelayMs = 400;
+        long pubStart = pubInsert.tasks.now();
+        JsonObject insOut = pubInsert
+                .startAndDrain(
+                        new HostOperation(pubInsert.tasks.after(5000)),
+                        "clips.insert",
+                        insertAt(pubInsert.slot(0), 4, "Slow"))
+                .result
+                .join();
+        assertEquals("applied", insOut.get("outcome").getAsString(), insOut.toString());
+        assertEquals("Slow", pubInsert.slots[0].name);
+        assertTrue(pubInsert.tasks.now() - pubStart >= 1_200_000_000L);
+        assertTrue(pubInsert.services.holds.list().isEmpty());
+
+        LauncherFake nativeInsert = LauncherFake.withNativeNotes();
+        nativeInsert.selected = 5;
+        nativeInsert.emitCreateContent = false;
+        nativeInsert.selectDelayMs = 500;
+        long natStart = nativeInsert.tasks.now();
+        HostOperation natOp = nativeInsert.start(
+                new HostOperation(nativeInsert.tasks.after(5000)),
+                "clips.insert",
+                insertAt(nativeInsert.slot(0), 4, "SlowNative"));
+        nativeInsert.tasks.schedule(() -> nativeInsert.observeContent(0, true), 500);
+        nativeInsert.drain(natOp);
+        assertEquals("applied", natOp.result.join().get("outcome").getAsString());
+        assertTrue(nativeInsert.tasks.now() - natStart >= 1_000_000_000L);
+        assertTrue(nativeInsert.services.holds.list().isEmpty());
+
+        LauncherFake copyFake = new LauncherFake();
+        occupy(copyFake, 0, "Riff");
+        copyFake.copyDelayMs = 1200;
+        long copyStart = copyFake.tasks.now();
+        JsonObject copied = copyFake.startAndDrain(
+                        new HostOperation(copyFake.tasks.after(5000)),
+                        "clips.copy",
+                        params("from", copyFake.clip(0), "to", copyFake.slot(1)))
+                .result
+                .join();
+        assertEquals("applied", copied.get("outcome").getAsString(), copied.toString());
+        assertTrue(copyFake.tasks.now() - copyStart >= 1_200_000_000L);
+        assertTrue(copyFake.services.holds.list().isEmpty());
+
+        LauncherFake renamedCopy = new LauncherFake();
+        occupy(renamedCopy, 0, "Riff");
+        renamedCopy.copyDelayMs = 1200;
+        renamedCopy.copyName = "Riff copy";
+        long renamedStart = renamedCopy.tasks.now();
+        JsonObject renamedOut = renamedCopy
+                .startAndDrain(
+                        new HostOperation(renamedCopy.tasks.after(5000)),
+                        "clips.copy",
+                        params("from", renamedCopy.clip(0), "to", renamedCopy.slot(1)))
+                .result
+                .join();
+        assertEquals("applied", renamedOut.get("outcome").getAsString(), renamedOut.toString());
+        assertEquals(
+                "Riff copy", renamedOut.getAsJsonObject("nameChanged").get("to").getAsString());
+        long renamedElapsed = renamedCopy.tasks.now() - renamedStart;
+        assertTrue(renamedElapsed >= 1_900_000_000L && renamedElapsed < 2_500_000_000L, "elapsed=" + renamedElapsed);
+        assertTrue(renamedCopy.services.holds.list().isEmpty());
+
+        LauncherFake delFake = new LauncherFake();
+        occupy(delFake, 0, "Riff");
+        delFake.deleteDelayMs = 1200;
+        long delStart = delFake.tasks.now();
+        JsonObject deleted = delFake.startAndDrain(
+                        new HostOperation(delFake.tasks.after(5000)), "clips.delete", clipParams(delFake, 0))
+                .result
+                .join();
+        assertEquals("applied", deleted.get("outcome").getAsString(), deleted.toString());
+        assertTrue(delFake.tasks.now() - delStart >= 1_200_000_000L);
+        assertTrue(delFake.services.holds.list().isEmpty());
+    }
 }

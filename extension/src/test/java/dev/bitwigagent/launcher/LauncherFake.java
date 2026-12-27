@@ -118,6 +118,9 @@ public final class LauncherFake {
     double durationStep;
 
     long gridRefreshDelayMillis, gridReadyAt;
+    /** Optional virtual-clock delays in ms before host observations reflect mutations (0: immediate). */
+    long selectDelayMs, createDelayMs, deleteDelayMs, copyDelayMs, clipOpDelayMs, nameDelayMs, sceneDelayMs;
+
     int imports, importedSlot = -1, sceneAppends;
     int deletes, copies, transposes, quantizes, duplicates, colorSets, loopSets;
     int sceneRenames, sceneDuplicates, sceneDeletes, sceneLaunches;
@@ -212,23 +215,30 @@ public final class LauncherFake {
                     return null;
                 });
                 slot.on("select", a -> {
-                    selected = bankOffset + position;
-                    onSelect.run();
+                    int target = bankOffset + position;
+                    afterDelay(selectDelayMs, () -> {
+                        selected = target;
+                        onSelect.run();
+                    });
                     return null;
                 });
                 slot.on("createEmptyClip", a -> {
                     creates++;
                     if (failCreate) throw Errors.notApplied(Reason.HOST_REFUSED, "Fixture native creation failure");
-                    data(position).length = (Integer) a[0];
-                    if (!deferCreate) {
-                        if (emitCreateContent) observeContent(bankOffset + position, true);
-                        else data(position).content = true;
-                    }
+                    int target = bankOffset + position, length = (Integer) a[0];
+                    afterDelay(createDelayMs, () -> {
+                        slots[target].length = length;
+                        if (!deferCreate) {
+                            if (emitCreateContent) observeContent(target, true);
+                            else slots[target].content = true;
+                        }
+                    });
                     return null;
                 });
                 slot.on("deleteObject", a -> {
                     deletes++;
-                    if (applyDelete && trackIndex == 0) observeContent(bankOffset + position, false);
+                    int target = bankOffset + position;
+                    if (applyDelete && trackIndex == 0) afterDelay(deleteDelayMs, () -> observeContent(target, false));
                     return null;
                 });
                 Function<Object[], Object> launch = a -> {
@@ -248,12 +258,18 @@ public final class LauncherFake {
                     copies++;
                     if (applyCopy && trackIndex == 0) {
                         ClipLauncherSlotOrScene[] sources = (ClipLauncherSlotOrScene[]) a[0];
+                        int target = bankOffset + position;
+                        int source = -1;
                         for (int src = 0; src < HostLimits.SCENES; src++)
-                            if (slotApis[src] == sources[0]) {
-                                data(position).name = copyName != null ? copyName : data(src).name;
-                                data(position).length = data(src).length;
+                            if (slotApis[src] == sources[0]) source = bankOffset + src;
+                        int from = source;
+                        afterDelay(copyDelayMs, () -> {
+                            if (from >= 0) {
+                                slots[target].name = copyName != null ? copyName : slots[from].name;
+                                slots[target].length = slots[from].length;
                             }
-                        observeContent(bankOffset + position, true);
+                            observeContent(target, true);
+                        });
                     }
                     return null;
                 });
@@ -341,27 +357,32 @@ public final class LauncherFake {
         accent = clip.put("getAccent", 0.5);
         clip.on("transpose", a -> {
             transposes++;
-            if (applyClipOp) remap(k -> new int[] {k[0], k[1], k[2] + (Integer) a[0]});
+            int semitones = (Integer) a[0];
+            if (applyClipOp) afterDelay(clipOpDelayMs, () -> remap(k -> new int[] {k[0], k[1], k[2] + semitones}));
             return null;
         });
         clip.on("quantize", a -> {
             quantizes++;
-            if (applyClipOp && quantizeMoves) remap(k -> new int[] {k[0], k[1] % 2 == 0 ? k[1] : k[1] + 1, k[2]});
+            if (applyClipOp && quantizeMoves)
+                afterDelay(clipOpDelayMs, () -> remap(k -> new int[] {k[0], k[1] % 2 == 0 ? k[1] : k[1] + 1, k[2]}));
             return null;
         });
         clip.on("duplicateContent", a -> {
             duplicates++;
             if (applyClipOp) {
-                double length = slots[selected].length;
-                long from = Note.ticks(loopStart), to = Note.ticks(loopStart + length), shift = Note.ticks(length);
-                for (Map.Entry<String, TreeMap<Long, Stored>> row : rows.entrySet()) {
-                    if (!row.getKey().startsWith(selected + ":")) continue;
-                    Map<Long, Stored> copied = new TreeMap<>();
-                    for (Map.Entry<Long, Stored> e :
-                            row.getValue().subMap(from, to).entrySet()) copied.put(e.getKey() + shift, e.getValue());
-                    row.getValue().putAll(copied);
-                }
-                slots[selected].length = length * 2;
+                afterDelay(clipOpDelayMs, () -> {
+                    double length = slots[selected].length;
+                    long from = Note.ticks(loopStart), to = Note.ticks(loopStart + length), shift = Note.ticks(length);
+                    for (Map.Entry<String, TreeMap<Long, Stored>> row : rows.entrySet()) {
+                        if (!row.getKey().startsWith(selected + ":")) continue;
+                        Map<Long, Stored> copied = new TreeMap<>();
+                        for (Map.Entry<Long, Stored> e :
+                                row.getValue().subMap(from, to).entrySet())
+                            copied.put(e.getKey() + shift, e.getValue());
+                        row.getValue().putAll(copied);
+                    }
+                    slots[selected].length = length * 2;
+                });
             }
             return null;
         });
@@ -394,8 +415,12 @@ public final class LauncherFake {
         clip.on("clipLauncherSlot", a -> cursorSlot.proxy());
         clip.on("setName", a -> {
             nameWrites++;
-            if (applyName) slots[selected].name = (String) a[0];
-            onSetName.run();
+            int target = selected;
+            String next = (String) a[0];
+            afterDelay(nameDelayMs, () -> {
+                if (applyName) slots[target].name = next;
+                onSetName.run();
+            });
             return null;
         });
         clip.on("setStepSize", a -> {
@@ -477,8 +502,10 @@ public final class LauncherFake {
         project.on("createScene", a -> {
             sceneAppends++;
             if (applyScene) {
-                scenes++;
-                publishScenes();
+                afterDelay(sceneDelayMs, () -> {
+                    scenes++;
+                    publishScenes();
+                });
             }
             return null;
         });
@@ -571,15 +598,17 @@ public final class LauncherFake {
                 sceneDuplicates++;
                 if (applyDuplicate) {
                     int abs = bankOffset + position;
-                    for (int s = scenes; s > abs + 1; s--) {
-                        sceneNames[s] = sceneNames[s - 1];
-                        slots[s] = slots[s - 1];
-                    }
-                    sceneNames[abs + 1] = sceneNames[abs];
-                    slots[abs + 1] = slots[abs].copy();
-                    scenes++;
-                    relabel();
-                    publishScenes();
+                    afterDelay(sceneDelayMs, () -> {
+                        for (int s = scenes; s > abs + 1; s--) {
+                            sceneNames[s] = sceneNames[s - 1];
+                            slots[s] = slots[s - 1];
+                        }
+                        sceneNames[abs + 1] = sceneNames[abs];
+                        slots[abs + 1] = slots[abs].copy();
+                        scenes++;
+                        relabel();
+                        publishScenes();
+                    });
                 }
                 return null;
             });
@@ -587,22 +616,29 @@ public final class LauncherFake {
                 sceneDeletes++;
                 if (applyDelete) {
                     int abs = bankOffset + position;
-                    for (int s = abs; s < scenes - 1; s++) {
-                        sceneNames[s] = sceneNames[s + 1];
-                        slots[s] = slots[s + 1];
-                    }
-                    sceneNames[scenes - 1] = "";
-                    slots[scenes - 1] = new SlotData();
-                    scenes--;
-                    if (resetScrollOnDelete) bankOffset = 0;
-                    else if (clampScrollOnDelete && bankOffset > 0 && bankOffset + HostLimits.SCENES > scenes)
-                        bankOffset = Math.max(0, scenes - HostLimits.SCENES);
-                    relabel();
-                    publishScenes();
+                    afterDelay(sceneDelayMs, () -> {
+                        for (int s = abs; s < scenes - 1; s++) {
+                            sceneNames[s] = sceneNames[s + 1];
+                            slots[s] = slots[s + 1];
+                        }
+                        sceneNames[scenes - 1] = "";
+                        slots[scenes - 1] = new SlotData();
+                        scenes--;
+                        if (resetScrollOnDelete) bankOffset = 0;
+                        else if (clampScrollOnDelete && bankOffset > 0 && bankOffset + HostLimits.SCENES > scenes)
+                            bankOffset = Math.max(0, scenes - HostLimits.SCENES);
+                        relabel();
+                        publishScenes();
+                    });
                 }
                 return null;
             });
         }
+    }
+
+    private void afterDelay(long delayMs, Runnable work) {
+        if (delayMs > 0) tasks.schedule(work, delayMs);
+        else work.run();
     }
 
     /** The scene bank ignores scroll requests, as if the host never settled. */

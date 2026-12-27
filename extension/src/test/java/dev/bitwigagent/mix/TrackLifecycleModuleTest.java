@@ -1830,6 +1830,72 @@ public final class TrackLifecycleModuleTest {
     }
 
     @Test
+    void insertAtStartSurvivesTransientMidFlushSlotShift() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.create = factory -> {
+            // Flush 1: slot 0 rebinds to new track C before slot 1 rebinds to displaced A and slot 2 emits B.
+            f.tracks[0].child("channelId").emit(HostFixture.C);
+            f.tracks[0].child("trackType").emit("Audio");
+            f.tracks[0].child("position").emit(0);
+            f.tasks.schedule(
+                    () -> {
+                        f.tracks[1].child("channelId").emit(HostFixture.A);
+                        f.tracks[1].child("trackType").emit("Audio");
+                        f.tracks[1].child("position").emit(1);
+                        f.addTrack(2, HostFixture.B, "Audio");
+                        mix(f).flush();
+                    },
+                    60);
+        };
+        HostOperation op = f.submit(module, "tracks.insert", create("audio", 0), f.tasks.after(5000));
+        JsonObject result = settle(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(HostFixture.C, id(result));
+        assertEquals("Created", f.tracks[0].child("name").data);
+        assertEquals(1, f.tracks[0].child("name").writes);
+        assertEquals(0, f.tracks[1].child("name").writes);
+        assertEquals(0, f.tracks[2].child("name").writes);
+        assertEquals(1, f.application.actions);
+        assertTrue(f.services.holds.list().isEmpty(), "settled shift releases the insertion hold");
+    }
+
+    @Test
+    void duplicateSurvivesTransientMidFlushSlotShift() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.tracks[0].on("duplicate", args -> {
+            f.mutation();
+            f.tracks[0].actions++;
+            // Flush 1: slot 1 takes the copy C while itemCount is still 2, transiently omitting displaced B.
+            f.tracks[1].child("channelId").emit(HostFixture.C);
+            f.tracks[1].child("trackType").emit("Audio");
+            f.tracks[1].child("position").emit(1);
+            f.tasks.schedule(() -> f.addTrack(2, HostFixture.B, "Audio"), 80);
+            return null;
+        });
+        HostOperation op =
+                f.submit(module, "tracks.duplicate", HostFixture.targeting(HostFixture.A), f.tasks.after(5000));
+        JsonObject result = settle(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(HostFixture.C, id(result));
+        assertEquals(HostFixture.A, result.getAsJsonObject("source").get("id").getAsString());
+        assertTrue(f.services.holds.list().isEmpty(), "settled shift releases the duplicate hold");
+    }
+
+    @Test
+    void bankOffsetChangeDuringCreationReportsTargetChangeImmediately() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.create = factory -> f.bank.child("scrollPosition").emit(1);
+        HostOperation op = f.submit(module, "tracks.insert", create("audio", -1), f.tasks.after(5000));
+        settle(f, op);
+        assertUnknown("target_changed", op);
+        assertTrue(f.tasks.now() < 100 * MS, "bank scroll reports target_changed immediately without settling");
+        assertFalse(f.services.holds.list().isEmpty());
+    }
+
+    @Test
     void creationAndGroupingAreBusyWhileTheNewTrackIsBeingNamed() {
         HostFixture f = new HostFixture();
         TrackLifecycleModule module = lifecycle(f);

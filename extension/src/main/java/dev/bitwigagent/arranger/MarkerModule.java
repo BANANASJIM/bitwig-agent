@@ -211,7 +211,7 @@ public final class MarkerModule implements HostModule {
         transport.setPosition(beat);
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> stillStopped(op, playhead) && at(beat),
                 () -> {
                     transport.addCueMarkerAtPlaybackPosition();
@@ -272,7 +272,7 @@ public final class MarkerModule implements HostModule {
         };
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> {
                     Snapshot now = read();
                     return gained(now, before) != null
@@ -305,7 +305,7 @@ public final class MarkerModule implements HostModule {
             BooleanSupplier also) {
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> {
                     Snapshot now = read();
                     return now.complete && same(now.multiset(), expected) && also.getAsBoolean();

@@ -10,6 +10,7 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.host.ProjectState;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** The arranger clip and time selections on two simulated tracks; consumer tests, never native evidence. */
@@ -121,6 +122,110 @@ public final class ArrangerSelectionTest {
         assertEquals(array(), out.getAsJsonArray("clips"));
         assertTrue(out.get("time").isJsonNull());
         assertRpcError("unsupported_scope", start("arranger.selection.set", params("clips", array())));
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void setSucceedsWhenTracksWereRenamedAfterRefsWereRead() {
+        JsonObject staleClip = ref(A, 8, "Verse");
+        JsonObject staleTrack = HostFixture.track(B);
+        f.tracks[0].child("name").emit("Lead");
+        f.tracks[1].child("name").emit("Bass");
+
+        JsonObject out = call("arranger.selection.set", params("clips", array(staleClip)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(
+                "Lead",
+                out.getAsJsonArray("clips")
+                        .get(0)
+                        .getAsJsonObject()
+                        .getAsJsonObject("ref")
+                        .getAsJsonObject("track")
+                        .get("name")
+                        .getAsString());
+
+        JsonObject dup = call("arranger.selection.set", params("clips", array(staleClip, staleClip)));
+        assertEquals("applied", dup.get("outcome").getAsString(), dup.toString());
+
+        JsonObject time = call(
+                "arranger.selection.set", params("time", params("tracks", array(staleTrack), "start", 4, "end", 8)));
+        assertEquals("applied", time.get("outcome").getAsString(), time.toString());
+        assertEquals(
+                "Bass",
+                time.getAsJsonObject("time")
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("name")
+                        .getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void setMatchesFractionalStartsWithinArrangerEpsAndRejectsLargerDrift() {
+        double exact = 4.0 / 3.0;
+        double[] reportedStart = {exact};
+        double[] reportedTime = {exact, exact + 4.0};
+        ArrangerSelection epsSelection = f.services.arrangerSelection(new ArrangerSelection.Access() {
+            @Override
+            public void execute(Runnable work) {
+                work.run();
+            }
+
+            @Override
+            public ArrangerSelection.Selected selection(List<Object> proxies, List<String> ids, Runnable check) {
+                return lanes.selection(proxies, ids, check);
+            }
+
+            @Override
+            public ArrangerSelection.Selected select(
+                    List<Object> proxies,
+                    List<String> ids,
+                    JsonArray clipRefs,
+                    int[] timeTracks,
+                    double start,
+                    double end,
+                    Runnable check) {
+                check.run();
+                if (clipRefs != null) {
+                    JsonObject row = new JsonObject();
+                    row.addProperty("clipIndex", 0);
+                    row.addProperty("start", reportedStart[0]);
+                    row.addProperty("length", 4.0);
+                    row.addProperty("end", reportedStart[0] + 4.0);
+                    row.addProperty("name", "Triplet");
+                    row.addProperty("kind", "instrument");
+                    return new ArrangerSelection.Selected(List.of(0), List.of(row), List.of(), 0, 0, 0, 0);
+                }
+                return new ArrangerSelection.Selected(
+                        List.of(), List.of(), List.of(timeTracks[0]), reportedTime[0], reportedTime[1], 0, 0);
+            }
+        });
+
+        JsonObject rounded = ref(A, 1.333333, "Triplet");
+        HostOperation ok = f.submit(epsSelection, "arranger.selection.set", params("clips", array(rounded)));
+        f.drain();
+        assertEquals("applied", ok.result.join().get("outcome").getAsString());
+
+        reportedStart[0] = exact + ArrangerNotes.EPS * 10;
+        HostOperation drifted = f.submit(epsSelection, "arranger.selection.set", params("clips", array(rounded)));
+        f.drain();
+        assertUnknown("readback_mismatch", drifted);
+
+        HostOperation timeOk = f.submit(
+                epsSelection,
+                "arranger.selection.set",
+                params("time", params("tracks", array(HostFixture.track(B)), "start", 1.333333, "end", 5.333333)));
+        f.drain();
+        assertEquals("applied", timeOk.result.join().get("outcome").getAsString());
+
+        reportedTime[1] = exact + 4.0 + ArrangerNotes.EPS * 10;
+        HostOperation timeDrift = f.submit(
+                epsSelection,
+                "arranger.selection.set",
+                params("time", params("tracks", array(HostFixture.track(B)), "start", 1.333333, "end", 5.333333)));
+        f.drain();
+        assertUnknown("readback_mismatch", timeDrift);
         assertTrue(f.services.holds.list().isEmpty());
     }
 }

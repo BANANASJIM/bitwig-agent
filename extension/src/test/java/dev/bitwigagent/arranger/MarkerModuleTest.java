@@ -437,4 +437,73 @@ public final class MarkerModuleTest {
         assertRpcError("unsupported_scope", op);
         assertTrue(f.transport.actions == 0, "no write over an unseen marker list");
     }
+
+    @Test
+    void slowInsertSetAndDeleteAreObservedPastObserveWindowBeforeDeadline() {
+        HostFixture f = new HostFixture();
+        Bank bank = new Bank(f);
+        bank.add("Intro", 0);
+        f.transport.child("playPosition").data = 16.0;
+        f.transport.on("setPosition", args -> {
+            f.mutation();
+            f.transport.actions++;
+            f.tasks.schedule(() -> f.transport.child("playPosition").emit(args[0]), 400);
+            return null;
+        });
+        f.addMarker = () -> {
+            double playhead = ((Number) f.transport.child("playPosition").data).doubleValue();
+            f.tasks.schedule(
+                    () -> {
+                        bank.model.add(new Mk("Marker " + (++bank.created), playhead));
+                        bank.refresh();
+                    },
+                    500);
+        };
+        MarkerModule m = module(f);
+        HostOperation ins = f.submit(m, "markers.insert", json("{\"beat\":8,\"name\":\"Verse\"}"), f.tasks.after(5000));
+        JsonObject insOut = run(f, ins);
+        assertEquals("applied", insOut.get("outcome").getAsString(), insOut.toString());
+        assertEquals(List.of("Intro@0.0", "Verse@8.0"), bank.view());
+        assertEquals(16.0, f.transport.child("playPosition").data);
+        assertTrue(f.tasks.now() >= 1_300_000_000L, "insert observed across >750ms stages");
+        assertTrue(f.services.holds.list().isEmpty());
+
+        HostFixture slowSet = new HostFixture();
+        Bank setBank = new Bank(slowSet);
+        setBank.add("Verse", 8);
+        setBank.node.item(0).child("name").afterWrite = () -> {
+            String next = (String) setBank.node.item(0).child("name").data;
+            setBank.node.item(0).child("name").data = setBank.model.get(0).name;
+            slowSet.tasks.schedule(
+                    () -> {
+                        setBank.model.get(0).name = next;
+                        setBank.refresh();
+                    },
+                    1200);
+        };
+        HostOperation renamed = slowSet.submit(
+                module(slowSet), "markers.set", json(set(0, "Verse", 8, "Chorus")), slowSet.tasks.after(5000));
+        assertEquals("applied", run(slowSet, renamed).get("outcome").getAsString());
+        assertTrue(slowSet.tasks.now() >= 1_200_000_000L);
+        assertTrue(slowSet.services.holds.list().isEmpty());
+
+        HostFixture slowDel = new HostFixture();
+        Bank delBank = new Bank(slowDel);
+        delBank.add("Intro", 0);
+        delBank.node.item(0).on("deleteObject", args -> {
+            slowDel.mutation();
+            slowDel.tasks.schedule(
+                    () -> {
+                        delBank.model.remove(0);
+                        delBank.refresh();
+                    },
+                    1200);
+            return null;
+        });
+        HostOperation deleted = slowDel.submit(
+                module(slowDel), "markers.delete", json(target(0, "Intro", 0)), slowDel.tasks.after(5000));
+        assertEquals("applied", run(slowDel, deleted).get("outcome").getAsString());
+        assertTrue(slowDel.tasks.now() >= 1_200_000_000L);
+        assertTrue(slowDel.services.holds.list().isEmpty());
+    }
 }

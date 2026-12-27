@@ -183,7 +183,7 @@ public final class SceneModule implements HostModule {
         for (int i = 0; i < count; i++) project.createScene();
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> {
                     scheduler.check(op);
                     return window.sceneCount() == before + count;
@@ -319,7 +319,7 @@ public final class SceneModule implements HostModule {
         window.scene(position).duplicateObject();
         scheduler.poll(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> shown(at) && duplicated(offset, index, count, before, clips),
                 done -> {
                     JsonObject out = result(done);
@@ -380,7 +380,7 @@ public final class SceneModule implements HostModule {
         scheduler.check(op);
         op.markDispatched();
         window.scene(at.position()).deleteObject();
-        scheduler.poll(op, scheduler.observeUntil(op), () -> deleted(offset, index, count, before), done -> {
+        scheduler.poll(op, scheduler.deadlineUntil(op), () -> deleted(offset, index, count, before), done -> {
             JsonObject out = result(done);
             out.addProperty("sceneCountBefore", count);
             out.addProperty("deletedName", before.get(index - offset));

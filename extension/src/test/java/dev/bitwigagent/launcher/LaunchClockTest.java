@@ -4,8 +4,13 @@ import static dev.bitwigagent.RpcAssert.*;
 import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.bitwig.extension.controller.api.ControllerHost;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.HostFixture;
+import dev.bitwigagent.TestServices;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.host.ProjectState;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -259,7 +264,56 @@ public final class LaunchClockTest {
         assertEquals(4, LaunchClock.beatsPerBar("4/4"));
         assertEquals(3.5, LaunchClock.beatsPerBar("7/8"));
         assertEquals(4, LaunchClock.beatsPerBar("3+3+2/8"));
+        assertEquals(3, LaunchClock.beatsPerBar("3/4,16"));
+        assertEquals(4, LaunchClock.beatsPerBar("4/4,16"));
+        assertEquals(4, LaunchClock.beatsPerBar("3+3+2/8,16"));
         assertEquals(.25, LaunchClock.fraction("1/4"));
         assertEquals(8, LaunchClock.fraction("8"));
+        for (String bad :
+                new String[] {null, "", "3", "3,4", "4/0", "0/4", "-3/4", "3/four", "3/4,", "3/4,0", "3/4,16,8"})
+            assertRpcError("not_ready", () -> LaunchClock.beatsPerBar(bad));
+    }
+
+    @Test
+    void aScheduledLaunchHandlesBitwigTicksTimeSignatureSuffix() {
+        LauncherFake f = playing(0);
+        f.base.transport.child("timeSignature").emit("3/4,16");
+        f.tasks.schedule(
+                () -> {
+                    f.slots[0].playing = true;
+                    f.slots[0].queued = false;
+                },
+                3000);
+        JsonObject out = run(f, "clips.launch", at(params("target", f.clip(0)), 6))
+                .result
+                .join();
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(1, f.launches.size());
+        double sentAt = (Double) f.launches.get(0)[0];
+        assertTrue(sentAt >= 4.5 && sentAt < 4.6, "sent half a 3-beat bar before beat 6, was " + sentAt);
+        assertEquals("1", f.launches.get(0)[1]);
+    }
+
+    @Test
+    void loopEnabledBeforeLoopBoundsEmitIsNotReadyInsteadOfCrashing() {
+        for (String missing : List.of("arrangerLoopStart", "arrangerLoopDuration")) {
+            HostFixture h = HostFixture.withoutServices();
+            h.transport.child(missing).notifyInitial = false;
+            TestServices services = new TestServices(h.host.proxy(ControllerHost.class), h.tasks::now);
+            LaunchClock clock = services.launchClock();
+            h.tasks.advance(ProjectState.SETTLE_NANOS);
+            h.transport.child("isPlaying").emit(true);
+            h.transport.child("isArrangerLoopEnabled").emit(true);
+            int[] sent = {0};
+            HostOperation op = new HostOperation(h.tasks.after(10_000));
+            assertRpcError(
+                    "not_ready", () -> clock.hold(op, at(new JsonObject(), 8), () -> {}, q -> sent[0]++, w -> {}));
+            assertEquals(0, sent[0], "nothing sent while " + missing + " is unobserved");
+
+            // When the arranger loop is off, unobserved loop bounds do not block scheduling.
+            h.transport.child("isArrangerLoopEnabled").emit(false);
+            clock.hold(op, at(new JsonObject(), 8), () -> {}, q -> sent[0]++, w -> {});
+            assertFalse(h.tasks.isEmpty(), "scheduled wait when loop is disabled despite missing " + missing);
+        }
     }
 }

@@ -1150,4 +1150,68 @@ public final class ClipEditTest {
                         .getAsString());
         assertEquals("Chorus", out.getAsJsonObject("ref").get("name").getAsString());
     }
+
+    @Test
+    void slowCursorBindAndGridEditsSucceedPastObserveWindowWithoutHoldingSlot() {
+        LauncherFake transpose = riff();
+        transpose.selected = 5;
+        transpose.selectDelayMs = 560;
+        transpose.clipOpDelayMs = 500;
+        long tStart = transpose.tasks.now();
+        JsonObject tOut = transpose
+                .startAndDrain(
+                        new HostOperation(transpose.tasks.after(5000)),
+                        "clips.transpose",
+                        params("target", transpose.clip(0), "semitones", 2))
+                .result
+                .join();
+        assertEquals("applied", tOut.get("outcome").getAsString(), tOut.toString());
+        assertNotNull(transpose.at(0, 0, 0, 62));
+        assertTrue(transpose.tasks.now() - tStart >= 1_200_000_000L);
+        assertTrue(transpose.services.holds.list().isEmpty(), "transpose past 750ms leaves no hold");
+
+        LauncherFake quantize = riff();
+        quantize.selected = 5;
+        quantize.selectDelayMs = 600;
+        quantize.clipOpDelayMs = 500;
+        long qStart = quantize.tasks.now();
+        JsonObject qOut = quantize.startAndDrain(
+                        new HostOperation(quantize.tasks.after(5000)),
+                        "clips.quantize",
+                        params("target", quantize.clip(0), "amount", 1))
+                .result
+                .join();
+        assertEquals("applied", qOut.get("outcome").getAsString(), qOut.toString());
+        assertNotNull(quantize.at(0, 0, .5, 67));
+        assertTrue(quantize.tasks.now() - qStart >= 1_200_000_000L);
+        assertTrue(quantize.services.holds.list().isEmpty(), "quantize past 750ms leaves no hold");
+
+        LauncherFake dbl = riff();
+        dbl.selected = 5;
+        dbl.selectDelayMs = 600;
+        dbl.clipOpDelayMs = 500;
+        long dStart = dbl.tasks.now();
+        JsonObject dOut = dbl.startAndDrain(
+                        new HostOperation(dbl.tasks.after(5000)),
+                        "clips.transform",
+                        params("targets", clips(dbl, 0), "op", "doubleContent"))
+                .result
+                .join();
+        assertEquals("applied", dOut.get("outcome").getAsString(), dOut.toString());
+        assertEquals(8, dbl.slots[0].length);
+        assertTrue(dbl.tasks.now() - dStart >= 1_200_000_000L);
+        assertTrue(dbl.services.holds.list().isEmpty(), "doubleContent past 750ms leaves no hold");
+
+        // Binding + settle that consumes the request up to deadlineUntil refuses before dispatching or holding.
+        LauncherFake tight = riff();
+        tight.selected = 5;
+        tight.selectDelayMs = 800;
+        HostOperation expired = tight.startAndDrain(
+                new HostOperation(tight.tasks.after(1000)),
+                "clips.transpose",
+                params("target", tight.clip(0), "semitones", 2));
+        assertRpcError("deadline", expired);
+        assertEquals(0, tight.transposes, "no blind dispatch when observation budget is already exhausted");
+        assertTrue(tight.services.holds.list().isEmpty());
+    }
 }

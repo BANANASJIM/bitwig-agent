@@ -526,7 +526,7 @@ public final class ClipModule implements HostModule {
             state.beginMutation(target, "clips.insert");
             int length = p.getAsJsonObject("loop").get("length").getAsInt();
             target.slot.api.createEmptyClip(length);
-            long end = state.until(op);
+            long end = scheduler.deadlineUntil(op);
             state.awaitGuarded(
                     op,
                     () -> state.guard(op, target),
@@ -573,7 +573,7 @@ public final class ClipModule implements HostModule {
             int length,
             List<Note> requested,
             NativeNotes.Observed created) {
-        long end = state.until(op);
+        long end = scheduler.deadlineUntil(op);
         Consumer<HostOperation> readNotes =
                 child -> child.result.complete(notes.insertedNative(target, requested, created));
         state.awaitGuarded(
@@ -863,7 +863,7 @@ public final class ClipModule implements HostModule {
             state.awaitGuarded(
                     op,
                     () -> state.guard(op, target),
-                    state.until(op),
+                    scheduler.deadlineUntil(op),
                     () -> target.slot.contentVersion > before
                             && !target.slot.observedContent
                             && !api.hasContent().get(),
@@ -959,13 +959,24 @@ public final class ClipModule implements HostModule {
             state.finishMutation();
             op.result.complete(out);
         };
-        // Bitwig may rename the copy: wait for the equal name, but a verified content transition alone is still
-        // observed.
+        // Bitwig may rename the copy: wait up to the deadline for the content transition, then up to one observe
+        // window for the equal name before accepting a renamed copy.
+        long deadline = scheduler.deadlineUntil(op);
+        boolean[] seen = {false};
+        long[] nameUntil = {0L};
         state.awaitGuarded(
                 op,
                 () -> state.guard(op, source),
-                state.until(op),
-                () -> present.getAsBoolean() && to.slot.api.name().get().equals(name),
+                deadline,
+                () -> {
+                    if (!present.getAsBoolean()) return false;
+                    if (to.slot.api.name().get().equals(name)) return true;
+                    if (!seen[0]) {
+                        seen[0] = true;
+                        nameUntil[0] = Scheduler.earlier(deadline, scheduler.now() + Scheduler.OBSERVE_WINDOW_NANOS);
+                    }
+                    return scheduler.expired(nameUntil[0]);
+                },
                 ok,
                 () -> {
                     if (present.getAsBoolean()) ok.run();
@@ -1411,20 +1422,19 @@ public final class ClipModule implements HostModule {
                 done.accept(single("loop", Results.unknownField(requested, observed.get(), Reason.READBACK_MISMATCH)));
         op.markDispatched();
         state.clip.getLoopLength().set(length);
-        long end = state.until(op);
         // Playback stop follows the loop end once the loop change is observed; setting both blindly can be clamped by
         // the host.
         state.awaitGuarded(
                 op,
                 () -> state.cursorGuard(op, target),
-                end,
+                state.until(op),
                 () -> state.clip.getLoopLength().get() == length,
                 () -> {
                     state.clip.getPlayStop().set(start + length);
                     state.awaitGuarded(
                             op,
                             () -> state.cursorGuard(op, target),
-                            end,
+                            state.until(op),
                             matches,
                             () -> done.accept(single(
                                     "loop",
@@ -1453,8 +1463,8 @@ public final class ClipModule implements HostModule {
                     target,
                     false,
                     () -> NoteGrid.loopWindow(state.clip),
-                    state.until(op),
-                    (o, t, end, w) -> gridEdit(o, t, kind, p, end, w, o.result::complete));
+                    scheduler.deadlineUntil(op),
+                    (o, t, end, w) -> gridEdit(o, t, kind, p, scheduler.deadlineUntil(o), w, o.result::complete));
         });
     }
 
@@ -1580,8 +1590,9 @@ public final class ClipModule implements HostModule {
                     target,
                     false,
                     () -> NoteGrid.loopWindow(state.clip),
-                    state.until(child),
-                    (o, t, end, w) -> gridEdit(o, t, "transform", null, end, w, o.result::complete));
+                    scheduler.deadlineUntil(child),
+                    (o, t, end, w) ->
+                            gridEdit(o, t, "transform", null, scheduler.deadlineUntil(o), w, o.result::complete));
         } catch (RuntimeException failure) {
             child.fail(failure);
         }
@@ -1670,6 +1681,10 @@ public final class ClipModule implements HostModule {
                         || beforePitches.get(beforePitches.size() - 1) + semitones > 127))
             throw Errors.invalid("transpose would move a note outside MIDI 0..127 (observed pitch range "
                     + beforePitches.get(0) + ".." + beforePitches.get(beforePitches.size() - 1) + ")");
+        if (scheduler.expired(end))
+            throw Errors.notApplied(
+                    Reason.DEADLINE,
+                    "Too little time left before deadline to verify " + kind + "; nothing was changed.");
         op.markDispatched();
         state.beginMutation(target, "clips." + kind);
         JsonObject summary = new JsonObject();
