@@ -16,6 +16,7 @@ class Hierarchy:
                 self.children[parent].append(name)
         self.supers = cache(self._supers)
         self.subs = cache(self._subs)
+        self.field_order = cache(self._field_order)
 
     @staticmethod
     def parents(c: ClassFile) -> list[str]:
@@ -62,9 +63,29 @@ class Hierarchy:
                     return n, m
         return None, None
 
+    def _field_order(self, name: str) -> list[str]:
+        """JVMS §5.4.3.2 / Class.getField search order: class, direct superinterfaces recursively, then superclass."""
+        out: list[str] = []
+
+        def visit(n: str) -> None:
+            if n not in self.jar or n in out:
+                return
+            out.append(n)
+            c = self.jar[n]
+            for iface in c.interfaces:
+                visit(iface)
+            if c.super:
+                visit(c.super)
+
+        visit(name)
+        return out
+
     def declaring(self, owner: str, name: str, desc: str, field: bool) -> str | None:
         """The class declaring the member a bytecode reference on `owner` resolves to."""
-        for n in self.chain(owner) + [s for s in self.supers(owner) if s in self.jar]:
+        order = (
+            self.field_order(owner) if field else self.chain(owner) + [s for s in self.supers(owner) if s in self.jar]
+        )
+        for n in order:
             if any(m.name == name and m.desc == desc for m in self.members(n, field)):
                 return n
         return None

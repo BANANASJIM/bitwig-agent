@@ -39,7 +39,7 @@ class Mapper:
             if s.desc:
                 decl = self.members.old.declaring(s.owner, s.name, s.desc, field=True)
                 return decl, ("f", s.name, s.desc) if decl else None
-            for n in self.members.old.chain(s.owner) + [c for c in self.members.old.supers(s.owner) if c in old]:
+            for n in self.members.old.field_order(s.owner):
                 desc = next((f.desc for f in old[n].fields if f.name == s.name), None)
                 if desc is not None:
                     return n, ("f", s.name, desc)
@@ -126,6 +126,19 @@ class Mapper:
             return rec
         return self.mapped(s, decl, ka, kb, rec)
 
+    def resolution_error(self, s: Symbol, bd: str, kb: Key) -> str | None:
+        if s.kind not in ("METHOD", "OVERRIDE", "CONST"):
+            return None
+        if s.owner not in self.cm.forward:
+            return f"owner {java(s.owner)} unmapped"
+        new_owner = self.cm.forward[s.owner]
+        hit = (
+            self.members.new.declaring(new_owner, kb[1], kb[2], field=True)
+            if s.kind == "CONST"
+            else self.members.new.public_method(new_owner, kb[1], kb[2])[0]
+        )
+        return None if hit == bd else f"RESOLUTION via {java(new_owner)} hits {hit}"
+
     def mapped(self, s: Symbol, decl: str, ka: Key, kb: Key, rec: Record) -> Record:
         bd = self.cm.forward[decl]
         ma, mb = keyed(self.cm.old[decl], ka[0])[ka], keyed(self.cm.new[bd], kb[0])[kb]
@@ -142,15 +155,9 @@ class Mapper:
         flags_ok = (ma.access & COMPARED_FLAGS) == (mb.access & COMPARED_FLAGS)
         if not flags_ok:
             how += f"; ACCESS FLAGS {ma.access:#x}->{mb.access:#x}"
-        if s.kind in ("METHOD", "OVERRIDE", "CONST"):
-            hit = (
-                self.members.new.declaring(new_owner, kb[1], kb[2], field=True)
-                if s.kind == "CONST"
-                else self.members.new.public_method(new_owner, kb[1], kb[2])[0]
-            )
-            if hit != bd:
-                how += f"; RESOLUTION via {java(new_owner)} hits {hit}"
-                flags_ok = False
+        if error := self.resolution_error(s, bd, kb):
+            how += f"; {error}"
+            flags_ok = False
         class_status, class_evidence = self.class_state(decl)
         sound = rec.get("body", "no-body") in SOUND_BODIES and "masked" not in rec.get("body_note", "")
         if how.startswith(("property-number", "unique-descriptor")) and flags_ok and class_status == "exact" and sound:

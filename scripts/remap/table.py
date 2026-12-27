@@ -62,7 +62,8 @@ def symbol(table: Table, key: str, hierarchy: Hierarchy) -> Symbol | None:
     if owner not in hierarchy.jar:
         return None
     if not desc.startswith("("):
-        found = hierarchy.declaring(owner, name, desc, field=True)
+        # NativeHost.exactConstant requires field.getDeclaringClass() == owner.
+        found = any(f.name == name and f.desc == desc for f in hierarchy.jar[owner].fields)
         return Symbol("CONST", owner, name, desc, "table") if found else None
     declared, method = hierarchy.public_method(owner, name, desc)
     if method is not None and method.desc == desc:

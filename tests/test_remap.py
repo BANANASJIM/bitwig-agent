@@ -1215,7 +1215,7 @@ def test_override_families_respects_static_private_package_and_interface_rules(t
     assert (paired == ("m", "xA", "()V")) is expected
 
 
-def test_const_resolution_handles_inherited_and_same_name_different_descriptor_fields(tmp_path):
+def test_const_table_requires_owner_declaration_and_matches_descriptor(tmp_path):
     old_specs = [
         Spec("com/acme/Base", fields=[(0x19, "aA", "I")]),
         Spec("com/acme/Iface", access=0x601, fields=[(0x19, "iI", "J")]),
@@ -1230,49 +1230,125 @@ def test_const_resolution_handles_inherited_and_same_name_different_descriptor_f
     ]
     old_path = write_jar(tmp_path / "old.jar", old_specs)
     new_path = write_jar(tmp_path / "new.jar", new_specs)
-    names: table.Table = {
-        "classes": {"child": "com.acme.Child", "clash": "com.acme.Clash"},
+    old_jar, new_jar = classfile.read_jar(old_path), classfile.read_jar(new_path)
+
+    # Table field lookups match NativeHost.exactConstant: field must be declared on owner itself.
+    inherited_table: table.Table = {
+        "classes": {"child": "com.acme.Child"},
         "members": {
             "child.fromBase": {"owner": "child", "name": "aA", "desc": "I"},
             "child.fromIface": {"owner": "child", "name": "iI", "desc": "J"},
+        },
+    }
+    assert table.resolve_errors(inherited_table, old_jar) == [
+        "member child.fromBase: aAI does not resolve on its owner",
+        "member child.fromIface: iIJ does not resolve on its owner",
+    ]
+
+    # Same-name fields with distinct descriptors on the owner resolve and map independently.
+    clash_table: table.Table = {
+        "classes": {"clash": "com.acme.Clash"},
+        "members": {
             "clash.int": {"owner": "clash", "name": "aA", "desc": "I"},
             "clash.str": {"owner": "clash", "name": "aA", "desc": "Ljava/lang/String;"},
         },
     }
-    old_jar, new_jar = classfile.read_jar(old_path), classfile.read_jar(new_path)
-    assert table.resolve_errors(names, old_jar) == []
-    res = run_table(old_path, new_path, names, use_order=False)
+    assert table.resolve_errors(clash_table, old_jar) == []
+    res = run_table(old_path, new_path, clash_table, use_order=False)
     assert res["errors"] == []
     assert res["table"]["members"] == {
-        "child.fromBase": {"owner": "child", "name": "xX", "desc": "I"},
-        "child.fromIface": {"owner": "child", "name": "yY", "desc": "J"},
         "clash.int": {"owner": "clash", "name": "nI", "desc": "I"},
         "clash.str": {"owner": "clash", "name": "nS", "desc": "Ljava/lang/String;"},
     }
-    assert res["symbols"]["com.acme.Child.aA:I"]["old_decl"] == "com.acme.Base"
-    assert res["symbols"]["com.acme.Child.iI:J"]["old_decl"] == "com.acme.Iface"
     assert table.resolve_errors(res["table"], new_jar) == []
 
-    # Direct Mapper.resolve edge cases: nonexistent descriptor, empty-descriptor fallback (inherited & missing).
+
+def test_const_resolution_uses_jvms_field_order_and_fails_closed_on_unmapped_or_changed_owner(tmp_path):
+    old_specs = [
+        Spec("com/acme/GrandBase", fields=[(0x19, "gG", "J"), (0x19, "bI", "Z")]),
+        Spec("com/acme/BaseIface", access=0x601, fields=[(0x19, "bI", "Z")]),
+        Spec(
+            "com/acme/Base",
+            super="com/acme/GrandBase",
+            interfaces=["com/acme/BaseIface"],
+            fields=[(0x19, "aA", "I"), (0x19, "sS", "D")],
+        ),
+        Spec("com/acme/SuperIface", access=0x601, fields=[(0x19, "sS", "D")]),
+        Spec("com/acme/Iface", access=0x601, interfaces=["com/acme/SuperIface"], fields=[(0x19, "aA", "I")]),
+        Spec("com/acme/Child", super="com/acme/Base", interfaces=["com/acme/Iface"]),
+        Spec("com/acme/GoneSub", super="com/acme/Base"),
+    ]
+    new_specs = [
+        Spec("com/acme/GrandBase", fields=[(0x19, "nG", "J"), (0x19, "nB", "Z")]),
+        Spec("com/acme/BaseIface", access=0x601, fields=[(0x19, "nBI", "Z")]),
+        Spec(
+            "com/acme/Base",
+            super="com/acme/GrandBase",
+            interfaces=["com/acme/BaseIface"],
+            fields=[(0x19, "xA", "I"), (0x19, "xS", "D")],
+        ),
+        Spec("com/acme/SuperIface", access=0x601, fields=[(0x19, "yS", "D")]),
+        Spec("com/acme/Iface", access=0x601, interfaces=["com/acme/SuperIface"], fields=[(0x19, "yA", "I")]),
+        Spec("com/acme/Child", super="com/acme/Base", interfaces=["com/acme/Iface"]),
+    ]
+    old_jar = classfile.read_jar(write_jar(tmp_path / "old.jar", old_specs))
+    new_jar = classfile.read_jar(write_jar(tmp_path / "new.jar", new_specs))
     cm = classmap.build(old_jar, new_jar)
     mapper = Mapper(cm, Members(cm, use_order=False))
-    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Clash", "aA", "D", "table")) == (None, None)
-    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "aA", "", "harness")) == (
-        "com/acme/Base",
+
+    # JVMS §5.4.3.2 / Class.getField order: owner -> direct superinterfaces recursively -> superclass.
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "aA", "I", "harness")) == (
+        "com/acme/Iface",
         ("f", "aA", "I"),
     )
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "sS", "D", "harness")) == (
+        "com/acme/SuperIface",
+        ("f", "sS", "D"),
+    )
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "bI", "Z", "harness")) == (
+        "com/acme/BaseIface",
+        ("f", "bI", "Z"),
+    )
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "gG", "J", "harness")) == (
+        "com/acme/GrandBase",
+        ("f", "gG", "J"),
+    )
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "aA", "", "harness")) == (
+        "com/acme/Iface",
+        ("f", "aA", "I"),
+    )
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "aA", "D", "harness")) == (None, None)
     assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "missing", "", "harness")) == (None, None)
 
-    # Inherited CONST fails closed as uncertain if new_owner no longer resolves to the declaring class.
-    broken_new = write_jar(
-        tmp_path / "broken_new.jar",
-        [Spec("com/acme/Base", fields=[(0x19, "xX", "I")]), Spec("com/acme/Child")],
+    mapped = mapper.map_all(
+        [
+            inventory.Symbol("CONST", "com/acme/Child", "aA", "I", "harness"),
+            inventory.Symbol("CONST", "com/acme/GoneSub", "aA", "I", "harness"),
+        ]
     )
-    broken_table: table.Table = {
-        "classes": {"child": "com.acme.Child"},
-        "members": {"child.fromBase": {"owner": "child", "name": "aA", "desc": "I"}},
-    }
-    broken = run_table(old_path, broken_new, broken_table, use_order=False)
-    assert broken["symbols"]["com.acme.Child.aA:I"]["status"] == "uncertain"
-    assert "RESOLUTION via com.acme.Child hits None" in broken["symbols"]["com.acme.Child.aA:I"]["evidence"]
-    assert broken["errors"]
+    assert mapped["com.acme.Child.aA:I"]["old_decl"] == "com.acme.Iface"
+    assert mapped["com.acme.Child.aA:I"]["new"] == "com.acme.Iface.yA:I"
+    assert mapped["com.acme.Child.aA:I"]["status"] == "exact"
+
+    # Unmapped lookup owner fails closed rather than substituting the declaring superclass.
+    assert mapped["com.acme.GoneSub.aA:I"]["status"] == "uncertain"
+    assert "owner com.acme.GoneSub unmapped" in mapped["com.acme.GoneSub.aA:I"]["evidence"]
+
+    # New-jar resolution also uses JVMS §5.4.3.2 order: a new interface field shadowing a superclass field fails closed.
+    shadowed_new = classfile.read_jar(
+        write_jar(
+            tmp_path / "shadowed_new.jar",
+            [
+                Spec("com/acme/GrandBase", fields=[(0x19, "nG", "J")]),
+                Spec("com/acme/Base", super="com/acme/GrandBase"),
+                Spec("com/acme/Iface", access=0x601, fields=[(0x19, "nG", "J")]),
+                Spec("com/acme/Child", super="com/acme/Base", interfaces=["com/acme/Iface"]),
+            ],
+        )
+    )
+    cm_shadow = classmap.build(old_jar, shadowed_new)
+    shadow_map = Mapper(cm_shadow, Members(cm_shadow, use_order=False)).map_all(
+        [inventory.Symbol("CONST", "com/acme/Child", "gG", "J", "harness")]
+    )
+    assert shadow_map["com.acme.Child.gG:J"]["status"] == "uncertain"
+    assert "RESOLUTION via com.acme.Child hits com/acme/Iface" in shadow_map["com.acme.Child.gG:J"]["evidence"]
