@@ -53,13 +53,20 @@ def track_notes(song: Song, track: Track, window: tuple[int, int] | None) -> dic
     return by_bar
 
 
+def gap_matches_track(gap: dict[str, Any], track: Track) -> bool:
+    clip_track_id = ((gap.get("clip") or {}).get("track") or {}).get("id")
+    if clip_track_id is not None:
+        return bool(clip_track_id == track.id)
+    return bool(gap.get("track") == track.name)
+
+
 def unreadable(
     track: Track, gaps: list[dict[str, Any]], song: Song, window: tuple[int, int] | None
 ) -> list[dict[str, Any]]:
     out = []
     for gap in gaps:
         first, last = math.floor(song.bar_of(gap["startBeat"]) + 1e-9), math.floor(song.bar_of(gap["endBeat"]) - 1e-9)
-        if gap["track"] == track.name and (window is None or (first <= window[1] and last >= window[0])):
+        if gap_matches_track(gap, track) and (window is None or (first <= window[1] and last >= window[0])):
             out.append({k: gap[k] for k in ("clip", "startBeat", "endBeat", "reason")})
     return out
 

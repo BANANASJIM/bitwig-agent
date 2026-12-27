@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 
 from bitwig_agent.client import HostClient
 from bitwig_agent.errors import bridge_error, unknown_result
+from bitwig_agent.grid.layout import overlaps
 from bitwig_agent.grid.read import GridCall, device_target, host_call, read_graph, read_params
 from bitwig_agent.protocol.base import Verification
 
@@ -145,10 +146,11 @@ CATEGORIES: dict[str, tuple[str, frozenset[str], tuple[str, ...]]] = {
 _BY_TYPE = {t: k for k, (_, names, _kw) in CATEGORIES.items() for t in names}
 
 
-def category(type_name: str) -> str:
-    if type_name in _BY_TYPE:
-        return _BY_TYPE[type_name]
-    low = type_name.casefold()
+def category(type_name: str | None) -> str:
+    name = type_name or ""
+    if name in _BY_TYPE:
+        return _BY_TYPE[name]
+    low = name.casefold()
     for key, (_, _names, words) in CATEGORIES.items():
         if any(w in low for w in words):
             return key
@@ -177,25 +179,46 @@ async def _comment_texts(call: GridCall, ids: list[str]) -> dict[str, str]:
 
 
 # ---- analysis --------------------------------------------------------------------------------------------
+def _type_name(row: dict[str, Any]) -> str:
+    return str(row.get("typeName") or row.get("typeId") or "")
+
+
+def _size(row: dict[str, Any]) -> tuple[int, int]:
+    w, h = row.get("width"), row.get("height")
+    return (w if type(w) is int and w > 0 else 1), (h if type(h) is int and h > 0 else 1)
+
+
 def _box(rows: list[dict[str, Any]]) -> dict[str, int]:
     x0, y0 = min(r["x"] for r in rows), min(r["y"] for r in rows)
-    x1, y1 = max(r["x"] + r["width"] for r in rows), max(r["y"] + r["height"] for r in rows)
+    x1 = max(r["x"] + _size(r)[0] for r in rows)
+    y1 = max(r["y"] + _size(r)[1] for r in rows)
     return {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
 
 
 def _label(row: dict[str, Any]) -> str:
-    return (row.get("customName") or "").strip() or row["typeName"]
+    return (row.get("customName") or "").strip() or _type_name(row)
 
 
 def _ref(row: dict[str, Any]) -> dict[str, Any]:
+    w, h = _size(row)
     return {
         "name": _label(row),
-        "type": row["typeName"],
+        "type": _type_name(row),
         "x": row["x"],
         "y": row["y"],
-        "width": row["width"],
-        "height": row["height"],
+        "width": w,
+        "height": h,
     }
+
+
+def _overlaps_and_density(
+    rows: list[dict[str, Any]], box: dict[str, int]
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], float]:
+    rects = [(r, (r["x"], r["y"], *_size(r))) for r in rows]
+    pairs = [(a, b) for i, (a, ra) in enumerate(rects) for b, rb in rects[i + 1 :] if overlaps(ra, rb)]
+    occupied = {(cx, cy) for _, (rx, ry, rw, rh) in rects for cx in range(rx, rx + rw) for cy in range(ry, ry + rh)}
+    area = box["width"] * box["height"]
+    return pairs, round(len(occupied) / area, 3) if area else 0.0
 
 
 def summarize(rows: list[dict[str, Any]], cables: list[dict[str, Any]], namespace: str | None = None) -> dict[str, Any]:
@@ -212,20 +235,13 @@ def summarize(rows: list[dict[str, Any]], cables: list[dict[str, Any]], namespac
             "sections": [],
             "density": 0.0,
         }
-    owner: dict[tuple[int, int], dict[str, Any]] = {}
-    pairs: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
-    for r in rows:
-        for cx in range(r["x"], r["x"] + r["width"]):
-            for cy in range(r["y"], r["y"] + r["height"]):
-                other = owner.setdefault((cx, cy), r)
-                if other is not r:
-                    pairs.setdefault((other["instanceId"], r["instanceId"]), (other, r))
     box = _box(rows)
+    pairs, density = _overlaps_and_density(rows, box)
     linked = {c["sourceModuleId"] for c in cables} | {c["targetModuleId"] for c in cables}
-    loose = [r for r in rows if r["instanceId"] not in linked and category(r["typeName"]) != "text"]
+    loose = [r for r in rows if r["instanceId"] not in linked and category(_type_name(r)) != "text"]
     cats: dict[str, int] = {}
     for r in rows:
-        key = category(r["typeName"])
+        key = category(_type_name(r))
         cats[key] = cats.get(key, 0) + 1
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
@@ -239,11 +255,11 @@ def summarize(rows: list[dict[str, Any]], cables: list[dict[str, Any]], namespac
         "boundingBox": box,
         "categories": dict(sorted(cats.items(), key=lambda kv: -kv[1])),
         "overlapCount": len(pairs),
-        "overlaps": [[_ref(a), _ref(b)] for a, b in list(pairs.values())[:LIST_CAP]],
+        "overlaps": [[_ref(a), _ref(b)] for a, b in pairs[:LIST_CAP]],
         "unconnectedCount": len(loose),
         "unconnected": [_ref(r) for r in loose[:LIST_CAP]],
         "sections": sections,
-        "density": round(len(owner) / (box["width"] * box["height"]), 3),
+        "density": density,
     }
     if namespace is not None:
         out["namespace"] = {
@@ -270,7 +286,8 @@ def _wrap(text: str, px: float, size: float, lines: int = 12) -> list[str]:
 def _port_y(row: dict[str, Any], ports: list[dict[str, Any]], key: str) -> float:
     keys = [p["key"] for p in ports]
     i = keys.index(key) if key in keys else 0
-    y: float = row["y"] + row["height"] * (i + 0.5) / max(1, len(keys))
+    _, h = _size(row)
+    y: float = row["y"] + h * (i + 0.5) / max(1, len(keys))
     return y
 
 
@@ -301,34 +318,37 @@ def draw(rows: list[dict[str, Any]], cables: list[dict[str, Any]], texts: dict[s
             a, b = by_id.get(c["sourceModuleId"]), by_id.get(c["targetModuleId"])
             if not a or not b:
                 continue
+            aw, _ = _size(a)
             ax, ay = (
-                (a["x"] + a["width"] - x0) * CELL,
+                (a["x"] + aw - x0) * CELL,
                 (_port_y(a, a.get("outputs", []), c["sourcePortKey"]) - y0) * CELL,
             )
             bx, by = (b["x"] - x0) * CELL, (_port_y(b, b.get("inputs", []), c["targetPortKey"]) - y0) * CELL
             dx = max(24, min(120, abs(bx - ax) / 2))
             op = 0.55 if inside(a) or inside(b) else 0.15
-            color = CATEGORIES[category(a["typeName"])][0]
+            color = CATEGORIES[category(_type_name(a))][0]
             o.append(
                 f'<path d="M{ax:.0f},{ay:.0f} C{ax + dx:.0f},{ay:.0f} {bx - dx:.0f},{by:.0f} {bx:.0f},{by:.0f}" stroke="{color}" stroke-opacity="{op}"/>'
             )
         o.append("</g>")
     for r in rows:
-        kind = category(r["typeName"])
+        tname = _type_name(r)
+        kind = category(tname)
         color = CATEGORIES[kind][0]
+        rw, rh = _size(r)
         x, y = (r["x"] - x0) * CELL, (r["y"] - y0) * CELL
-        w, h = r["width"] * CELL - 3, r["height"] * CELL - 3
+        w, h = rw * CELL - 3, rh * CELL - 3
         title = _label(r)
         dim = ' opacity="0.3"' if not inside(r) else ""
         o.append(f"<g{dim}>")
-        if r["typeName"] == "Label":
+        if tname == "Label":
             o.append(
                 f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" fill="{color}" fill-opacity="0.12" stroke="{color}" stroke-opacity="0.5"/>'
             )
             o.append(
                 f'<text x="{x + 4}" y="{y + 15}" font-size="13" font-weight="bold" fill="#eee">{html.escape(_fit(title, w, 13))}</text>'
             )
-        elif r["typeName"] == "Comment":
+        elif tname == "Comment":
             body = _wrap(texts.get(r["instanceId"], ""), w, 9)
             h2 = max(h, 15 + 11 * len(body))
             o.append(
@@ -350,7 +370,7 @@ def draw(rows: list[dict[str, Any]], cables: list[dict[str, Any]], texts: dict[s
             )
             if (r.get("customName") or "").strip():
                 o.append(
-                    f'<text x="{x + 3}" y="{y + 23}" font-size="7" fill="#222">{html.escape(_fit(r["typeName"], w, 7))}</text>'
+                    f'<text x="{x + 3}" y="{y + 23}" font-size="7" fill="#222">{html.escape(_fit(tname, w, 7))}</text>'
                 )
         o.append("</g>")
     lx = 10
@@ -415,7 +435,7 @@ async def render(client: HostClient, args: dict[str, Any], timeout_ms: int = 500
             f"Layout spans {box['width']}x{box['height']} cells (limit {MAX_SPAN}); too sparse to draw",
             boundingBox=box,
         )
-    ids = [r["instanceId"] for r in rows if r["typeName"] == "Comment"]
+    ids = [r["instanceId"] for r in rows if _type_name(r) == "Comment"]
     texts = await _comment_texts(call, ids)
     namespace = args.get("namespace")
     svg = draw(rows, cables, texts, View(namespace, args.get("showConnections", True), args.get("scale", 1.0)))

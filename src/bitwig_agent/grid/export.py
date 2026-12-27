@@ -85,9 +85,10 @@ def build(
     for r in sorted(
         (r for r in rows if r["instanceId"] in inside), key=lambda r: (r["y"], r["x"], names[r["instanceId"]])
     ):
+        type_field = {"type": r["typeName"]} if r.get("typeName") else {"typeId": r["typeId"]}
         m: dict[str, Any] = {
             "name": names[r["instanceId"]],
-            "type": r.get("typeName") or r["typeId"],
+            **type_field,
             "x": r["x"],
             "y": r["y"],
         }

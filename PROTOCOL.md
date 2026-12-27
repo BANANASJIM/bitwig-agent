@@ -3913,7 +3913,7 @@ Run several writes in order as one call: calls=[{method, params}]. Every call is
 |---|---|---|---|---|---|
 | `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
 | `parameter` | [IntentParameter](#intentparameter) | yes |  |  |  |
-| `bars` | string | yes |  | pattern `^-?\d{1,5}(-\d{1,5})?$` |  |
+| `bars` | string | yes |  | pattern `^-?\d{1,5}(--?\d{1,5})?$` |  |
 | `direction` | rise\|fall\|flat \| null |  |  |  | The lane's value at the end of the bars against its value at their start, within tolerance.parameter. |
 | `range` | number[] \| null |  |  | items ≥ 2, items ≤ 2 | Normalized [low, high]: the lane's lowest and highest value there. |
 
@@ -4003,7 +4003,7 @@ Run several writes in order as one call: calls=[{method, params}]. Every call is
 |---|---|---|---|---|---|
 | `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
 | `name` | string | yes |  | length ≥ 1, length ≤ 256 | The cue marker name. |
-| `bars` | string | yes |  | pattern `^-?\d{1,5}(-\d{1,5})?$` | Song bars the section covers, "5-8" or "5". |
+| `bars` | string | yes |  | pattern `^-?\d{1,5}(--?\d{1,5})?$` | Song bars the section covers, "5-8" or "5". |
 
 #### `IntentSend`
 

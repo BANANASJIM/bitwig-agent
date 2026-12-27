@@ -215,3 +215,54 @@ def test_failing_converter_is_a_job_failure(tmp_path, monkeypatch):
     with pytest.raises(BridgeError) as err:
         run(host, tmp_path, "a.png", fileType="png")
     assert err.value.error["reason"] == "job_failed"
+
+
+def test_three_way_overlap_reports_all_pairwise_intersections():
+    mods = [
+        mod("A", "Label", 0, 0, 4, 4),
+        mod("B", "Clock", 1, 1, 2, 2),
+        mod("C", "AD", 1, 1, 2, 2),
+    ]
+    summary = grid_render.summarize(mods, [])
+    assert summary["overlapCount"] == 3
+    got = {tuple(sorted((a["name"], b["name"]))) for a, b in summary["overlaps"]}
+    assert got == {("A", "B"), ("A", "C"), ("B", "C")}
+
+
+def test_null_type_name_and_dimensions_render_without_crashing(tmp_path):
+    mods = [
+        {
+            "instanceId": "m1",
+            "customName": None,
+            "name": None,
+            "typeId": "11111111-1111-1111-1111-111111111111",
+            "typeName": None,
+            "x": 0,
+            "y": 0,
+            "width": None,
+            "height": None,
+            "inputs": [{"key": "IN", "name": "IN", "connected": False}],
+            "outputs": [{"key": "OUT", "name": "OUT"}],
+            "parameters": [],
+        },
+        {
+            "instanceId": "m2",
+            "customName": "Named",
+            "name": "Named",
+            "typeId": None,
+            "typeName": None,
+            "x": 2,
+            "y": 0,
+            "width": None,
+            "height": None,
+            "inputs": [{"key": "IN", "name": "IN", "connected": True}],
+            "outputs": [],
+            "parameters": [],
+        },
+    ]
+    result = run(LayoutGrid(mods, [cable("m1", "m2")]), tmp_path)
+    assert result["outcome"] == "applied"
+    assert result["moduleCount"] == 2
+    assert result["boundingBox"] == {"x": 0, "y": 0, "width": 3, "height": 1}
+    assert result["categories"] == {"other": 2}
+    ET.parse(tmp_path / "out.svg")

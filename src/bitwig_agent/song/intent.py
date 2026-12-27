@@ -80,7 +80,7 @@ def export(view: dict[str, Any]) -> dict[str, Any]:
         },
     }
     if view["level"] >= GRID_LEVEL:
-        out["bars"] = bar_intents(view["bars"])
+        out["bars"] = bar_intents(view["bars"], ambiguous)
     if view["level"] >= NOTES_LEVEL:
         out["notes"] = note_intents(view["notes"], ambiguous)
         if "truncated" in view:  # the view stops at a bar line, so every bar listed is whole; later ones are absent
@@ -90,10 +90,12 @@ def export(view: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def bar_intents(ranges: list[dict[str, Any]]) -> dict[str, Any]:
+def bar_intents(ranges: list[dict[str, Any]], ambiguous: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     out: dict[str, dict[str, Any]] = {}
     for item in ranges:
-        if not any("unknown" in layer for layer in item["layers"]):
+        if not any(
+            "unknown" in layer or (not layer.get("mute") and layer["track"] in ambiguous) for layer in item["layers"]
+        ):
             sounding = [layer["track"] for layer in item["layers"] if not layer.get("mute")]
             out.setdefault(bar_key(item["from"], item["to"]), {})["layers"] = sounding
         for row in item["perBar"]:
@@ -243,7 +245,7 @@ def automation_intents(
     lanes: list[dict[str, Any]],
     chain: list[dict[str, Any]] | None,
     sends: list[dict[str, Any]],
-    marked: dict[str, dict[str, Any]],
+    marked: dict[tuple[str, float], dict[str, Any]],
 ) -> list[dict[str, Any]]:
     by_index = {d["index"]: d for d in chain} if chain is not None else {}
     out = []
@@ -254,7 +256,8 @@ def automation_intents(
         if param is None:
             continue
         for row in lane["sections"]:
-            bars = bar_range(marked[row["section"]]) if row["section"] in marked else None
+            section = marked.get((row["section"], row["startBar"]))
+            bars = bar_range(section) if section is not None else None
             if bars is not None:
                 out.append(
                     {
@@ -268,7 +271,7 @@ def automation_intents(
 
 
 def mix_intents(view: dict[str, Any], ambiguous: set[str]) -> dict[str, Any]:
-    marked = {s["name"]: s for s in view["sections"] if s["marker"] is not None}
+    marked = {(s["name"], s["startBar"]): s for s in view["sections"] if s["marker"] is not None}
     out: dict[str, Any] = {}
     for record in view["mix"]:
         chain, name = record["devices"], record["track"]

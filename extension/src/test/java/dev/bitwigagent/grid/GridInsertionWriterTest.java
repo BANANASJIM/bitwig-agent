@@ -1281,6 +1281,22 @@ public final class GridInsertionWriterTest {
     }
 
     @Test
+    void replaceSucceedsAtFull1024ModuleCapacity() {
+        Fixture f = replacing(OTHER_TYPE);
+        f.population(1024);
+        assertRpcError("out_of_bounds", f.start());
+        HostOperation op = f.start(replace(OTHER_TYPE, null));
+        f.deliver();
+        f.next();
+        JsonObject result = op.result.join();
+        assertEquals("replace", result.get("operation").getAsString());
+        assertEquals(1, f.replacements);
+        assertEquals(
+                1024, result.getAsJsonObject("graph").getAsJsonArray("modules").size());
+        f.guard.requireAvailable(device(f));
+    }
+
+    @Test
     void aFileIsLoadedInsteadOfTheTypeResourceAndItsContentIsNotClaimed() throws java.io.IOException {
         java.nio.file.Path sample = java.nio.file.Files.createTempFile("table", ".wt");
         try {

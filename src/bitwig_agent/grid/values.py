@@ -110,17 +110,23 @@ def check_value(pid: str, raw: Any, p: dict[str, Any]) -> dict[str, Any]:
     return {"value": raw}
 
 
-def value_matches(kind: str, want: dict[str, Any], row_param: dict[str, Any]) -> bool:
+def _display_value_matches(want: dict[str, Any], row_param: dict[str, Any], raw_only: bool) -> bool:
+    if (
+        "shown" in want
+        and type(row_param.get("value")) in (int, float)
+        and math.isclose(row_param["value"], want["value"], rel_tol=1e-5, abs_tol=1e-9)
+    ):
+        return True  # converted client-side: the live raw already is the converted value
+    if raw_only:
+        return False
+    return display_matches(
+        cast(str, want.get("display", want.get("shown"))), row_param.get("display"), row_param.get("numericUnit")
+    )
+
+
+def value_matches(kind: str, want: dict[str, Any], row_param: dict[str, Any], *, raw_only: bool = False) -> bool:
     if "display" in want or "shown" in want:
-        if (
-            "shown" in want
-            and type(row_param.get("value")) in (int, float)
-            and math.isclose(row_param["value"], want["value"], rel_tol=1e-5, abs_tol=1e-9)
-        ):
-            return True  # converted client-side: the live raw already is the converted value
-        return display_matches(
-            cast(str, want.get("display", want.get("shown"))), row_param.get("display"), row_param.get("numericUnit")
-        )
+        return _display_value_matches(want, row_param, raw_only)
     live, new = row_param.get("value"), want["value"]
     if kind == "boolean":
         return type(live) is bool and live == new

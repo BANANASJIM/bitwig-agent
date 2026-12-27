@@ -19,7 +19,7 @@ FORMULAS: dict[str, Callable[[float], tuple[Converter, Converter]]] = {
     ),
     "scale": lambda factor: (lambda p: p / factor, lambda raw: raw * factor),
     "identity": lambda _: (lambda d: d, lambda raw: raw),
-    "cbrt": lambda _: (lambda s: math.cbrt(s) if s >= 0 else math.nan, lambda raw: raw**3),
+    "cbrt": lambda _: (math.cbrt, lambda raw: raw**3),
     "log10": lambda _: (lambda s: math.log10(s) if s > 0 else math.nan, lambda raw: 10**raw),
     "log": lambda _: (lambda s: math.log(s) if s > 0 else math.nan, math.exp),
     "reciprocal": lambda _: (lambda s: 1 / s if s else math.nan, lambda raw: 1 / raw if raw else math.nan),
@@ -30,6 +30,7 @@ DISPLAY_UNITS: dict[str, tuple[dict[str, float], Converter | None, Converter | N
     for name, unit in _DATA["units"].items()
 }
 DISPLAY_UNITS["seconds"] = (_DATA["seconds"]["suffixes"], None, None)
+DISPLAY_UNITS["none"] = ({}, None, None)
 SECONDS_PARAMS: dict[tuple[str | None, str], tuple[str, float, str]] = {
     (row["type"], row["parameter"]): (row["domain"], row["raw"], row["display"]) for row in _DATA["seconds"]["params"]
 }
@@ -73,9 +74,13 @@ class DisplayBasis(NamedTuple):
 
 def parse_quantity(unit: str, text: str | None) -> tuple[float, float] | None:
     """(natural value, half display step) or None; same grammar as the host."""
-    if unit not in DISPLAY_UNITS or (q := quantity.parse(text)) is None:
+    if unit not in DISPLAY_UNITS:
         return None
-    scale = DISPLAY_UNITS[unit][0].get(q.suffix)
+    suffixes = DISPLAY_UNITS[unit][0]
+    bare = not suffixes
+    if (q := quantity.parse(text, bare=bare)) is None:
+        return None
+    scale = 1.0 if bare else suffixes.get(q.suffix)
     return None if scale is None else (q.number * scale, q.half_step * scale)
 
 
@@ -94,7 +99,18 @@ def display_matches(wanted: str, live: str | None, unit: str | None = None) -> b
 
 
 def _converters(unit: str, pid: str, type_name: str | None, domain: str | None = None) -> tuple[Converter, Converter]:
+    if unit == "none":
+        if domain in DOMAINS:
+            return FORMULAS[DOMAINS[domain]](1.0)
+        raise SpecError(
+            [
+                f"{pid}: display writes for numericUnit 'none' need a verified numericDomain "
+                f"({', '.join(sorted(DOMAINS))}), not {domain!r}; write the raw value instead"
+            ]
+        )
     if unit == "seconds":
+        if domain in DOMAINS:
+            return FORMULAS[DOMAINS[domain]](1.0)
         scale = SECONDS_PARAMS.get((type_name, pid))
         if scale is None:
             raise SpecError([f"{pid}: no verified seconds scale for {type_name!r}; write the raw value instead"])
@@ -112,15 +128,19 @@ def _verified_raw(pid: str, text: str, basis: DisplayBasis, type_name: str | Non
     if unit not in DISPLAY_UNITS:
         raise SpecError(
             [
-                f"{pid}: display writes support numericUnit hertz/percent/decibel/seconds, not {unit!r}; write the raw value instead"
+                f"{pid}: display writes support numericUnit hertz/percent/decibel/seconds/none, not {unit!r}; write the raw value instead"
             ]
         )
     to_raw, from_raw = _converters(unit, pid, type_name, basis.domain)
     wanted = parse_quantity(unit, text)
     if wanted is None:
-        raise SpecError(
-            [f"{pid}: display {text!r} must be a number with a unit suffix {sorted(DISPLAY_UNITS[unit][0])}"]
+        suffixes = DISPLAY_UNITS[unit][0]
+        expected = (
+            "must be a bare number (e.g. '2.00')"
+            if not suffixes
+            else f"must be a number with a unit suffix {sorted(suffixes)}"
         )
+        raise SpecError([f"{pid}: display {text!r} {expected}"])
     shown = parse_quantity(unit, basis.display)
     natural = None
     if shown is not None and isinstance(basis.raw, (int, float)) and not isinstance(basis.raw, bool):

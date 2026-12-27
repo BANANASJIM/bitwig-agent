@@ -144,6 +144,112 @@ def test_lfo_rate_follows_timebase():
             apply_grid(FakeGrid(), spec(timebase, "2 Hz"))
 
 
+def test_lfo_rate_writes_raw_when_timebase_changes_despite_matching_pre_change_display():
+    host = FakeGrid()
+    host.add("LFO", "L", 0, 0)
+    host.named("L")["params"]["TIMEBASE"]["value"] = 1  # Kilohertz
+    host.named("L")["params"]["RATE"].update(value=0.01, display="10.0 Hz")
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {
+                "name": "L",
+                "type": "LFO",
+                "x": 0,
+                "y": 0,
+                "params": {"TIMEBASE": {"label": "Hertz"}, "RATE": {"display": "10.0 Hz"}},
+            }
+        ],
+    }
+    result = apply_grid(host, spec)
+    assert result["outcome"] == "applied"
+    assert result["applied"]["paramsWritten"] == 2
+    assert result["alreadyMatched"]["params"] == 0
+    assert host.param("L", "TIMEBASE") == 0
+    assert host.param("L", "RATE") == pytest.approx(10.0)
+    host.calls.clear()
+    assert apply_grid(host, spec)["outcome"] == "already_matched"
+    assert host.writes() == []
+
+
+@pytest.mark.parametrize("module", ["LFO", "S/H LFO"])
+def test_lfo_rate_live_schema_overlays_spec_timebase(module):
+    host = FakeGrid(version="9.9.9")
+    host.add(module, "L", 0, 0)
+    host.named("L")["params"]["TIMEBASE"]["value"] = 4  # Quarter note
+    to_hz = {
+        "target": DEVICE,
+        "modules": [
+            {
+                "name": "L",
+                "type": module,
+                "x": 0,
+                "y": 0,
+                "params": {"TIMEBASE": {"label": "Hertz"}, "RATE": {"display": "4 Hz"}},
+            }
+        ],
+    }
+    res = apply_grid(host, to_hz)
+    assert res["outcome"] == "applied"
+    assert host.param("L", "TIMEBASE") == 0
+    assert host.param("L", "RATE") == pytest.approx(4.0)
+
+    # Kilohertz -> Hertz with same display text must convert under Hertz (10.0) and not skip via display match.
+    host.named("L")["params"]["TIMEBASE"]["value"] = 1
+    host.named("L")["params"]["RATE"].update(value=0.01, display="10.0 Hz")
+    switch = {
+        "target": DEVICE,
+        "modules": [
+            {
+                "name": "L",
+                "type": module,
+                "x": 0,
+                "y": 0,
+                "params": {"TIMEBASE": {"label": "Hertz"}, "RATE": {"display": "10.0 Hz"}},
+            }
+        ],
+    }
+    res2 = apply_grid(host, switch)
+    assert res2["outcome"] == "applied"
+    assert host.param("L", "TIMEBASE") == 0
+    assert host.param("L", "RATE") == pytest.approx(10.0)
+
+    # Switching Hertz -> Quarter note with matching display text must reject rather than falsely match.
+    host.named("L")["params"]["RATE"]["display"] = "10.0 Hz"
+    bad_tb = {
+        "target": DEVICE,
+        "modules": [
+            {
+                "name": "L",
+                "type": module,
+                "x": 0,
+                "y": 0,
+                "params": {"TIMEBASE": 4, "RATE": {"display": "10.0 Hz"}},
+            }
+        ],
+    }
+    with pytest.raises(BridgeError) as err_tb:
+        apply_grid(host, bad_tb)
+    assert err_tb.value.error["reason"] == "invalid_params"
+
+    # Bad enum label in live schema falls through to clean error.
+    bad_label = {
+        "target": DEVICE,
+        "modules": [
+            {
+                "name": "L",
+                "type": module,
+                "x": 0,
+                "y": 0,
+                "params": {"TIMEBASE": {"label": "Bogus"}, "RATE": {"display": "4 Hz"}},
+            }
+        ],
+    }
+    with pytest.raises(BridgeError) as err_lbl:
+        apply_grid(host, bad_label)
+    assert err_lbl.value.error["reason"] == "invalid_params"
+
+
 def test_midi_pitch_cutoff_display_is_converted_client_side():
     host = FakeGrid()
     apply_grid(

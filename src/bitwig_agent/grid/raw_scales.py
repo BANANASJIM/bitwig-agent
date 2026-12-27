@@ -294,6 +294,12 @@ _add(
 )
 
 
+def controlling_enum(type_name: str | None, pid: str) -> str | None:
+    """The sibling enum parameter id that selects a conditional scale, or None."""
+    entry = RAW_SCALES.get((type_name, pid)) if type_name is not None else None
+    return entry.scale["by"] if entry is not None and isinstance(entry.scale, dict) else None
+
+
 def scale_for(type_name: str | None, pid: str, context: dict[str, Any] | None = None) -> tuple[Entry, Scale] | None:
     """The recorded (entry, scale) for a parameter; conditional entries need the controlling enum value in `context`."""
     entry = RAW_SCALES.get((type_name, pid)) if type_name is not None else None

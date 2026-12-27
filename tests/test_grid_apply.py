@@ -934,6 +934,44 @@ def test_a_stopped_replace_leaves_insert_and_the_later_phases_not_started():
     assert result["notReached"]["phasesNotStarted"] == ["insert", "rename", "move", "params", "connections"]
 
 
+def test_stop_during_name_existing_or_post_replace_rename_reports_all_unstarted_phases():
+    # _name_existing fails before premove/replace/insert start (unnamed live module matched by generated name & moved)
+    host = FakeGrid()
+    host.add("Add", "", 0, 0)
+    host.fail["grid.modules.set"] = bridge_error("target_changed", "rename failed")
+    spec_existing = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "_Add_0_0", "type": "Add", "x": 3, "y": 0},
+            {"name": "New", "type": "Multiply", "x": 6, "y": 0},
+        ],
+    }
+    res1 = apply_grid(host, spec_existing)
+    assert res1["failure"]["phase"] == "rename"
+    assert res1["notReached"]["phasesNotStarted"] == [
+        "premove",
+        "replace",
+        "insert",
+        "move",
+        "params",
+        "connections",
+    ]
+
+    # post-replace _rename fails before insert starts
+    rhost = replace_host()
+    rhost.fail["grid.modules.set"] = bridge_error("target_changed", "post-replace rename failed")
+    spec_replace = {
+        "target": DEVICE,
+        "modules": [
+            *REPLACE_SPEC["modules"],
+            {"name": "R: added", "type": "Add", "x": 16, "y": 0},
+        ],
+    }
+    res2 = apply_grid(rhost, spec_replace, replace=True)
+    assert res2["failure"]["phase"] == "rename"
+    assert res2["notReached"]["phasesNotStarted"] == ["insert", "move", "params", "connections"]
+
+
 def test_a_replace_only_spec_still_moves_the_new_module_to_its_spec_position():
     host = replace_host()
     spec = copy.deepcopy(REPLACE_SPEC)
@@ -1108,6 +1146,57 @@ def test_seconds_live_schema_converts_against_the_live_pair():
     host.calls.clear()
     assert apply_grid(host, spec)["outcome"] == "already_matched"
     assert host.writes() == []
+
+
+def test_conflicting_live_numeric_domain_rejects_bundled_display_conversion():
+    from bitwig_agent.grid import params as grid_params  # noqa: PLC0415
+    from bitwig_agent.grid.spec import TypeCatalog, parse_spec  # noqa: PLC0415
+
+    schema = bundled.bundled_schema()
+    spec = parse_spec(seconds_spec({"ATTACK": {"display": "125 ms"}}), TypeCatalog.bundled(schema))
+    resolved = spec.resolved["E"]
+    assert resolved.params["ATTACK"].checked == {"value": pytest.approx(0.5), "shown": "125 ms"}
+
+    def live_row(domain, value, shown):
+        return {
+            "instanceId": "m-1",
+            "parameters": [
+                {
+                    "supported": True,
+                    "parameterId": "ATTACK",
+                    "kind": "float",
+                    "numericUnit": "seconds",
+                    "numericDomain": domain,
+                    "minimum": 0.0,
+                    "maximum": 2.0,
+                    "value": value,
+                    "display": shown,
+                }
+            ],
+        }
+
+    # Conflicting live numericDomain (LINEAR vs bundled CUBE_ROOT) fails closed instead of sending bundled raw 0.5.
+    with pytest.raises(problems.SpecError, match="conflicting"):
+        grid_params.plan_params("E", resolved, live_row("LINEAR", 0.25, "250 ms"))
+
+    # Even when live raw equals bundled raw (0.5 LINEAR = 500 ms != 125 ms), must reject rather than already_matched.
+    with pytest.raises(problems.SpecError, match="conflicting"):
+        grid_params.plan_params("E", resolved, live_row("LINEAR", 0.5, "500 ms"))
+
+    # Even when bundled info omits numericDomain, conflicting live_raw vs bundled raw fails closed in _recheck_display.
+    no_domain_info = copy.deepcopy(resolved.info)
+    assert no_domain_info is not None
+    for p in no_domain_info["parameters"]:
+        p.pop("numericDomain", None)
+    resolved_no_domain = copy.copy(resolved)
+    resolved_no_domain.info = no_domain_info
+    with pytest.raises(problems.SpecError, match="conflicting"):
+        grid_params.plan_params("E", resolved_no_domain, live_row("LINEAR", 0.25, "250 ms"))
+
+    # Matching live numericDomain agrees with bundled raw and plans the write cleanly.
+    writes, matched = grid_params.plan_params("E", resolved, live_row("CUBE_ROOT", 0.63, "250 ms"))
+    assert matched == 0
+    assert writes[0]["write"]["value"] == pytest.approx(0.5)
 
 
 # --- blocks ---------------------------------------------------------------------------------------------------

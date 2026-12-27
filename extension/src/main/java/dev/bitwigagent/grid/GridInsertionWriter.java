@@ -145,6 +145,10 @@ public final class GridInsertionWriter {
         String operation() {
             return replacing == null ? "insert" : "replace";
         }
+
+        int extraModules() {
+            return replacing == null ? 1 : 0;
+        }
     }
 
     private static final Runnable NATIVE_LIFETIME = () -> {};
@@ -182,7 +186,7 @@ public final class GridInsertionWriter {
         String device = GridTopologyQuarantine.device(target.ownership.trackId, target.graph);
         quarantine.requireAvailable(device);
         Layout before = layout(target.graph, check);
-        before.capacity();
+        before.capacity(request.extraModules());
         before.bounds(null);
         GridTopologyContext.Capture context =
                 contexts.capture(target.target, target.graph, before.modules, null, check);
@@ -201,7 +205,7 @@ public final class GridInsertionWriter {
             Runnable load = nativeWriter.prepareLoad(context.project(), path, lifetime);
             snapshots.guardTarget(target);
             Layout ready = layout(target.graph, check);
-            ready.capacity();
+            ready.capacity(request.extraModules());
             before.same(ready);
             contexts.capture(target.target, target.graph, ready.modules, context, check);
             nativeWriter.requirePlacementReady(target.graph);
@@ -590,7 +594,7 @@ public final class GridInsertionWriter {
                 quarantine.requireOwner(owner);
                 snapshots.guardTarget(target);
                 Layout ready = layout(target.graph, check);
-                ready.capacity();
+                ready.capacity(request.extraModules());
                 before.same(ready);
                 contexts.capture(target.target, target.graph, ready.modules, context, check);
                 loaded = nativeWriter.converted(result);
@@ -608,7 +612,7 @@ public final class GridInsertionWriter {
                 nativeWriter.requirePlacementReady(target.graph);
                 snapshots.guardTarget(target);
                 Layout adjacent = layout(target.graph, check);
-                adjacent.capacity();
+                adjacent.capacity(request.extraModules());
                 before.same(adjacent);
                 adjacent.bounds(incoming);
                 contexts.capture(target.target, target.graph, adjacent.modules, context, check);

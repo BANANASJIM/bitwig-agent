@@ -42,7 +42,18 @@ class Ledger:
         self.warnings: list[str] = []
         self.awaiting_rename: dict[str, str] = {}
         self.unreached: dict[str, int] = {}
-        self.phase = "validate"
+        self.started: set[str] = set()
+        self._phase = "validate"
+
+    @property
+    def phase(self) -> str:
+        return self._phase
+
+    @phase.setter
+    def phase(self, value: str) -> None:
+        self._phase = value
+        if value in PHASES:
+            self.started.add(value)
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:  # planning repeats (preflight, dry run, report)
@@ -81,9 +92,8 @@ class Ledger:
         # the building blocks are not agent-callable: name the step, not the method that ran it
         step = self.phase if called is not None and not called.expose else stop.method
         out["failure"] = {"phase": self.phase, "method": step, "response": stop.raw}
-        started = PHASES.index(self.phase) + 1 if self.phase in PHASES else 0
         out["notReached"] = {
-            "phasesNotStarted": list(PHASES[started:]),
+            "phasesNotStarted": [p for p in PHASES if p not in self.started],
             "failedPhaseIncomplete": self.phase,
             **{k: v for k, v in self.unreached.items() if v},
         }
