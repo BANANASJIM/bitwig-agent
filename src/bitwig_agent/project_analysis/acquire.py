@@ -82,7 +82,7 @@ DISPLAY_ROUNDING = 0.5 + 1e-9  # the tempo display may round to whole bpm: a val
 def _truncated(read: dict[str, Any], listed_count: int | None = None) -> bool:
     """We request the entire lane. A short response is incomplete even without the truncation flag."""
     returned = len(read.get("points", []))
-    counts = (listed_count, read.get("pointsInRange"), read.get("lane", {}).get("count"), read.get("total"))
+    counts = (listed_count, read.get("pointsInRange"), (read.get("lane") or {}).get("count"), read.get("total"))
     return bool(read.get("truncated")) or any(count is not None and returned < count for count in counts)
 
 
@@ -347,10 +347,12 @@ async def lanes(
                 read = await optional(client, "automation.points.get", {"target": lane["target"]}, timeout_ms, lost)
                 if read is None:
                     reason = lost[0]["message"]
-                elif _truncated(read, lane.get("count")):
+                elif _truncated(read):
                     reason = "truncated"
                 elif read["lane"]["pointsHash"] != lane["pointsHash"]:
                     reason = CHANGED_BETWEEN
+                elif _truncated(read, lane.get("count")):
+                    reason = "truncated"
                 else:
                     points = tuple(point(p) for p in read.get("points", []))
                     reason = None

@@ -51,6 +51,8 @@ from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, MIN_TIMEOUT_MS
 from bitwig_agent.song import view as song_view
 
 DEFAULT_MODES = ["loudness", "spectrum"]
+MIN_BEATS_PER_BAR = 1.0
+MAX_BEATS_PER_BAR = 32.0
 FILE_TYPE = "flac"
 BIT_DEPTH = 24
 TREE = "tree.json"
@@ -94,6 +96,7 @@ class Host:
         self.reads = 0
         self.renders = 0
         self.render_seconds = 0.0
+        self.budget_error: BridgeError | None = None
 
     def remaining_ms(self) -> int:
         return max(0, int(self.until_ms - jobs.clock() * 1000))
@@ -160,11 +163,13 @@ class Host:
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
         timeout_ms = min(TOOLS[method].bound(timeout_ms), self.remaining_ms())
         if timeout_ms < MIN_TIMEOUT_MS:
-            raise bridge_error(
+            err = bridge_error(
                 "deadline",
                 f"Too little time remains to start {method}.",
                 self.follow_with() if self.run_id else "Increase timeoutMs.",
             )
+            self.budget_error = err
+            raise err
         if method != "export.audio":
             self.reads += 1
             return await self.client.call(method, params, timeout_ms)
@@ -672,9 +677,13 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
     if earlier is not None:
         args = inherit(args, earlier)
     host = TreeHost(client, timeout_ms)
+    if held is not None:
+        host.run_id, host.directory, host.state = held.run_id, args.get("cacheDir"), held
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))
+    if host.budget_error is not None:
+        raise host.budget_error
     start, end = float(args.get("start", song.start)), float(args.get("end", song.end))
     beats_per_bar = song.meter.beat_of(2) - song.meter.beat_of(1)
     tail = float(args.get("tailBeats", beats_per_bar))
@@ -688,13 +697,15 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
 
     measuring = {
         **tempo_args(song),
-        "beatsPerBar": beats_per_bar,
+        **({"beatsPerBar": beats_per_bar} if MIN_BEATS_PER_BAR <= beats_per_bar <= MAX_BEATS_PER_BAR else {}),
         "offsetBeats": render_start,
         **({"startBeat": start} if render_start < start else {}),
         "endBeat": end,
     }
     name = None if held else (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
     view_hash = await song_view.view_hash_for(song, host, timeout_ms)
+    if host.budget_error is not None:
+        raise host.budget_error
     fingerprint = cache.fingerprint(
         song, start, end, tail, preroll, args.get("tap"), modes, measuring, include_returns, resolved_sections
     )

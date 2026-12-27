@@ -1725,3 +1725,53 @@ def test_resuming_with_only_time_for_project_reads_preserves_the_full_job(tmp_pa
     assert client.calls.count("jobs.get") == polls
     assert len(client.exports) == 1
     stays_pending(tmp_path, handle)
+
+
+def test_tree_omits_out_of_range_beats_per_bar_without_failing_post_render(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    monkeypatch.setattr(host, "arranger_list", lambda params: {**ARRANGER, "timeSignature": "3/16"})
+    observed = {}
+    analyze = execute.offline.analyze_source_sync
+
+    def capture(source, args):
+        observed[args["mode"]] = args.get("beatsPerBar")
+        return analyze(source, args)
+
+    monkeypatch.setattr(execute.offline, "analyze_source_sync", capture)
+    _, result = run(tmp_path, host, modes=["loudness", "spectrum"], tailBeats=1)
+    assert result["outcome"] == "applied"
+    assert observed == {"loudness": None, "spectrum": None}
+
+
+def test_tree_propagates_budget_deadline_from_swallowed_acquire_and_key_reads(tmp_path, monkeypatch):
+    client, handle = running(tmp_path, monkeypatch)
+    now = spent_clock(monkeypatch)
+    original_call = client.call
+
+    async def exhaust_after_read(method, params, timeout_ms=5000):
+        result = await original_call(method, params, timeout_ms)
+        if method == "project.read":
+            now[0] = 4.99
+        return result
+
+    monkeypatch.setattr(client, "call", exhaust_after_read)
+    with pytest.raises(BridgeError) as key_stopped:
+        follow(tmp_path, client, handle["runId"])
+    assert key_stopped.value.reason == "deadline"
+    assert handle["runId"] in (key_stopped.value.next or "")
+
+    now[0] = 0.0
+
+    async def partial_read_and_exhaust(method, params, timeout_ms=5000):
+        result = await original_call(method, params, timeout_ms)
+        if method == "project.read":
+            now[0] = 4.99
+            return {**result, "complete": False, "stoppedAt": "limit_reached", "devices": []}
+        return result
+
+    monkeypatch.setattr(client, "call", partial_read_and_exhaust)
+    with pytest.raises(BridgeError) as acquire_stopped:
+        follow(tmp_path, client, handle["runId"])
+    assert acquire_stopped.value.reason == "deadline"
+    assert handle["runId"] in (acquire_stopped.value.next or "")
+    stays_pending(tmp_path, handle)

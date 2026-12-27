@@ -494,3 +494,29 @@ def test_unreadable_clip_gap_matches_by_track_id_when_two_tracks_share_a_name():
     assert song_notes.gap_matches_track(gap_with_id, t1) is True
     assert song_notes.gap_matches_track(gap_with_id, t2) is False
     assert song_notes.gap_matches_track({"track": "Dup"}, t2) is True
+
+
+def test_layer_of_includes_hybrid_audio_clips_and_excludes_muted_audio_clips():
+    from fakes import track_ref  # noqa: PLC0415
+    from song_support import clip as make_clip  # noqa: PLC0415
+
+    host = SongHost()
+    hybrid = track_ref("h", "HybridLead")
+    audio = track_ref("a", "AudioMuted")
+    host.rows.extend(
+        [
+            {"ref": hybrid, "type": "Hybrid", "parent": None, "mute": False},
+            {"ref": audio, "type": "Audio", "parent": None, "mute": False},
+        ]
+    )
+    host.clips.extend(
+        [
+            make_clip(hybrid, "HybridTake", 4, 4, "audio"),
+            {**make_clip(audio, "MutedTake", 8, 4, "audio"), "muted": True},
+        ]
+    )
+    _, out = run(host, level=2)
+    bar1 = [la["track"] for r in out["bars"] if r["from"] <= 1 <= r["to"] for la in r["layers"]]
+    bar2 = [la["track"] for r in out["bars"] if r["from"] <= 2 <= r["to"] for la in r["layers"]]
+    assert "HybridLead" in bar1
+    assert "AudioMuted" not in bar2

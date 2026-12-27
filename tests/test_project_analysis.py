@@ -1514,6 +1514,8 @@ def test_muted_arranger_clips_keep_editing_metadata_but_contribute_no_sound():
     assert not keys.sounding(0, 8)
     assert not vox.sounding(8, 12)
     assert not crop(editing, 9, 12).tracks[2].sounding(9, 12)
+    unmuted_tracks = replace(editing, tracks=tuple(t for t in editing.tracks if not t.mute))
+    assert analyze.analyze(unmuted_tracks, {"metrics": ["peak"]})["metrics"]["peak"]["firstSoundBeat"] == 4
 
 
 @pytest.mark.anyio
@@ -1562,3 +1564,22 @@ def test_automation_metric_rejects_a_short_point_list_in_the_song_model():
     result = run("automation", Case(project, marker_sections(project)))
     assert result["lanes"][0]["reason"] == "truncated"
     assert result["sections"][0]["lanes"] == []
+
+
+@pytest.mark.anyio
+async def test_concurrent_automation_point_deletion_reports_changed_between(monkeypatch):
+    host = Host()
+    read = host.automation_points_get
+
+    def deleted_between(params):
+        result = read(params)
+        if params["target"]["id"] == "volume":
+            result["points"] = result["points"][:1]
+            result["pointsInRange"] = 1
+            result["lane"] = {**result["lane"], "count": 1, "pointsHash": "after-delete"}
+            result["truncated"] = False
+        return result
+
+    monkeypatch.setattr(host, "automation_points_get", deleted_between)
+    result = (await run_call({"metrics": ["automation"]}, host)).result["metrics"]["automation"]
+    assert result["lanes"][0]["reason"] == acquire.CHANGED_BETWEEN

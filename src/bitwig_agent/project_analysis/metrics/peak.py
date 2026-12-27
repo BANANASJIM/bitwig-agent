@@ -37,7 +37,9 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     song, parts = unpack(whole)
     bars = bar_rows(song)
     named = [(section.name, start, end) for section, start, end in parts]
-    sounding = [n.start for t in song.tracks for n in t.notes] + [r.start for t in song.tracks for r in t.regions]
+    sounding = [n.start for t in song.tracks for n in t.notes] + [
+        r.start for t in song.tracks for r in t.regions if not r.muted and (r.kind or t.kind) != "instrument"
+    ]
     means = []
     for section, start, end in parts:
         inside = [r["activeTracks"] for r in bars if start <= r["startBeat"] < end]
