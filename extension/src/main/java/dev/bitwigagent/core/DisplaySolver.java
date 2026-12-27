@@ -52,6 +52,14 @@ public final class DisplaySolver {
             return -1;
         }
 
+        /**
+         * Counts completed async display waits that ended without a text change; {@code -1} when the port does not
+         * distinguish settled-unchanged from a still-pending callback.
+         */
+        default long displaySettledSeq() {
+            return -1;
+        }
+
         default boolean asyncDisplay() {
             return false;
         }
@@ -79,9 +87,9 @@ public final class DisplaySolver {
         public double normalized = Double.NaN, original = Double.NaN;
         int probes;
 
-        /** Whether the solver wrote anything: a display that already matched is solved with no probe. */
+        /** Whether the solver dispatched a write: a display that already matched is solved with no write. */
         public boolean wrote() {
-            return probes > 0;
+            return dispatched;
         }
 
         public JsonObject json(String requested, double target) {
@@ -133,6 +141,7 @@ public final class DisplaySolver {
     private boolean checkingEnd, returning;
 
     private double matchedAt;
+    private String matchedDisplay, candidateDisplay;
     private double candidate = Double.NaN, candidateDiff = Double.MAX_VALUE;
     private double bestNormalized = Double.NaN, bestDiff = Double.POSITIVE_INFINITY;
     private String bestDisplay;
@@ -193,9 +202,12 @@ public final class DisplaySolver {
 
     /** The display already shows the target to its own resolution: nothing is written. */
     private boolean matchesNow(String shown, double value) {
-        if (target <= DisplayScale.MINUS_INF && quantity == null) return false;
         double number = number(shown), tol = tolerance(shown);
         if (!matches(number, tol, value)) return false;
+        if (target <= DisplayScale.MINUS_INF && quantity == null && !port.at(value, 0)) {
+            matchedDisplay = shown;
+            return false;
+        }
         result.normalized = value;
         result.observedDisplay = shown;
         accept(number, tol);
@@ -254,15 +266,15 @@ public final class DisplaySolver {
             return;
         }
         result.probes++;
-        long before = port.valueSeq(), shown = port.displaySeq();
+        long before = port.valueSeq(), shown = port.displaySeq(), settled = port.displaySettledSeq();
         boolean same = holds(x);
         if (!same) {
             op.markDispatched();
             result.dispatched = true;
             port.write(x);
         }
-        if (same) settle(x, -1);
-        else awaitValue(x, before, shown);
+        if (same) settle(x, -1, -1);
+        else awaitValue(x, before, shown, settled);
     }
 
     private boolean targetHolds() {
@@ -275,20 +287,21 @@ public final class DisplaySolver {
         }
     }
 
-    private void awaitValue(double x, long before, long shown) {
+    private void awaitValue(double x, long before, long shown, long settled) {
         scheduler.poll(
                 op,
                 scheduler.now() + PROBE_TIMEOUT_NANOS,
                 () -> !targetHolds() || port.valueSeq() > before && (port.readsBack() || holds(x)),
                 () -> {
-                    if (targetHolds()) settle(x, shown);
+                    if (targetHolds()) settle(x, shown, settled);
                     else fail("target_changed", Reason.TARGET_CHANGED);
                 },
                 () -> fail("probe_not_observed", Reason.NOT_OBSERVED));
     }
 
-    private void settle(double x, long shown) {
+    private void settle(double x, long shown, long settled) {
         boolean counted = shown >= 0 && port.displaySeq() >= 0;
+        boolean tracksSettled = settled >= 0 && port.displaySettledSeq() >= 0;
         boolean bounded = counted && !port.asyncDisplay();
         int[] polls = {0};
         scheduler.poll(
@@ -296,18 +309,26 @@ public final class DisplaySolver {
                 counted ? scheduler.now() + PROBE_TIMEOUT_NANOS : op.deadline,
                 () -> !targetHolds()
                         || (counted && port.displaySeq() > shown)
+                        || (tracksSettled && port.displaySettledSeq() > settled)
                         || (!counted || bounded) && polls[0]++ >= SETTLE_POLLS,
                 reported -> {
-                    if (targetHolds()) evaluate(x, !counted || (reported && port.displaySeq() > shown));
-                    else fail("target_changed", Reason.TARGET_CHANGED);
+                    if (!targetHolds()) {
+                        fail("target_changed", Reason.TARGET_CHANGED);
+                        return;
+                    }
+                    boolean fresh = !counted || (reported && port.displaySeq() > shown);
+                    boolean unchanged = !fresh && (!tracksSettled || (reported && port.displaySettledSeq() > settled));
+                    evaluate(x, fresh, unchanged);
                 });
     }
 
     /**
      * Reads the probe's display and narrows. A text that is not {@code fresh} (a counted port reported none for this
-     * probe) may still be the text of the value before, so it narrows the search but never ends it as matched.
+     * probe) may still be the text of the value before, so it narrows the search but never ends it as matched — except
+     * when confirming an endpoint or returning to {@code matchedAt} after {@code matchedDisplay} was already freshly
+     * observed, where a duplicate-suppressing observer reports no callback for identical text.
      */
-    private void evaluate(double x, boolean fresh) {
+    private void evaluate(double x, boolean fresh, boolean unchanged) {
         JsonElement display = port.display();
         result.normalized = port.value().getAsDouble();
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
@@ -323,7 +344,7 @@ public final class DisplaySolver {
         }
         if (checkingEnd) {
             checkingEnd = false;
-            if (fresh && matches(number, tol, result.normalized)) {
+            if ((fresh || unchangedMatch(unchanged, matchedDisplay)) && matches(number, tol, result.normalized)) {
                 accept(number, tol);
                 return;
             }
@@ -332,12 +353,14 @@ public final class DisplaySolver {
             return;
         }
         if (returning) {
-            if (fresh && matches(number, tol, result.normalized)) accept(number, tol);
+            if ((fresh || unchangedMatch(unchanged, matchedDisplay)) && matches(number, tol, result.normalized))
+                accept(number, tol);
             else notReachable();
             return;
         }
         if (endsTried) {
-            if (fresh && matches(number, tol, result.normalized)) {
+            boolean confirmed = fresh || (confirming && unchangedMatch(unchanged, candidateDisplay));
+            if (confirmed && matches(number, tol, result.normalized)) {
                 double diff = Math.abs(number - target);
                 if (diff <= StepGrid.EPSILON || confirming || candidate == x) {
                     accept(number, tol);
@@ -346,6 +369,7 @@ public final class DisplaySolver {
                 if (diff < candidateDiff) {
                     candidate = x;
                     candidateDiff = diff;
+                    candidateDisplay = result.observedDisplay;
                 }
             }
             if (!ends.isEmpty()) probe(ends.poll());
@@ -367,10 +391,12 @@ public final class DisplaySolver {
             step();
             return;
         }
-        if (fresh && matches(number, tol, result.normalized)) {
+        if ((fresh || (bottom && unchangedMatch(unchanged, matchedDisplay)))
+                && matches(number, tol, result.normalized)) {
             if (quantity != null && !atEnd(result.normalized)) {
                 // The text may be an end's too (Bitwig shows "200 %" from 0.998 to 1): the end is the exact value.
                 matchedAt = x;
+                matchedDisplay = result.observedDisplay;
                 checkingEnd = true;
                 probe(x < 0.5 ? 0 : 1);
                 return;
@@ -386,6 +412,10 @@ public final class DisplaySolver {
         seen.add(new double[] {x, number});
         narrow();
         step();
+    }
+
+    private boolean unchangedMatch(boolean unchanged, String expected) {
+        return unchanged && expected != null && expected.equals(result.observedDisplay);
     }
 
     private void step() {
@@ -569,7 +599,9 @@ public final class DisplaySolver {
     }
 
     private boolean holds(double x) {
-        return endsTried || checkingEnd || port.readsBack() ? at(port.value(), x) : near(port.value(), x);
+        return endsTried || checkingEnd || returning || target <= DisplayScale.MINUS_INF || port.readsBack()
+                ? at(port.value(), x)
+                : near(port.value(), x);
     }
 
     private static boolean near(JsonElement value, double x) {

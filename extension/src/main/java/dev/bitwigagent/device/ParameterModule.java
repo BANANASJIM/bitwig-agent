@@ -26,6 +26,7 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -305,22 +306,62 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
      */
     private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect) {
         JsonObject owner = ref.getAsJsonObject("owner");
-        if (input.form == ValueInput.Form.DISPLAY && DisplayScale.quantity(input.text) == null)
-            chains.run(op, owner, walk -> {
-                double value = option(walk, walk.parameter(ref), input.text);
-                return write(walk, ref, value, display(input.text), expect, true);
-            });
-        else if (input.form == ValueInput.Form.DISPLAY)
-            solve(
-                    op,
-                    ref,
-                    input.text,
-                    expect,
-                    true,
-                    () -> {},
-                    safety ->
-                            new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
-        else chains.run(op, owner, walk -> write(walk, ref, bare(walk, ref, input), input.bare, expect, true));
+        if (input.form == ValueInput.Form.DISPLAY) {
+            nativeDisplaySet(op, ref, owner, input.text, expect);
+            return;
+        }
+        chains.run(op, owner, walk -> write(walk, ref, bare(walk, ref, input), input.bare, expect, true));
+    }
+
+    /**
+     * A display write on a native built-in parameter: checks option labels first on the document thread so numeric
+     * option labels ("2x", "12 dB", "1:2", "4") write directly in one pass (even from "Off" or while playing), falling
+     * back to {@link DisplaySolver} only when no option matches and the text parses as a quantity.
+     */
+    private void nativeDisplaySet(HostOperation op, JsonObject ref, JsonObject owner, String text, JsonObject expect) {
+        DeviceSources.RootReadTicket ticket = sources.rootRead(sources.device(NativeChains.rootDevice(owner), false));
+        chains.async(
+                op,
+                owner,
+                walk -> {
+                    Object parameter = walk.parameter(ref);
+                    List<Map.Entry<String, Double>> options = walk.a.options(parameter);
+                    boolean parseable = DisplayScale.quantity(text) != null;
+                    if (options != null) {
+                        Double value = option(options, text, parseable);
+                        if (value != null) {
+                            JsonObject result = write(walk, ref, value, display(text), expect, true);
+                            scheduler.schedule(
+                                    op,
+                                    () -> {
+                                        if (!op.dispatched()) sources.guardRootRead(ticket);
+                                        op.result.complete(result);
+                                    },
+                                    0);
+                            return;
+                        }
+                    } else if (!parseable) {
+                        throw DisplaySolver.unsupportedUnit(
+                                unparsed(text),
+                                new JsonPrimitive(walk.a.value(parameter)),
+                                walk.a.display(parameter) == null
+                                        ? null
+                                        : new JsonPrimitive(walk.a.display(parameter)));
+                    }
+                    scheduler.schedule(
+                            op,
+                            () -> solve(
+                                    op,
+                                    ref,
+                                    text,
+                                    expect,
+                                    true,
+                                    () -> {},
+                                    safety -> new NativeParameterPort(
+                                            chains, scheduler, op, owner, w -> w.parameter(ref), safety)),
+                            0);
+                },
+                op::fail);
     }
 
     /**
@@ -354,11 +395,16 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                         return new JsonPrimitive(shown.display);
                                     }
 
-                                    private long followed;
+                                    private volatile long followed, settled, writes;
 
                                     @Override
                                     public long displaySeq() {
                                         return followed;
+                                    }
+
+                                    @Override
+                                    public long displaySettledSeq() {
+                                        return settled;
                                     }
 
                                     @Override
@@ -368,10 +414,13 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
 
                                     @Override
                                     void written() {
+                                        long write = ++writes;
                                         scheduler.schedule(
                                                 op,
-                                                () -> awaitPluginDisplay(op, source, shown, changed -> {
+                                                () -> awaitPluginDisplay(op, source, shown, (changed, unchanged) -> {
+                                                    if (write != writes) return;
                                                     if (changed) followed++;
+                                                    else if (unchanged) settled++;
                                                 }),
                                                 0);
                                     }
@@ -412,7 +461,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             op.result.complete(result);
             return;
         }
-        awaitPluginDisplay(op, source, shown, changed -> {
+        awaitPluginDisplay(op, source, shown, (changed, unchanged) -> {
             JsonObject observed = observed(result);
             if (reported) observed.addProperty("display", shown.display);
             if (reported && !changed) observed.addProperty("displayStale", true);
@@ -426,13 +475,15 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
      * observed, and a fresh observation right after the write may still report the text before it (6.1.10), so the
      * parameter is observed afresh on each poll, and a text counts as the write's once two reports in a row show the
      * same text other than the one before (a late report of an earlier value is followed by a different one).
-     * {@code then} learns whether that happened: false when the text did not change within the wait, which leaves it
-     * unknown whether the text is the write's or the one before.
+     * {@code then} receives {@code (changed, settledUnchanged)}: {@code changed} is true when the text changed and
+     * held; {@code settledUnchanged} is true when the wait expired after receiving fresh reports that all stayed equal
+     * to {@code before}.
      */
     private void awaitPluginDisplay(
-            HostOperation op, ParameterSource source, ParameterState shown, Consumer<Boolean> then) {
+            HostOperation op, ParameterSource source, ParameterState shown, BiConsumer<Boolean, Boolean> then) {
         String before = shown.display;
-        long[] seen = {shown.displaySequence};
+        long start = shown.displaySequence;
+        long[] seen = {start};
         String[] last = {before};
         scheduler.poll(
                 op,
@@ -447,7 +498,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     source.displays.setObservedParameterIds(new String[] {shown.id});
                     return false;
                 },
-                then);
+                changed -> then.accept(changed, !changed && seen[0] > start && Objects.equals(shown.display, before)));
     }
 
     private static final String BOOLEAN_NEEDS_NATIVE =
@@ -510,28 +561,21 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
 
     /**
      * {display: "Low-cut 4ᴾ"} on an option parameter: the value of the option with that label, as the host lists it, or
-     * else of the one option it matches ignoring case, spacing and compatibility forms (NFKC: "Low-cut 4P"). Text that
-     * is no option's or several options' (a label two options share), or a parameter without options, is
-     * unsupported_unit.
+     * else of the one option it matches ignoring case, spacing and compatibility forms (NFKC: "Low-cut 4P"). Returns
+     * null only when {@code fallback} is true and no option matches; otherwise a missing or ambiguous match is
+     * {@code unsupported_unit}.
      */
-    static double option(NativeChains.Walk walk, Object parameter, String text) {
-        List<Map.Entry<String, Double>> options = walk.a.options(parameter);
-        if (options == null)
-            throw DisplaySolver.unsupportedUnit(
-                    unparsed(text),
-                    new JsonPrimitive(walk.a.value(parameter)),
-                    walk.a.display(parameter) == null ? null : new JsonPrimitive(walk.a.display(parameter)));
+    private static Double option(List<Map.Entry<String, Double>> options, String text, boolean fallback) {
         List<Double> hits = matches(options, text, false);
         if (hits.isEmpty()) hits = matches(options, text, true);
-        if (hits.size() != 1) {
-            List<String> labels = new ArrayList<>();
-            for (Map.Entry<String, Double> entry : options) labels.add(entry.getKey());
-            throw Errors.notApplied(
-                    Reason.UNSUPPORTED_UNIT,
-                    (hits.isEmpty() ? "No option is labelled \"" : "Several options match \"") + text
-                            + "\"; the options are " + labels + ".");
-        }
-        return hits.get(0);
+        if (hits.size() == 1) return hits.get(0);
+        if (hits.isEmpty() && fallback) return null;
+        List<String> labels = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : options) labels.add(entry.getKey());
+        throw Errors.notApplied(
+                Reason.UNSUPPORTED_UNIT,
+                (hits.isEmpty() ? "No option is labelled \"" : "Several options match \"") + text
+                        + "\"; the options are " + labels + ".");
     }
 
     /** The values of the options whose label is the text, exactly or folded. */
@@ -618,6 +662,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     scheduler.schedule(
                             op,
                             () -> new DisplaySolver(scheduler, op, port, wanted, outcome -> {
+                                        String observedDisplay = observedDisplay(port, outcome);
                                         release.run();
                                         finishSolve(
                                                 op,
@@ -625,6 +670,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                                 text,
                                                 wanted,
                                                 port.observed(),
+                                                observedDisplay,
                                                 outcome,
                                                 Verification.NATIVE_READBACK,
                                                 port::provenance);
@@ -643,12 +689,25 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 + " shows one (\"-4.00\") or a ratio (\"1:4\"), not \"" + text + "\"";
     }
 
+    /**
+     * The display text matching the parameter's current value after a solve: {@code solved.observedDisplay} on success,
+     * the port's actual current display on a synchronous or non-dispatched failure, and null when an async display has
+     * not followed the restore (leaving {@code solved.observedDisplay} on {@code displayWrite} only).
+     */
+    private static String observedDisplay(DisplaySolver.Port port, DisplaySolver.Result solved) {
+        if (solved.ok) return solved.observedDisplay;
+        if (solved.dispatched && port.asyncDisplay()) return null;
+        JsonElement display = port.display();
+        return display == null || display.isJsonNull() ? null : display.getAsString();
+    }
+
     private static void finishSolve(
             HostOperation op,
             JsonObject ref,
             String text,
             DisplayScale.Quantity wanted,
             Double value,
+            String observedDisplay,
             DisplaySolver.Result solved,
             Verification how,
             Consumer<JsonObject> provenance) {
@@ -656,8 +715,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         Outcome outcome = solved.ok
                 ? solved.dispatched ? Outcome.APPLIED : Outcome.ALREADY_MATCHED
                 : !solved.dispatched || solved.restored ? Outcome.NOT_APPLIED : Outcome.UNKNOWN;
-        JsonObject result =
-                result(ref, asked, value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
+        JsonObject result = result(ref, asked, value, observedDisplay, outcome, solved.ok ? null : solved.reason, how);
         if (outcome == Outcome.APPLIED) provenance.accept(result);
         if (solved.failure != null) result.addProperty("failure", solved.failure);
         if (solved.approximate) {
@@ -826,9 +884,18 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 }
             };
             new DisplaySolver(scheduler, op, port, wanted, outcome -> {
+                        String observedDisplay = observedDisplay(port, outcome);
                         releaseDisplays(op, source);
                         finishSolve(
-                                op, ref, text, wanted, parameter.value, outcome, Verification.API_READBACK, r -> {});
+                                op,
+                                ref,
+                                text,
+                                wanted,
+                                parameter.value,
+                                observedDisplay,
+                                outcome,
+                                Verification.API_READBACK,
+                                r -> {});
                     })
                     .start();
         });

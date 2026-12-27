@@ -77,6 +77,16 @@ public final class DisplayScaleTest {
         assertFalse(DisplayScale.reads("-inf dB", "-60.0 dB"), "and not as the floor of a finite range");
         assertTrue(DisplayScale.reads("4:1", "1:4.00"), "a ratio reads either way round");
         assertFalse(DisplayScale.reads("4:1", "1:2.00"));
+        assertTrue(DisplayScale.reads("4", "1:4.00"), "a plain number reads a ratio's strength, not the 1 side");
+        assertFalse(DisplayScale.reads("1", "1:4.00"), "1 does not read as 1:4.00");
+        assertTrue(DisplayScale.reads("1", "1:1.00"), "1 reads as 1:1.00");
+        assertTrue(DisplayScale.reads("4.0", "1:4.04"), "plain number vs ratio compares to coarser resolution");
+        assertFalse(DisplayScale.reads("4.0", "1:4.20"));
+        assertFalse(DisplayScale.reads("4.00", "1:4.02"), "ratio resolution comes from the strength side");
+        assertTrue(DisplayScale.reads("4", "4.00:1"), "plain number reads reversed ratio too");
+        assertTrue(DisplayScale.reads("1.5", "2:3"), "plain number reads non-unit ratio strength");
+        assertFalse(DisplayScale.reads("-4", "1:4.00"), "negative plain number never reads as a ratio");
+        assertFalse(DisplayScale.reads("1:4", "4.00"), "ratio request does not read as a plain number");
         assertTrue(DisplayScale.otherUnit("4:1", "-6 dB"), "a ratio is its own unit");
         assertTrue(DisplayScale.otherUnit("800 Hz", "-6 dB"));
         assertFalse(DisplayScale.otherUnit("800 Hz", "1.2 kHz"), "kHz is hertz");

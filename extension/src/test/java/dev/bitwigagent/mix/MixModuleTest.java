@@ -1092,6 +1092,67 @@ public final class MixModuleTest {
     }
 
     @Test
+    void repeatedMinusInfDisplayWritesAreAlreadyMatchedOnTracksAndSends() {
+        HostFixture f = new HostFixture();
+        FakeHost volumeParam = f.tracks[0].child("volume");
+        FakeHost volume = volumeParam.child("value");
+        FakeHost volumeDisplay = volumeParam.child("displayedValue");
+        volume.afterWrite = () -> {
+            double v = ((Number) volume.data).doubleValue();
+            volumeDisplay.emit(
+                    v <= 0 ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v) + 6));
+        };
+        FakeHost send = f.tracks[0].child("sendBank").item(0);
+        FakeHost sendValue = send.child("value");
+        FakeHost sendDisplay = send.child("displayedValue");
+        sendValue.afterWrite = () -> {
+            double v = ((Number) sendValue.data).doubleValue();
+            sendDisplay.emit(v <= 0 ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v)));
+        };
+        MixModule module = f.services.mix();
+
+        JsonObject trackReq = set(HostFixture.A, "{\"volume\":{\"display\":\"-inf dB\"}}");
+        JsonObject firstTrack = f.settle(module, "tracks.set", trackReq);
+        assertEquals("applied", firstTrack.get("outcome").getAsString(), firstTrack.toString());
+        assertEquals("applied", outcome(firstTrack, "volume"));
+        int trackWrites = volume.writes;
+        assertTrue(trackWrites >= 1);
+
+        JsonObject secondTrack = f.settle(module, "tracks.set", trackReq);
+        assertEquals("already_matched", secondTrack.get("outcome").getAsString(), secondTrack.toString());
+        assertEquals("already_matched", outcome(secondTrack, "volume"));
+        assertEquals(
+                0,
+                secondTrack
+                        .getAsJsonObject("displayWrite")
+                        .getAsJsonObject("volume")
+                        .get("probes")
+                        .getAsInt());
+        assertEquals(trackWrites, volume.writes, "no-op -inf dB track write dispatches nothing");
+
+        JsonObject sendRef = Refs.send(HostFixture.track(HostFixture.A), 0, "Reverb");
+        JsonObject sendReq = HostFixture.json("{\"value\":{\"display\":\"-inf dB\"}}");
+        sendReq.add("target", sendRef);
+        JsonObject firstSend = f.settle(module, "tracks.sends.set", sendReq);
+        assertEquals("applied", firstSend.get("outcome").getAsString(), firstSend.toString());
+        assertEquals("applied", outcome(firstSend, "value"));
+        int sendWrites = sendValue.writes;
+        assertTrue(sendWrites >= 1);
+
+        JsonObject secondSend = f.settle(module, "tracks.sends.set", sendReq);
+        assertEquals("already_matched", secondSend.get("outcome").getAsString(), secondSend.toString());
+        assertEquals("already_matched", outcome(secondSend, "value"));
+        assertEquals(
+                0,
+                secondSend
+                        .getAsJsonObject("displayWrite")
+                        .getAsJsonObject("value")
+                        .get("probes")
+                        .getAsInt());
+        assertEquals(sendWrites, sendValue.writes, "no-op -inf dB send write dispatches nothing");
+    }
+
+    @Test
     void tracksGetMapsSendsToReadableEffectTracksInPositionOrder() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();
