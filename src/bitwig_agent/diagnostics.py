@@ -331,6 +331,10 @@ def _collect_log(
     return result
 
 
+def _now() -> datetime:
+    return datetime.now()
+
+
 async def diagnostics(
     client: Any,
     args: dict[str, Any],
@@ -338,7 +342,7 @@ async def diagnostics(
     *,
     status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    now = datetime.now()
+    now = _now()
     path = next((p for p in candidates() if p.is_file()), None)
     if path is None:
         return {

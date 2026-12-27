@@ -36,6 +36,11 @@ class Bridge:
         return {"instance": self.instance}
 
 
+@pytest.fixture(autouse=True)
+def freeze_now(monkeypatch):
+    monkeypatch.setattr(diagnostics, "_now", lambda: NOW)
+
+
 @pytest.fixture
 def log(tmp_path, monkeypatch):
     path = tmp_path / "BitwigStudio.log"

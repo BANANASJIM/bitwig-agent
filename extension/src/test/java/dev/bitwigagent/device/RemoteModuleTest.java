@@ -710,15 +710,25 @@ public final class RemoteModuleTest {
         DeviceFixture f = DeviceFixture.twins();
         rebind(f, 1);
         f.flush();
-        get(f, 1);
+        JsonObject current = get(f, 1);
         f.pages[1].child("selectedPageIndex").notifyWrites = false;
-        HostOperation page =
-                f.run(f.remote, "devices.remote.get", params("target", f.twin(1), "page", 0), f.host.tasks.after(20));
-        assertRpcError("not_observed", page);
+        JsonObject samePage = f.finish(
+                f.run(f.remote, "devices.remote.get", params("target", f.twin(1), "page", 0), f.host.tasks.after(20)));
+        assertEquals(0, samePage.getAsJsonObject("page").get("index").getAsInt());
+        assertEquals(
+                0,
+                f.pages[1].child("selectedPageIndex").writes,
+                "a flushed already-settled page needs no no-op switch that the host will not echo");
+        HostOperation writeSamePage = run(f, ref(current, 0), .8);
+        assertEquals("applied", f.finish(writeSamePage).get("outcome").getAsString());
+        assertEquals(1, f.controls[1][0].child("value").writes, "a write on the settled page reaches the control");
+        HostOperation otherPage =
+                f.run(f.remote, "devices.remote.get", params("target", f.twin(1), "page", 1), f.host.tasks.after(20));
+        assertRpcError("not_observed", otherPage);
         assertEquals(
                 1,
                 f.pages[1].child("selectedPageIndex").writes,
-                "a recovered unchanged page index also needs a fresh observer, not a false verified no-op");
+                "switching to a different page still requires a fresh observer");
 
         DeviceFixture mapped = DeviceFixture.twins();
         mapped.controls[1][0].child("isBeingMapped").emit(true);

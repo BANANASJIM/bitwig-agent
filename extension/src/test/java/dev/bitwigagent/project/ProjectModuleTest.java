@@ -13,6 +13,7 @@ import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.recovery.JobsModule;
 import java.io.IOException;
 import java.nio.file.*;
@@ -683,8 +684,55 @@ public final class ProjectModuleTest {
                 "the controller reads the opened project's name: " + result);
         assertEquals(other.toString(), result.get("selectedFile").getAsString());
         assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals(
+                Boolean.TRUE,
+                sim.fixture.services.projectState.readiness().ready,
+                "project.open waits for projectReady before returning applied");
         assertOutcome("already_matched", sim.open(sim.file, 5000));
         assertEquals(1, sim.dispatches, "the open project's own file sends nothing");
+    }
+
+    @Test
+    void anOpenReturnsUnknownWhenReadinessDoesNotSettleBeforeDeadline() throws IOException {
+        Sim sim = new Sim();
+        sim.openProject("Song");
+        Path other = sim.root.resolve("Other/Other.bwproject");
+        Files.createDirectories(other.getParent());
+        Files.write(other, new byte[] {1});
+        JsonObject result = assertUnknown("not_observed", sim.open(other, 150));
+        assertTrue(
+                result.get("message").getAsString().contains("readiness has not settled"),
+                "deadline before 3s settle window reports unsettled readiness: " + result);
+        assertEquals(Boolean.FALSE, sim.fixture.services.projectState.readiness().ready);
+    }
+
+    @Test
+    void lateSaveVerificationDoesNotClearAnotherTabsSettleWindow() throws IOException {
+        Sim sim = new Sim();
+        sim.openProject("Draft");
+        sim.silent = true;
+        Path savedPath = sim.root.resolve("Song/Song.bwproject");
+        HostOperation first = sim.start(savedPath, false, 150);
+        sim.drainUntil(first);
+        assertRunning(first);
+        // Save finishes on disk while the user switches to a different tab sharing the same project name.
+        Files.createDirectories(savedPath.getParent());
+        Files.createFile(savedPath.getParent().resolve(ProjectSaveAsPlan.MARKER));
+        Files.write(savedPath, new byte[] {42});
+        sim.late.completed();
+        Path otherTab = sim.root.resolve("Elsewhere/Song.bwproject");
+        Files.createDirectories(otherTab.getParent());
+        Files.write(otherTab, new byte[] {99});
+        sim.file = otherTab;
+        sim.fixture.application.child("projectName").emit("Song");
+        sim.fixture.project.child("isModified").emit(false);
+
+        JsonObject job = sim.job("saveAs:t:1");
+        assertEquals("applied", job.get("outcome").getAsString());
+        assertEquals(
+                Boolean.FALSE,
+                sim.fixture.services.projectState.readiness().ready,
+                "a late save verification must not clear another tab's settle window");
     }
 
     @Test
@@ -744,6 +792,15 @@ public final class ProjectModuleTest {
         HostOperation saveAsOp = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
         sim.drain();
         assertOutcome("applied", saveAsOp);
+        ProjectState.Readiness afterSaveAs = sim.fixture.services.projectState.readiness();
+        assertEquals(
+                Boolean.TRUE,
+                afterSaveAs.ready,
+                "project.saveAs leaves projectReady true once the verified rename completes");
+        assertTrue(
+                afterSaveAs.changedMsAgo < 3000L,
+                "settling saveAs keeps the real observed project-change timestamp instead of backdating it: "
+                        + afterSaveAs.changedMsAgo);
 
         sim.fixture.project.child("isModified").emit(true);
         JsonObject saved = assertOutcome("applied", sim.call("project.save", 5000));

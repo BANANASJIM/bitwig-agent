@@ -20,6 +20,8 @@ public final class ProjectState {
     private volatile boolean nameObserved;
     private volatile String observedName;
     private volatile long changedAt;
+    private volatile long nameSequence;
+    private volatile long settledSequence = -1;
     private volatile Boolean modified;
     private volatile long modifiedSequence;
 
@@ -34,7 +36,10 @@ public final class ProjectState {
         application.projectName().markInterested();
         application.projectName().addValueObserver((StringValueChangedCallback) value -> {
             String name = String.valueOf(value);
-            if (!nameObserved || !name.equals(observedName)) changedAt = scheduler.now();
+            if (!nameObserved || !name.equals(observedName)) {
+                changedAt = scheduler.now();
+                nameSequence++;
+            }
             observedName = name;
             nameObserved = true;
         });
@@ -45,9 +50,11 @@ public final class ProjectState {
      *  so readiness is "name observed, track bank sized, no name change in the last SETTLE_NANOS". Controller thread only. */
     public Readiness readiness() {
         long now = scheduler.now();
+        long seq = nameSequence;
         Long sinceMs = nameObserved ? TimeUnit.NANOSECONDS.toMillis(now - changedAt) : null;
         if (!nameObserved) return new Readiness(null, "project_name_unobserved", sinceMs);
-        if (now - changedAt < SETTLE_NANOS) return new Readiness(false, "project_changed_settling", sinceMs);
+        if (now - changedAt < SETTLE_NANOS && settledSequence != seq)
+            return new Readiness(false, "project_changed_settling", sinceMs);
         if (!window.observed()) return new Readiness(false, "track_bank_unobserved", sinceMs);
         return new Readiness(true, "settled", sinceMs);
     }
@@ -98,5 +105,19 @@ public final class ProjectState {
 
     public long modifiedSequence() {
         return modifiedSequence;
+    }
+
+    public long nameSequence() {
+        return nameSequence;
+    }
+
+    /**
+     * Exempts only the name transition completed by a verified agent-initiated save/saveAs from the heuristic settle
+     * window, without altering the observed project-change timestamp.
+     */
+    public void settleExpectedName(String expectedName, String startedName, long startedSequence) {
+        long seq = nameSequence;
+        long expectedSeq = expectedName.equals(startedName) ? startedSequence : startedSequence + 1;
+        if (nameObserved && expectedName.equals(observedName) && seq == expectedSeq) settledSequence = seq;
     }
 }
