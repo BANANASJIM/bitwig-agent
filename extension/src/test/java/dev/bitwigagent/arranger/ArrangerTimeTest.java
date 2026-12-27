@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.HostFixture;
+import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.host.ProjectState;
+import dev.bitwigagent.rpc.RpcServer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -205,5 +208,93 @@ public final class ArrangerTimeTest {
         assertRpcError("target_not_found", start("insertSilence", gone));
         assertEquals(0, lanes.writes);
         assertEquals(new ArrayList<>(List.of(0.0, 16.0)), starts(A));
+    }
+
+    private static ArrangerTime.Access queued(ArrangerLanes delegate, List<Runnable> queue) {
+        return new ArrangerTime.Access() {
+            @Override
+            public void execute(Runnable work) {
+                queue.add(work);
+            }
+
+            @Override
+            public List<List<JsonObject>> rows(List<Object> trackProxies, List<String> ids, Runnable check) {
+                return delegate.rows(trackProxies, ids, check);
+            }
+
+            @Override
+            public Object prior(List<Object> trackProxies, List<String> ids, Runnable check) {
+                return delegate.prior(trackProxies, ids, check);
+            }
+
+            @Override
+            public boolean restore(Object prior, Runnable check) {
+                return delegate.restore(prior, check);
+            }
+
+            @Override
+            public List<List<JsonObject>> run(
+                    String op,
+                    List<Object> trackProxies,
+                    List<String> ids,
+                    double start,
+                    double end,
+                    Runnable check,
+                    Runnable beforeWrite) {
+                return delegate.run(op, trackProxies, ids, start, end, check, beforeWrite);
+            }
+        };
+    }
+
+    @Test
+    void abandonedTimeCommandDoesNotOverwriteNewerSelectionOrPlayPosition() {
+        // Case 1: abandoned while the native command is in flight — child step is fenced so done/putBack never run.
+        List<Runnable> nativeQueue = new ArrayList<>();
+        ArrangerTime queuedTime = f.services.arrangerTime(null, queued(lanes, nativeQueue));
+        f.transport.child("playPosition").emit(3.0);
+        HostOperation[] inFlight = new HostOperation[1];
+        lanes.onCommand = (start, end) -> {
+            f.transport.child("playPosition").emit(start);
+            ((RpcServer.Expiring) inFlight[0].result).abandon(Errors.of(Reason.DEADLINE, "timed out", true));
+            lanes.selection = "newer selection";
+            f.transport.child("playPosition").emit(42.0);
+        };
+        inFlight[0] = f.submit(queuedTime, "arranger.time", params("range", range(8, 16, A), "op", "insertSilence"));
+        f.next();
+        assertEquals(1, nativeQueue.size());
+        nativeQueue.remove(0).run();
+        while (!f.tasks.isEmpty() || !nativeQueue.isEmpty()) {
+            if (!nativeQueue.isEmpty()) nativeQueue.remove(0).run();
+            if (!f.tasks.isEmpty()) f.next();
+        }
+        assertEquals(0, lanes.restores, "abandoned write must not restore stale selection");
+        assertEquals("newer selection", lanes.selection);
+        assertEquals(42.0, position());
+        assertFalse(f.services.holds.held("arranger.pending"), "pending hold released on abandonment");
+        assertTrue(
+                f.services.holds.held("arranger.quarantine"), "quarantine stays held when abandoned before readback");
+        f.services.holds.ack("arranger.quarantine");
+
+        // Case 2: abandoned after done queued putBack's native restore, before restore/position run.
+        lanes.onCommand = (start, end) -> f.transport.child("playPosition").emit(start);
+        f.transport.child("playPosition").emit(5.0);
+        lanes.selection = "prior selection";
+        HostOperation duringRestore =
+                f.submit(queuedTime, "arranger.time", params("range", range(0, 8, B), "op", "insertSilence"));
+        f.next();
+        assertEquals(1, nativeQueue.size());
+        nativeQueue.remove(0).run();
+        f.next();
+        assertEquals(1, nativeQueue.size(), "putBack queued native selection restore");
+        ((RpcServer.Expiring) duringRestore.result).abandon(Errors.of(Reason.DEADLINE, "timed out", true));
+        lanes.selection = "newest selection";
+        f.transport.child("playPosition").emit(64.0);
+        while (!f.tasks.isEmpty() || !nativeQueue.isEmpty()) {
+            if (!nativeQueue.isEmpty()) nativeQueue.remove(0).run();
+            if (!f.tasks.isEmpty()) f.next();
+        }
+        assertEquals(0, lanes.restores, "abandoned putBack must skip native selection restore");
+        assertEquals("newest selection", lanes.selection);
+        assertEquals(64.0, position(), "abandoned putBack must skip playhead restore");
     }
 }

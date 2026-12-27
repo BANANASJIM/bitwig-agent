@@ -96,14 +96,21 @@ public final class HostOperationTest {
         parent.transport = MethodSpecs.Transport.STOPPED;
 
         HostOperation child = parent.child();
+        HostOperation grandchild = child.child();
         assertEquals(12345L, child.deadline);
         assertEquals("arranger.list", child.inspect);
         assertSame(snapshot, child.safetyAtEnqueue);
         assertEquals(MethodSpecs.Transport.STOPPED, child.transport);
         assertFalse(parent.dispatched());
+        assertFalse(child.isTerminal());
+        assertFalse(grandchild.isTerminal());
         child.markDispatched();
         assertTrue(child.dispatched());
         assertTrue(parent.dispatched());
+        ((dev.bitwigagent.rpc.RpcServer.Expiring) parent.result).abandon(Errors.of(Reason.DEADLINE, "timed out", true));
+        assertTrue(parent.isTerminal());
+        assertTrue(child.isTerminal(), "abandoning parent fences child operations");
+        assertTrue(grandchild.isTerminal(), "abandoning parent fences nested child operations");
     }
 
     @Test
@@ -117,18 +124,21 @@ public final class HostOperationTest {
         dispatched.markDispatched();
         dispatched.job = dev.bitwigagent.recovery.JobsModule.job("render:7", "export.audio", "unknown");
         RpcException deadline = Errors.of(Reason.DEADLINE, "timed out", true);
-        ((dev.bitwigagent.rpc.RpcServer.Expiring) dispatched.result).abandon(deadline);
+        JsonObject wire = ((dev.bitwigagent.rpc.RpcServer.Expiring) dispatched.result).abandon(deadline);
+        assertNotNull(wire);
         assertTrue(dispatched.isTerminal());
         assertTrue(dispatched.result.isDone());
         assertFalse(dispatched.result.isCancelled());
         assertFalse(witnessed[0]);
         JsonObject unknown = dispatched.result.join();
+        assertEquals(unknown, wire);
+        assertNotSame(unknown, wire, "wire payload is a defensive copy");
         assertEquals("unknown", unknown.get("outcome").getAsString());
         assertEquals("deadline", unknown.get("reason").getAsString());
         assertEquals("status", unknown.get("next").getAsString());
         assertEquals("render:7", unknown.getAsJsonObject("job").get("id").getAsString());
         assertFalse(dispatched.result.complete(result(Outcome.NOT_APPLIED)));
-        ((dev.bitwigagent.rpc.RpcServer.Expiring) dispatched.result).abandon(deadline);
+        assertNull(((dev.bitwigagent.rpc.RpcServer.Expiring) dispatched.result).abandon(deadline));
 
         HostOperation stalledWitness = new HostOperation(Long.MAX_VALUE, "status");
         List<Runnable> held = new ArrayList<>();
@@ -137,7 +147,7 @@ public final class HostOperationTest {
         assertTrue(stalledWitness.result.complete(result(Outcome.UNKNOWN)));
         assertTrue(stalledWitness.isTerminal());
         assertFalse(stalledWitness.result.isDone());
-        ((dev.bitwigagent.rpc.RpcServer.Expiring) stalledWitness.result).abandon(deadline);
+        assertNotNull(((dev.bitwigagent.rpc.RpcServer.Expiring) stalledWitness.result).abandon(deadline));
         assertTrue(stalledWitness.result.isDone());
         assertFalse(stalledWitness.result.isCancelled());
         assertEquals("deadline", stalledWitness.result.join().get("reason").getAsString());
@@ -146,7 +156,7 @@ public final class HostOperationTest {
 
         HostOperation read = new HostOperation(Long.MAX_VALUE);
         RpcException readDeadline = Errors.notApplied(Reason.DEADLINE, "read timed out");
-        ((dev.bitwigagent.rpc.RpcServer.Expiring) read.result).abandon(readDeadline);
+        assertNull(((dev.bitwigagent.rpc.RpcServer.Expiring) read.result).abandon(readDeadline));
         assertTrue(read.result.isCompletedExceptionally());
         assertFalse(read.result.isCancelled());
         assertEquals(Reason.DEADLINE, Errors.cause(assertThrows(RuntimeException.class, read.result::join)).reason);

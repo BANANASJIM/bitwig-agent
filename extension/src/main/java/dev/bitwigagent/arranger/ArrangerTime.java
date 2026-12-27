@@ -174,12 +174,19 @@ public final class ArrangerTime implements HostModule {
      * operations, recording each in {@code out} ({@code selectionSideEffect}, {@code positionSideEffect}), then answers.
      */
     private void putBack(HostOperation op, Access access, Object prior, double position, JsonObject out) {
+        if (op.isTerminal()) return;
         ArrangerRestore.run(
                 scheduler,
                 access::execute,
                 List.of(new ArrangerRestore.Item(
-                        "selectionSideEffect", "restored", "replaced", check -> access.restore(prior, check))),
+                        "selectionSideEffect",
+                        "restored",
+                        "replaced",
+                        check -> !op.isTerminal() && access.restore(prior, check))),
                 out,
-                put -> ArrangerRestore.position(scheduler, transport, position, put, op.result::complete));
+                put -> {
+                    if (op.isTerminal()) return;
+                    ArrangerRestore.position(scheduler, transport, position, put, op.result::complete);
+                });
     }
 }

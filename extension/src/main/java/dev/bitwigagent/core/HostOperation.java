@@ -95,9 +95,9 @@ public final class HostOperation {
         }
 
         @Override
-        public void abandon(RpcException error) {
+        public JsonObject abandon(RpcException error) {
             synchronized (HostOperation.this) {
-                if (isDone()) return;
+                if (isDone()) return null;
                 terminal = true;
                 witness = null;
             }
@@ -105,12 +105,15 @@ public final class HostOperation {
                 JsonObject unknown = Errors.unknownResult(error, inspect);
                 if (job != null) unknown.add("job", job);
                 super.complete(unknown);
-            } else super.completeExceptionally(error);
+                return unknown.deepCopy();
+            }
+            super.completeExceptionally(error);
+            return null;
         }
     }
 
     public boolean isTerminal() {
-        return terminal || result.isDone();
+        return terminal || result.isDone() || (parent != null && parent.isTerminal());
     }
 
     public boolean dispatched() {

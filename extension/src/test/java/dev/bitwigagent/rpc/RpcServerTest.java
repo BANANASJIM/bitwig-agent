@@ -432,6 +432,18 @@ public final class RpcServerTest {
             server.start();
             JsonObject response = call(server, request("stuck", "{}", "100").replace("status", "export.audio"));
             unknown(response, "deadline");
+            JsonObject wireResult = response.getAsJsonObject("result");
+            assertEquals(
+                    SPECS.get("export.audio").inspect,
+                    wireResult.get("next").getAsString(),
+                    "wire response keeps recovery next");
+            assertEquals(
+                    "render:42",
+                    wireResult.getAsJsonObject("job").get("id").getAsString(),
+                    "wire response carries abandoned job descriptor");
+            assertEquals(
+                    "export.audio",
+                    wireResult.getAsJsonObject("job").get("method").getAsString());
 
             HostOperation op = captured.get();
             assertNotNull(op);
@@ -452,7 +464,12 @@ public final class RpcServerTest {
                     holds.ack(TrackFactories.SLICE),
                     "clips.slice promoted to ackable");
 
-            unknown(call(server, request("default-hook", "{}", "100").replace("status", "ack")), "deadline");
+            JsonObject fallback =
+                    call(server, request("default-hook", "{}", "100").replace("status", "ack"));
+            unknown(fallback, "deadline");
+            assertEquals(
+                    "status", fallback.getAsJsonObject("result").get("next").getAsString());
+            assertFalse(fallback.getAsJsonObject("result").has("job"));
         }
     }
 
