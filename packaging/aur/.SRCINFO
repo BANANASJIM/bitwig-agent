@@ -1,6 +1,6 @@
 pkgbase = bitwig-agent
 	pkgdesc = Thin MCP/CLI bridge and controller extension for Bitwig Studio
-	pkgver = 0.10.2
+	pkgver = 0.10.3
 	pkgrel = 1
 	url = https://github.com/BANANASJIM/bitwig-agent
 	arch = any
@@ -28,9 +28,9 @@ pkgbase = bitwig-agent
 	optdepends = python-numpy: audio analyze
 	optdepends = python-scipy: audio analyze
 	optdepends = python-soundfile: audio analyze
-	noextract = BitwigAgent-0.10.2.bwextension
-	source = https://github.com/BANANASJIM/bitwig-agent/releases/download/v0.10.2/bitwig_agent-0.10.2.tar.gz
-	source = BitwigAgent-0.10.2.bwextension::https://github.com/BANANASJIM/bitwig-agent/releases/download/v0.10.2/BitwigAgent.bwextension
+	noextract = BitwigAgent-0.10.3.bwextension
+	source = https://github.com/BANANASJIM/bitwig-agent/releases/download/v0.10.3/bitwig_agent-0.10.3.tar.gz
+	source = BitwigAgent-0.10.3.bwextension::https://github.com/BANANASJIM/bitwig-agent/releases/download/v0.10.3/BitwigAgent.bwextension
 	sha256sums = 69c8024e6b0053f7c07bf364da72e89bf699a27a9d0faa55085b1970e410569c
 	sha256sums = 19746122c8e42e67cd8680418439018ffae9aa4a54af9c0c91a3ec6891030b20
 
