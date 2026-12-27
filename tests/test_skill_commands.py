@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shlex
 import subprocess
@@ -20,11 +21,22 @@ from bitwig_agent.protocol.registry import TOOLS
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "bitwig-agent"
 FILES = sorted(SKILL.rglob("*.md"))
+_GIT_ENV_OVERRIDES = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    }
+)
 
 
 def _doc_files() -> list[Path]:
     if (ROOT / ".git").exists():
-        out = subprocess.check_output(["git", "ls-files", "-z", "docs"], cwd=ROOT, text=True)
+        env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_OVERRIDES}
+        out = subprocess.check_output(["git", "ls-files", "-z", "docs"], cwd=ROOT, env=env, text=True)
         tracked = [ROOT / p for p in out.split("\0") if p.endswith(".md") and (ROOT / p).is_file()]
         return [ROOT / "USAGE.md", ROOT / "README.md", *sorted(tracked)]
     return [

@@ -316,11 +316,12 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                                                 .projectName()
                                                                 .get())
                                                         && !Boolean.FALSE.equals(projectState.readiness().ready))),
-                                done -> finishOpen(op, opening, name, file, bridge));
+                                done -> finishOpen(op, opening, name, file, bridge, done));
                 });
     }
 
-    private void finishOpen(HostOperation op, Opening opening, String name, Path file, SaveAsAccess bridge) {
+    private void finishOpen(
+            HostOperation op, Opening opening, String name, Path file, SaveAsAccess bridge, boolean settled) {
         String failure = opening.done ? opening.failure : null;
         if (failure != null && opening.refused) {
             op.result.completeExceptionally(
@@ -333,7 +334,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                     "Bitwig failed to open the project: " + failure + ". Inspect status.projectName; never retry."));
             return;
         }
-        if (opening.done && name.equals(application.projectName().get())) {
+        if (settled && opening.done && name.equals(application.projectName().get())) {
             scheduler.afterNative(
                     op,
                     bridge::execute,
@@ -341,12 +342,15 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                     selected -> completeSelected(op, file, name, selected, bridge));
             return;
         }
-        JsonObject result = Errors.unknownResult(Errors.unknown(
-                Reason.NOT_OBSERVED,
-                (opening.done ? "Bitwig reported the project open" : "Bitwig has not reported the project open")
+        String detail = opening.done && name.equals(application.projectName().get())
+                ? "Bitwig reported the project open and the project name is " + name
+                        + ", but project readiness has not settled yet (" + projectState.readiness().reason
+                        + "). Poll status until projectReady is true; never retry."
+                : (opening.done ? "Bitwig reported the project open" : "Bitwig has not reported the project open")
                         + " but the controller's project name is not " + name
                         + " yet. A dialog (missing files, a newer version) may be waiting; inspect status.projectName,"
-                        + " never retry."));
+                        + " never retry.";
+        JsonObject result = Errors.unknownResult(Errors.unknown(Reason.NOT_OBSERVED, detail));
         op.result.complete(opened(result, name, file, bridge));
     }
 
@@ -397,8 +401,8 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     /** One project.saveAs or project.save {collect}: its plan once resolved, and Bitwig's completion callback. */
     private final class SaveJob implements Completion {
         final String id = JobsModule.id(kind(), session, ++sequence);
-        final String method, target;
-        final long started = scheduler.now();
+        final String method, target, startedName;
+        final long started = scheduler.now(), startedNameSequence;
         final Collect collect;
         volatile ProjectSaveAsPlan plan;
         volatile boolean dispatched, done, refused, returned, abandoned;
@@ -409,6 +413,8 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             this.method = method;
             this.target = target;
             this.collect = collect;
+            this.startedName = projectState.projectName();
+            this.startedNameSequence = projectState.nameSequence();
         }
 
         void failWithoutRelease(String message) {
@@ -618,11 +624,12 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 done -> finishSaveAs(op, current, bridge));
     }
 
-    private JsonObject verify(SaveJob current, SaveAsAccess bridge) {
+    private JsonObject verify(SaveJob current, SaveAsAccess bridge, boolean settleReady) {
         JsonObject cached = current.verified;
         if (cached != null) return cached.deepCopy();
         if (!saveObserved(current.plan)) return null;
-        projectState.settleExpectedName(current.plan.name);
+        if (settleReady)
+            projectState.settleExpectedName(current.plan.name, current.startedName, current.startedNameSequence);
         JsonObject result = Results.outcome(Outcome.APPLIED, Verification.FILE_READBACK);
         evidence(result, current, bridge);
         current.verified = result;
@@ -655,9 +662,15 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             return;
         }
         if (done) {
-            JsonObject verified = verify(current, bridge);
-            if (verified != null) {
-                op.result.complete(verified);
+            if (current.verified != null) {
+                op.result.complete(current.verified.deepCopy());
+                return;
+            }
+            if (saveObserved(current.plan)) {
+                scheduler.afterNative(op, bridge::execute, () -> bridge.projectFile(project), selected -> {
+                    JsonObject verified = verify(current, bridge, current.plan.file.equals(selected));
+                    op.result.complete(verified != null ? verified : running(current, "verifying"));
+                });
                 return;
             }
         }
@@ -723,10 +736,26 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         SaveAsAccess bridge = access.get(op);
         String failure = current.failure;
         if (failure == null) {
-            JsonObject verified = verify(current, bridge);
-            if (verified != null) {
-                op.result.complete(
-                        JobsModule.ended(verified, current.id, current.method, "completed", current.abandoned));
+            if (current.verified != null) {
+                op.result.complete(JobsModule.ended(
+                        current.verified.deepCopy(), current.id, current.method, "completed", current.abandoned));
+                return;
+            }
+            if (saveObserved(current.plan)) {
+                scheduler.afterNative(op, bridge::execute, () -> bridge.projectFile(project), selected -> {
+                    JsonObject verified = verify(current, bridge, current.plan.file.equals(selected));
+                    if (verified != null) {
+                        op.result.complete(
+                                JobsModule.ended(verified, current.id, current.method, "completed", current.abandoned));
+                        return;
+                    }
+                    JsonObject row = new JsonObject();
+                    Results.stamp(row, Outcome.UNKNOWN, Verification.FILE_READBACK);
+                    row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
+                    evidence(row, current, bridge);
+                    op.result.complete(
+                            JobsModule.ended(row, current.id, current.method, "completed", current.abandoned));
+                });
                 return;
             }
         }
