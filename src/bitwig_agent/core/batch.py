@@ -16,12 +16,12 @@ from typing import Any, NamedTuple
 
 from pydantic import ValidationError
 
-from bitwig_agent.client import HostClient
+from bitwig_agent.client import METHODS, HostClient, _encode_request
+from bitwig_agent.core import composed, views
 from bitwig_agent.core import invoke as call_path
-from bitwig_agent.core import views
 from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
 from bitwig_agent.protocol import TOOLS, validate_call
-from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, worst
+from bitwig_agent.protocol.base import REASONS, ErrorCode, InputError, Outcome, shared_verification, worst
 from bitwig_agent.protocol.batch import BatchCall
 from bitwig_agent.protocol.clips import plain
 from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
@@ -56,7 +56,16 @@ def refusal(method: str, params: Mapping[str, Any]) -> call_path.Error | None:
             f"{method} is a read: a batch runs writes (a read has no outcome to continue or stop on, and later "
             "calls cannot use what it returns); call it on its own"
         )
-    return call_path.check(method, params)
+    prepared = call_path.prepare(method, params)
+    if isinstance(prepared, call_path.Error):
+        return call_path.offer_alternatives(method, params, prepared)
+    arguments, timeout_ms = prepared
+    if method in METHODS and method not in composed.HANDLERS:
+        try:
+            _encode_request(method, arguments, timeout_ms)
+        except InputError as exc:
+            return call_path.invalid_params_error(str(exc))
+    return None
 
 
 ARRANGER_OVERLAP_EPS = 1e-6
@@ -146,27 +155,39 @@ def entry(envelope: call_path.Envelope) -> dict[str, Any]:
     return envelope.result
 
 
-def remaining(calls: Sequence[Mapping[str, Any]], stop: int) -> str:
-    after = range(stop + 2, len(calls) + 1)
+def _remaining(total: int, stop: int) -> str:
+    after = range(stop + 2, total + 1)
     return f"call {after[0]}" if len(after) == 1 else f"calls {after[0]}-{after[-1]}" if after else ""
+
+
+def _not_run_clause(total: int, stop: int) -> str:
+    left = _remaining(total, stop)
+    return f"{left.capitalize()} {'was' if left.startswith('call ') else 'were'} not run." if left else ""
+
+
+def _next_hint_for(total: int, stop: int, method: str, stopped: Mapping[str, Any]) -> str:
+    own = stopped.get("next") or stopped.get("error", {}).get("next")
+    advice = own or "Inspect this entry and the current state before any further write."
+    never = " Never resend it." if stopped.get("outcome") == Outcome.UNKNOWN else ""
+    not_run = _not_run_clause(total, stop)
+    suffix = f" {not_run}" if not_run else ""
+    return f"Call {stop + 1} ({method}) stopped: {advice}{never}{suffix}"
 
 
 def next_hint(calls: Sequence[Mapping[str, Any]], stop: int, stopped: Mapping[str, Any]) -> str:
     """Keep the stopping call's recovery instructions and identify any calls that never ran."""
-    method, left = calls[stop]["method"], remaining(calls, stop)
-    own = stopped.get("next") or stopped.get("error", {}).get("next")
-    advice = own or "Inspect this entry and the current state before any further write."
-    never = " Never resend it." if stopped.get("outcome") == Outcome.UNKNOWN else ""
-    not_run = f" {left.capitalize()} {'was' if left.startswith('call ') else 'were'} not run." if left else ""
-    return f"Call {stop + 1} ({method}) stopped: {advice}{never}{not_run}"
+    return _next_hint_for(len(calls), stop, calls[stop]["method"], stopped)
 
 
-def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelope]) -> dict[str, Any]:
-    """Outcome the worst entry, verification by the leaf rule, reason and next at a stop, then the N entries."""
-    entries = [entry(envelope) for envelope in envelopes]
-    stop = next((i for i, envelope in enumerate(envelopes) if envelope.stops), None)
-    if stop is not None and isinstance(envelopes[stop], call_path.Running):
-        return {"job": entries[stop]["job"], "next": next_hint(calls, stop, entries[stop]), "entries": entries}
+def _running_report(running: Mapping[str, Any], next_text: str, entries: list[dict[str, Any]]) -> dict[str, Any]:
+    top: dict[str, Any] = {"job": running["job"], "next": next_text, "entries": entries}
+    run_id = running.get("runId")
+    if isinstance(run_id, str) and run_id:
+        top["runId"] = run_id
+    return top
+
+
+def _summarize_entries(entries: list[dict[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     outcomes = [e["outcome"] for e in entries if "outcome" in e]  # a dry run carries none
     if outcomes:
@@ -175,12 +196,47 @@ def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelop
         shared = shared_verification(entries) if outcome is Outcome.APPLIED else None
         if shared is not None:
             result["verification"] = shared.value
+    return result
+
+
+def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelope]) -> dict[str, Any]:
+    """Outcome the worst entry, verification by the leaf rule, reason and next at a stop, then the N entries."""
+    entries = [entry(envelope) for envelope in envelopes]
+    stop = next((i for i, envelope in enumerate(envelopes) if envelope.stops), None)
+    if stop is not None and isinstance(envelopes[stop], call_path.Running):
+        return _running_report(entries[stop], next_hint(calls, stop, entries[stop]), entries)
+    result = _summarize_entries(entries)
     if stop is not None:
         stopped = entries[stop]
         if "reason" in stopped:
             result["reason"] = stopped["reason"]
         result["next"] = next_hint(calls, stop, stopped)
     return result | {"entries": entries}
+
+
+def settle_running(
+    entries: Sequence[Mapping[str, Any]],
+    stop: int,
+    method: str,
+    settled: call_path.Result | call_path.Running,
+) -> call_path.Result | call_path.Running:
+    """Reconstruct a batch envelope after following its running entry at `stop`."""
+    updated = [dict(item) for item in entries]
+    updated[stop] = settled.result
+    if isinstance(settled, call_path.Running):
+        return call_path.Running(
+            _running_report(settled.result, _next_hint_for(len(updated), stop, method, settled.result), updated)
+        )
+    result = _summarize_entries(updated)
+    if settled.failed:
+        if "reason" in settled.result:
+            result["reason"] = settled.result["reason"]
+        result["next"] = _next_hint_for(len(updated), stop, method, settled.result)
+    elif stop < len(updated) - 1:
+        if "reason" in updated[stop + 1]:
+            result["reason"] = updated[stop + 1]["reason"]
+        result["next"] = f"Call {stop + 1} ({method}) completed; {_not_run_clause(len(updated), stop)}"
+    return call_path.Result(result | {"entries": updated})
 
 
 def _preflight(calls: Sequence[Mapping[str, Any]]) -> call_path.Error | None:

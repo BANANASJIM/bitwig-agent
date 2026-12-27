@@ -19,7 +19,7 @@ from bitwig_agent.client import HostClient
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.grid.read import GridCall, device_target, host_call, module_names, read_graph
 from bitwig_agent.grid.safety import RECORDING_FLAGS
-from bitwig_agent.protocol.base import Verification
+from bitwig_agent.protocol.base import InputError, Verification
 from bitwig_agent.protocol.limits import MAX_TIMEOUT_MS
 
 AUDIO_OUT = "Audio Out"
@@ -75,6 +75,7 @@ class _Rewire:
     names: dict[str, str]
     original: dict[Input, Source]
     probing: dict[Input, Source]
+    needs_restore: bool = False
 
     @property
     def edits(self) -> list[dict[str, Any]]:
@@ -90,7 +91,18 @@ class _Rewire:
         return _incoming((await read_graph(self.read)).cables, set(self.original))
 
     async def listen(self) -> None:
-        await self._set(self.edits)
+        edits = self.edits
+        if not edits:
+            return
+        self.needs_restore = True
+        try:
+            result = await self.write("grid.connections.set", {"connections": edits})
+        except (BridgeError, InputError):
+            self.needs_restore = False
+            raise
+        if result.get("outcome") == "not_applied" and result.get("mutationDispatched") is False:
+            self.needs_restore = False
+        checks.require_success("grid.connections.set", result)
 
     async def restore(self) -> dict[str, Any]:
         """Put every Audio Out input back. A cable is only cut/rewired when it still shows the original or the probe wiring;
@@ -195,8 +207,7 @@ def _plan_rewire(
 async def _capture(rewire: _Rewire, capture: live.ProbeCapture) -> tuple[dict[str, Any], dict[str, Any]]:
     error: BaseException | None = None
     try:
-        if rewire.edits:
-            await rewire.listen()
+        await rewire.listen()
         captured = checks.require_success("audio.capture", await capture())
     except BaseException as exc:
         error = exc
@@ -213,7 +224,7 @@ def _error_of(error: BaseException | None) -> dict[str, Any] | None:
 
 
 async def _put_back(rewire: _Rewire, capture_error: BaseException | None) -> dict[str, Any]:
-    if not rewire.edits:
+    if not rewire.needs_restore:
         return {"restored": True, "left": [], "changedMeanwhile": []}
     restored: dict[str, Any] = await asyncio.shield(rewire.restore())
     if not restored["restored"]:
@@ -271,10 +282,13 @@ async def probe(client: HostClient, args: dict[str, Any], timeout_ms: int) -> di
                 }
                 analysis = await offline.analyze(analysis_args)
             except BridgeError as exc:
-                if not (playing or rewire.edits):
+                if not (playing or rewire.needs_restore):
                     raise
                 raise changed_before(
-                    exc, transportStopped=playing, cablesChanged=len(rewire.edits), restored=True
+                    exc,
+                    transportStopped=playing,
+                    cablesChanged=len(rewire.edits) if rewire.needs_restore else 0,
+                    restored=True,
                 ) from exc
             except HostChanged as exc:
                 exc.result.setdefault("transportStopped", playing)

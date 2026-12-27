@@ -9,6 +9,7 @@ import sys
 from typing import Any, cast
 
 import pytest
+from audition_support import EXISTING, AuditionHost, Preset, file_insert
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import CallToolRequestParams
@@ -30,7 +31,7 @@ from bitwig_agent.client import BridgeClient, HostClient, is_read_only
 from bitwig_agent.core import batch as core_batch
 from bitwig_agent.core import composed, views
 from bitwig_agent.core import jobs as core_jobs
-from bitwig_agent.core.invoke import Error, Result, Running, invoke, make_client
+from bitwig_agent.core.invoke import Error, Result, Running, _ReadOnlyClient, _select_bridge, invoke, make_client
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.frontends import cli, mcp
 from bitwig_agent.frontends import python as py_frontend
@@ -1144,3 +1145,407 @@ def test_host_client_protocol_and_is_read_only_resolution():
         with pytest.raises(BridgeError) as exc:
             ro_bw.transport.set(tempo=120.0)
         assert exc.value.reason == "read_only"
+
+
+def test_sync_batcher_single_use_and_never_replays_after_unknown_outcome():
+    fake = FakeClient(
+        lambda method, params, timeout_ms: {"outcome": "unknown", "reason": "deadline", "next": "tracks.list"}
+    )
+    with connect(client=fake) as bw:
+        b = bw.batcher()
+        with pytest.raises(UnknownOutcome), b:
+            b.tracks.insert(type="audio", name="Take")
+        assert len(fake.calls) == 1
+        with pytest.raises(RuntimeError, match="single-use"), b:
+            pass
+        assert len(fake.calls) == 1
+        with pytest.raises(RuntimeError, match="consumed"):
+            b.transport.set(tempo=120.0)
+        with pytest.raises(RuntimeError, match="consumed"):
+            b.__exit__(None, None, None)
+
+    ok_fake = FakeClient(lambda *_: {"outcome": "applied", "verification": "api_readback"})
+    with connect(client=ok_fake) as ok_bw:
+        used = ok_bw.batcher()
+        with used:
+            used.transport.set(tempo=120.0)
+        with pytest.raises(RuntimeError, match="single-use"), used:
+            pass
+
+        empty = ok_bw.batcher()
+        with empty:
+            pass
+        with pytest.raises(RuntimeError, match="single-use"), empty:
+            pass
+
+        aborted = ok_bw.batcher()
+
+        def abort_body() -> None:
+            with aborted:
+                aborted.transport.set(tempo=130.0)
+                raise ValueError("boom")
+
+        with pytest.raises(ValueError, match="boom"):
+            abort_body()
+        with pytest.raises(RuntimeError, match="single-use"), aborted:
+            pass
+
+        nested = ok_bw.batcher()
+
+        def reenter_nested() -> None:
+            with nested:
+                nested.transport.set(tempo=135.0)
+                with nested:
+                    pass
+
+        with pytest.raises(RuntimeError, match="single-use"):
+            reenter_nested()
+        assert len(ok_fake.calls) == 1
+
+
+def test_sync_batcher_single_use_after_not_applied():
+    na_fake = FakeClient(lambda *_: {"outcome": "not_applied", "reason": "busy", "message": "Held"})
+    with connect(client=na_fake) as na_bw:
+        b_na = na_bw.batcher()
+        with pytest.raises(NotApplied), b_na:
+            b_na.transport.set(tempo=120.0)
+        with pytest.raises(RuntimeError, match="single-use"), b_na:
+            pass
+        assert len(na_fake.calls) == 1
+
+
+def test_async_batcher_single_use_and_never_replays_after_unknown_outcome():
+    async def check_async() -> None:
+        afake = FakeClient(
+            lambda method, params, timeout_ms: {"outcome": "unknown", "reason": "deadline", "next": "tracks.list"}
+        )
+        async with AsyncBitwig(client=afake) as abw:
+            ab = abw.batcher()
+            with pytest.raises(UnknownOutcome):
+                async with ab:
+                    ab.tracks.insert(type="audio", name="Take")
+            assert len(afake.calls) == 1
+            with pytest.raises(RuntimeError, match="single-use"):
+                async with ab:
+                    pass
+            assert len(afake.calls) == 1
+            with pytest.raises(RuntimeError, match="consumed"):
+                ab.transport.set(tempo=120.0)
+            with pytest.raises(RuntimeError, match="consumed"):
+                await ab.__aexit__(None, None, None)
+
+            ab_abort = abw.batcher()
+
+            async def abort_async_body() -> None:
+                async with ab_abort:
+                    ab_abort.transport.set(tempo=120.0)
+                    raise ValueError("abort")
+
+            with pytest.raises(ValueError, match="abort"):
+                await abort_async_body()
+            with pytest.raises(RuntimeError, match="single-use"):
+                async with ab_abort:
+                    pass
+
+            ab_nested = abw.batcher()
+
+            async def reenter_async_nested() -> None:
+                async with ab_nested:
+                    ab_nested.transport.set(tempo=120.0)
+                    async with ab_nested:
+                        pass
+
+            with pytest.raises(RuntimeError, match="single-use"):
+                await reenter_async_nested()
+            assert len(afake.calls) == 1
+
+    asyncio.run(check_async())
+
+
+def test_python_wait_on_batched_audition_resumes_and_preserves_entries(monkeypatch, clock):
+    run_id = "20261222T010203000000Z-deadbeef"
+    aud_running: dict[str, Any] = {
+        "job": {"id": "render:2", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"presets.audition run={run_id} directory=/tmp/aud",
+    }
+    aud_done: dict[str, Any] = {
+        "outcome": "applied",
+        "verification": "file_readback",
+        "runId": run_id,
+        "items": [{"outcome": "applied", "verification": "file_readback"}],
+    }
+    aud_unknown: dict[str, Any] = {
+        "outcome": "unknown",
+        "reason": "not_observed",
+        "runId": run_id,
+        "next": "Inspect tracks.list.",
+    }
+    aud_calls: list[tuple[dict[str, Any], int]] = []
+    aud_replies = iter([aud_running, aud_running, aud_done, aud_running, aud_done, aud_running, aud_unknown])
+
+    async def fake_audition(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        aud_calls.append((dict(args), timeout_ms))
+        return next(aud_replies)
+
+    monkeypatch.setitem(composed.HANDLERS, "presets.audition", fake_audition)
+    fake = FakeClient(lambda method, params, timeout_ms: {"outcome": "applied", "verification": "api_readback"})
+    aud_params = {
+        "directory": "/tmp/aud",
+        "limit": 10,
+        "items": [{"insert": {"kind": "file", "path": "/tmp/a.bwpreset"}}],
+    }
+
+    with connect(client=fake) as bw:
+        with bw.batcher() as b:
+            b.transport.set(playing=False)
+            b.presets.audition(**aud_params)
+            b.transport.set(tempo=120.0)
+        assert isinstance(b.result, RunningJob)
+        assert b.result.method == "batch"
+        assert b.result["runId"] == run_id
+        assert [m for m, _, _ in fake.calls] == ["transport.set"]
+
+        still = bw.wait(b.result, timeoutMs=500)
+        assert isinstance(still, RunningJob)
+        assert still.method == "batch"
+        assert still["runId"] == run_id
+        assert still["entries"][2] == {"outcome": "not_applied", "reason": "not_reached"}
+        assert "jobs.get" not in [m for m, _, _ in fake.calls]
+
+        with pytest.raises(NotApplied) as settled_exc:
+            bw.wait(still)
+        assert settled_exc.value.reason == "not_reached"
+        assert settled_exc.value.entries == [
+            {"outcome": "applied", "verification": "api_readback"},
+            aud_done,
+            {"outcome": "not_applied", "reason": "not_reached"},
+        ]
+        assert "Call 2 (presets.audition) completed" in (settled_exc.value.next or "")
+        assert "Call 3 was not run." in (settled_exc.value.next or "")
+        assert [m for m, _, _ in fake.calls] == ["transport.set"]
+
+        fake.calls.clear()
+        running_last = bw.batch(
+            calls=[
+                {"method": "transport.set", "params": {"playing": False}},
+                {"method": "presets.audition", "params": aud_params},
+            ]
+        )
+        done_last = bw.wait(dict(running_last))
+        assert done_last["outcome"] == "applied"
+        assert done_last["entries"] == [{"outcome": "applied", "verification": "api_readback"}, aud_done]
+        assert "jobs.get" not in [m for m, _, _ in fake.calls]
+
+        running_unk = bw.batch(
+            calls=[
+                {"method": "transport.set", "params": {"playing": False}},
+                {"method": "presets.audition", "params": aud_params},
+                {"method": "transport.set", "params": {"tempo": 120.0}},
+            ]
+        )
+        with pytest.raises(UnknownOutcome) as unk_exc:
+            bw.wait(running_unk)
+        assert unk_exc.value.reason == "not_observed"
+        assert unk_exc.value.result["entries"][1] == aud_unknown
+        assert unk_exc.value.result["entries"][2] == {"outcome": "not_applied", "reason": "not_reached"}
+        assert "Never resend it." in (unk_exc.value.next or "")
+
+    assert aud_calls[1] == ({"run": run_id, "directory": "/tmp/aud", "limit": 10}, 500)
+    assert aud_calls[2][0] == {"run": run_id, "directory": "/tmp/aud", "limit": 10}
+    assert aud_calls[4][0] == {"run": run_id, "directory": "/tmp/aud"}
+
+
+def test_python_wait_on_batched_analyze_tree_and_export_reconstruct_batch(monkeypatch, clock):
+    run_id = "20261222T010203000000Z-deadbeef"
+    tree_running: dict[str, Any] = {
+        "job": {"id": "render:3", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/tree",
+    }
+    tree_done: dict[str, Any] = {"outcome": "applied", "verification": "file_readback", "runId": run_id, "nodes": []}
+    tree_replies = iter([tree_running, tree_done])
+
+    async def fake_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        return next(tree_replies)
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", fake_tree)
+    export_running = {
+        "job": {"id": "render:4", "method": "export.audio", "state": "running"},
+        "next": "Follow it with jobs.get render:4; never resend it.",
+    }
+    export_done = {
+        "outcome": "applied",
+        "verification": "file_readback",
+        "job": {"id": "render:4", "method": "export.audio", "state": "completed"},
+    }
+    raw_answers: dict[str, Any] = {
+        "transport.set": {"outcome": "applied", "verification": "api_readback"},
+        "export.audio": export_running,
+        "jobs.get": export_done,
+    }
+    raw_fake = FakeClient(lambda m, p, t: raw_answers[m])
+    with connect(client=raw_fake) as bw:
+        running_tree = bw.batch(calls=[{"method": "project.analyzeTree", "params": {"cacheDir": "/tmp/tree"}}])
+        assert isinstance(running_tree, RunningJob)
+        assert running_tree["runId"] == run_id
+        assert bw.wait(running_tree) == {
+            "outcome": "applied",
+            "verification": "file_readback",
+            "entries": [tree_done],
+        }
+
+        running_export = bw.batch(
+            calls=[
+                {"method": "transport.set", "params": {"playing": False}},
+                {"method": "export.audio", "params": TOOLS["export.audio"].examples[0]},
+                {"method": "transport.set", "params": {"tempo": 120.0}},
+            ]
+        )
+        assert isinstance(running_export, RunningJob)
+        with pytest.raises(NotApplied) as exp_exc:
+            bw.wait(running_export)
+        assert exp_exc.value.reason == "not_reached"
+        assert exp_exc.value.entries == [
+            {"outcome": "applied", "verification": "api_readback"},
+            export_done,
+            {"outcome": "not_applied", "reason": "not_reached"},
+        ]
+
+
+def test_python_wait_on_real_batched_audition_runs_cleanup_and_measurement(tmp_path, clock, in_process_pool):
+    class BatchAuditionHost(AuditionHost):
+        async def call(self, method: str, params: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+            if method == "transport.set":
+                self.calls.append((method, dict(params)))
+                if "playing" in params:
+                    self.playing = bool(params["playing"])
+                return {"outcome": "applied", "verification": "api_readback"}
+            return cast(dict[str, Any], await super().call(method, params, timeout_ms))
+
+    preset = Preset("PolyLead", db=-18.0)
+    aud_dir = tmp_path / "audition"
+    host = BatchAuditionHost(tmp_path, [preset])
+    host.follows, host.running = True, 10**9
+
+    calls = [
+        {"method": "transport.set", "params": {"playing": False}},
+        {
+            "method": "presets.audition",
+            "params": {
+                "directory": str(aud_dir),
+                "items": [{"insert": file_insert(preset.stem)}],
+                "timeoutMs": 2000,
+            },
+        },
+        {"method": "transport.set", "params": {"tempo": 128.0}},
+    ]
+    with connect(client=host) as bw:
+        running = bw.batch(calls=calls)
+        assert isinstance(running, RunningJob)
+        assert isinstance(running.get("runId"), str)
+        assert len(host.tracks) == len(EXISTING) + 1  # temporary track still present while rendering
+
+        host.running = 1
+        with pytest.raises(NotApplied) as done:
+            bw.wait(running)
+
+    assert done.value.reason == "not_reached"
+    entries = done.value.entries
+    assert entries is not None
+    assert len(entries) == 3
+    assert entries[0]["outcome"] == "applied"
+    assert entries[1]["outcome"] == "applied"
+    assert entries[1]["original"]["equal"] is True
+    assert entries[1]["items"][0]["outcome"] == "applied"
+    assert entries[2] == {"outcome": "not_applied", "reason": "not_reached"}
+    assert host.tracks == EXISTING  # temporary track cleaned up by resumed audition
+    assert host.methods().count("tracks.delete") == 1
+    assert host.methods().count("export.audio") == 1
+    assert [p for m, p in host.calls if m == "transport.set"] == [{"playing": False}]
+
+
+def test_injected_client_enforces_read_only_on_nested_composed_calls():
+    project_read_payload = {
+        "reads": [
+            {
+                "method": "tracks.list",
+                "result": {"tracks": [{"name": "Lead", "type": "Instrument", "ref": EXAMPLE_TRACK}]},
+            },
+            {
+                "method": "arranger.list",
+                "result": {
+                    "clips": [
+                        {
+                            "name": "Intro",
+                            "start": 0.0,
+                            "length": 4.0,
+                            "kind": "instrument",
+                            "ref": CLIP_REF,
+                        }
+                    ],
+                    "markers": [],
+                    "tempo": 120.0,
+                    "timeSignature": "4/4",
+                },
+            },
+            {
+                "method": "notes.get",
+                "target": CLIP_REF,
+                "error": {"code": "refused", "reason": "limit_reached", "message": "Clip exceeds inline note cap."},
+            },
+        ]
+    }
+
+    def handler(method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        if method == "project.read":
+            return project_read_payload
+        if method == "notes.get":
+            return {"notes": [{"beat": 0.0, "pitch": 60, "velocity": 100, "duration": 1.0}]}
+        return {"ok": True}
+
+    # Exact reproduction of #603: connect(read_only=True, client=spy).
+    spy = FakeClient(handler)
+    with connect(read_only=True, client=spy) as bw:
+        with pytest.raises(BridgeError) as direct_err:
+            bw.notes.get(target=CLIP_REF)
+        assert (direct_err.value.code, direct_err.value.reason) == ("refused", "read_only")
+
+        with pytest.raises(BridgeError) as nested_err:
+            bw.project.analyze(metrics=["density"])
+        assert (nested_err.value.code, nested_err.value.reason) == ("refused", "read_only")
+    assert [m for m, _, _ in spy.calls] == ["project.read"]
+
+    # Same enforcement via AsyncBitwig(read_only=True, client=spy).
+    async def check_async_and_variants() -> None:
+        aspy = FakeClient(handler)
+        async with AsyncBitwig(read_only=True, client=aspy) as abw:
+            with pytest.raises(BridgeError) as async_err:
+                await abw.project.analyze(metrics=["density"])
+            assert (async_err.value.code, async_err.value.reason) == ("refused", "read_only")
+        assert [m for m, _, _ in aspy.calls] == ["project.read"]
+
+        # Custom client advertising read_only=True without self-enforcement is also wrapped.
+        ro_spy = FakeClient(handler, read_only=True)
+        env = await invoke("project.analyze", {"metrics": ["density"]}, ro_spy)
+        assert isinstance(env, Error)
+        assert (env.error["code"], env.error["reason"]) == ("refused", "read_only")
+        assert [m for m, _, _ in ro_spy.calls] == ["project.read"]
+
+        # BridgeClient(read_only=False) passed with read_only=True is wrapped without mutating it.
+        rw_bridge = BridgeClient(61172, read_only=False)
+        wrapped = _select_bridge(rw_bridge, read_only=True)
+        assert isinstance(wrapped, _ReadOnlyClient)
+        assert rw_bridge.read_only is False
+        assert _select_bridge(wrapped, read_only=True) is wrapped
+
+        # BridgeClient(read_only=True) is already read-only enforcing and returned unchanged.
+        ro_bridge = BridgeClient(61172, read_only=True)
+        assert _select_bridge(ro_bridge, read_only=True) is ro_bridge
+
+        # Unknown methods fail closed in _ReadOnlyClient.
+        with pytest.raises(BridgeError) as unk_err:
+            await wrapped.call("no.such.method", {}, 1000)
+        assert (unk_err.value.code, unk_err.value.reason) == ("refused", "read_only")
+
+    asyncio.run(check_async_and_variants())

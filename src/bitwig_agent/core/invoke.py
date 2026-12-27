@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -20,7 +21,7 @@ from bitwig_agent.protocol import (
 )
 from bitwig_agent.protocol.alternatives import alternatives_for
 from bitwig_agent.protocol.base import SUCCEEDED, InputError, Outcome, timeout_default
-from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
+from bitwig_agent.protocol.limits import DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS
 
 __all__ = [
     "BridgeClient",
@@ -262,9 +263,31 @@ def _prepare_call(
     return prepare(name, args)
 
 
+class _ReadOnlyClient:
+    """HostClient adapter that enforces read-only gating on nested host calls."""
+
+    read_only = True
+
+    def __init__(self, inner: HostClient) -> None:
+        self._inner = inner
+
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int = DEFAULT_TIMEOUT_MS) -> dict[str, Any]:
+        if method not in TOOLS or not TOOLS[method].read_only:
+            raise bridge_error(
+                "read_only",
+                f"{method} is disabled in read-only mode.",
+                "Reconnect without read_only=True to run mutating calls.",
+            )
+        return await self._inner.call(method, params, timeout_ms)
+
+
 def _select_bridge(client: HostClient | None, *, read_only: bool) -> HostClient:
     if client is not None:
-        return client
+        if not read_only or isinstance(client, _ReadOnlyClient):
+            return client
+        if isinstance(client, BridgeClient) and client.read_only:
+            return client
+        return _ReadOnlyClient(client)
     return BridgeClient(configured_port(), read_only=True) if read_only else BridgeClient(configured_port())
 
 
@@ -366,8 +389,18 @@ async def _resume_loop(target: str, envelope: Running, opts: FollowOptions) -> E
     return current
 
 
-async def follow_running(envelope: Running, options: FollowOptions | None = None) -> Envelope:
-    opts = options or FollowOptions()
+def _settle_running_batch(
+    entries: Sequence[Mapping[str, Any]],
+    stop: int,
+    method: str,
+    settled: Result | Running,
+) -> Result | Running:
+    batch_mod = importlib.import_module("bitwig_agent.core.batch")
+    reconstructed: Result | Running = batch_mod.settle_running(entries, stop, method, settled)
+    return reconstructed
+
+
+async def _follow_single_running(envelope: Running, opts: FollowOptions) -> Envelope:
     if jobs.is_acknowledged(envelope.result):
         return envelope
     target = jobs.resume_method(envelope.result, opts.method)
@@ -387,3 +420,41 @@ async def follow_running(envelope: Running, options: FollowOptions | None = None
     except InputError as exc:
         return Error(bridge_error(exc.reason, str(exc), exc.next).error, usage=True)
     return wrap(settled)
+
+
+async def _follow_running_batch(envelope: Running, stop: int, opts: FollowOptions) -> Envelope:
+    entries = envelope.result["entries"]
+    entry = dict(entries[stop])
+    entry_method = jobs.batch_entry_method(envelope.result, stop, opts.params)
+    entry_params = jobs.batch_entry_params(stop, opts.params)
+
+    def _on_step(current: Envelope) -> None:
+        if opts.on_step is not None:
+            opts.on_step(
+                current if isinstance(current, Error) else _settle_running_batch(entries, stop, entry_method, current)
+            )
+
+    entry_opts = FollowOptions(
+        method=entry_method,
+        params=entry_params,
+        client=opts.client,
+        timeout_ms=opts.timeout_ms,
+        read_only=opts.read_only,
+        allow_local_files=opts.allow_local_files,
+        on_step=None if opts.on_step is None else _on_step,
+        follow_job=opts.follow_job,
+    )
+    settled = await _follow_single_running(Running(entry), entry_opts)
+    if isinstance(settled, Error):
+        return settled
+    return _settle_running_batch(entries, stop, entry_method, settled)
+
+
+async def follow_running(envelope: Running, options: FollowOptions | None = None) -> Envelope:
+    opts = options or FollowOptions()
+    if jobs.is_acknowledged(envelope.result):
+        return envelope
+    stop = jobs.running_batch_index(envelope.result)
+    if stop is not None:
+        return await _follow_running_batch(envelope, stop, opts)
+    return await _follow_single_running(envelope, opts)

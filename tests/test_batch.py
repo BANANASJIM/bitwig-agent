@@ -9,6 +9,7 @@ import pytest
 from composed_support import ANSWERS, FILTER, NEW_DEVICE, WRITE, BatchHost, ConfiguredHost
 from mcp.types import CallToolRequestParams
 
+from bitwig_agent import client as bridge_client
 from bitwig_agent.core import batch
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import bridge_error
@@ -451,3 +452,57 @@ async def test_batch_min_timeout_100ms_runs_first_call_under_real_clock_and_ceil
     assert not isinstance(slow_out, Error)
     assert slow_hash_host.calls == []
     assert slow_out.result["entries"] == [NOT_REACHED]
+
+
+def test_batch_preflight_refuses_oversized_request_before_dispatching_earlier_writes(monkeypatch):
+    automation_target = {"kind": "parameter", "owner": {"kind": "transport"}, "id": "tempo"}
+    points_params: dict[str, Any] = {
+        "target": automation_target,
+        "points": [{"beat": float(i), "value": {"display": "1" * 240}} for i in range(60)],
+    }
+    points_call: dict[str, Any] = {"method": "automation.points.set", "params": points_params}
+    validated_params, validated_timeout = validate_call("automation.points.set", points_params)
+    _, framed = bridge_client._encode_request("automation.points.set", validated_params, validated_timeout)
+    exact_size = len(framed)
+
+    # At exact limit: preflight succeeds and both writes dispatch.
+    monkeypatch.setattr(bridge_client, "MAX_MESSAGE_BYTES", exact_size)
+    ok_host = BatchHost(["native", "native"])
+    ok_env = batch_call(ok_host, {"calls": [WRITE, points_call]})
+    assert not isinstance(ok_env, Error)
+    assert ok_env.result["outcome"] == "applied"
+    assert ok_host.calls == ["transport.set", "automation.points.set"]
+
+    # One byte over limit: validate_batch and batch execution refuse before transport.set dispatches.
+    monkeypatch.setattr(bridge_client, "MAX_MESSAGE_BYTES", exact_size - 1)
+    refused_val = batch.validate_batch([WRITE, points_call])
+    assert isinstance(refused_val, Error)
+    assert refused_val.error["code"] == "invalid_params"
+    assert refused_val.error["entries"][0] == NOT_REACHED
+    assert refused_val.error["entries"][1]["code"] == "invalid_params"
+    assert "too large" in refused_val.error["entries"][1]["message"]
+
+    blocked_host = BatchHost(["native", "native"])
+    refused_env = batch_call(blocked_host, {"calls": [WRITE, points_call]})
+    assert isinstance(refused_env, Error)
+    assert blocked_host.calls == []
+    assert refused_env.error["entries"][0] == NOT_REACHED
+    assert "Call 2 (automation.points.set):" in refused_env.error["message"]
+
+
+def test_batch_preflight_refuses_real_16_mib_automation_points_set():
+    automation_target = {"kind": "parameter", "owner": {"kind": "transport"}, "id": "tempo"}
+    oversized = {
+        "method": "automation.points.set",
+        "params": {
+            "target": automation_target,
+            "points": [{"beat": i * 0.25, "value": {"display": "1" * 240}} for i in range(65_000)],
+        },
+    }
+    host = BatchHost(["native", "native"])
+    envelope = batch_call(host, {"calls": [WRITE, oversized]})
+    assert isinstance(envelope, Error)
+    assert host.calls == []
+    assert envelope.error["code"] == "invalid_params"
+    assert envelope.error["entries"][0] == NOT_REACHED
+    assert "16 MiB" in envelope.error["entries"][1]["message"]
