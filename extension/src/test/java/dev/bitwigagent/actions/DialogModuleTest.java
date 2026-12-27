@@ -206,67 +206,16 @@ public final class DialogModuleTest {
     }
 
     @Test
-    void aReplacementEvenWithTheSameTitleAndButtonsCannotReceiveTheAnswer() {
-        Dialogs.Dialog first = FakeDialogs.TEMPO;
-        for (Dialogs.Dialog replacement : new Dialogs.Dialog[] {
-            new Dialogs.Dialog(new Object(), first.title, first.message, first.buttons),
-            new Dialogs.Dialog(first.identity, "Changed", null, first.buttons),
-            new Dialogs.Dialog(first.identity, first.title, null, List.of("yes")),
-            null
-        }) {
-            fake.shown = first;
-            HostOperation op = f.submit(
-                    module,
-                    DialogModule.METHOD,
-                    HostFixture.json("{\"button\":\"no\",\"expect\":{\"title\":\"Import Tempo Automation\"}}"));
-            f.next(); // first native observation is waiting to return to the controller
-            fake.shown = replacement;
-            f.drain();
-            assertRpcError("target_changed", op);
-            assertFalse(op.dispatched());
-            assertTrue(invoked.isEmpty());
-            assertTrue(f.services.holds.list().isEmpty());
-        }
-    }
-
-    @Test
-    void theFinalCheckAndInvocationShareOneDocumentTask() {
-        List<Runnable> queue = new ArrayList<>();
-        Dialogs queued = new Dialogs(f.services.scheduler, op -> new Dialogs.Access() {
-            public void execute(Runnable work) {
-                queue.add(work);
-            }
-
-            public Dialogs.Dialog open() {
-                return fake.open();
-            }
-        });
-        DialogModule answering = new DialogModule(
-                f.services.scheduler, f.application.proxy(Application.class), queued, f.services.holds);
-        HostOperation op = f.start(answering, DialogModule.METHOD, HostFixture.json("{\"button\":\"yes\"}"));
-        queue.remove(0).run();
-        f.drain();
-        assertTrue(invoked.isEmpty());
-        assertFalse(op.dispatched());
-        assertRpcError("busy", () -> f.services.holds.ack(DialogModule.HOLD));
-        queue.remove(0).run();
-        assertEquals(2, fake.reads);
-        assertEquals(List.of("Dialog: Yes"), invoked);
-        f.drain();
-        queue.remove(0).run();
-        f.drain();
-        assertOutcome("applied", op);
-    }
-
-    @Test
-    void aFailedIdentityReadDoesNotPressAnything() {
-        HostOperation op = f.submit(module, DialogModule.METHOD, HostFixture.json("{\"button\":\"yes\"}"));
-        f.next();
-        fake.failure = FakeDialogs.unavailable();
-        f.drain();
-        assertRpcError("native_unavailable", op);
-        assertFalse(op.dispatched());
-        assertTrue(invoked.isEmpty());
-        assertTrue(f.services.holds.list().isEmpty());
+    void requireClearDistinguishesBusyAndUnresolvedAtomically() {
+        HostOperation op = new HostOperation(f.tasks.after(1000));
+        f.services.holds.untilResult(DialogModule.HOLD, op, "active", "unresolved");
+        assertRpcError("busy", () -> f.services.holds.requireClear(DialogModule.HOLD, "busy", "unresolved", "Inspect"));
+        op.markDispatched();
+        op.result.completeExceptionally(new IllegalStateException("failed"));
+        RpcException blocked = assertRpcError(
+                "unresolved", () -> f.services.holds.requireClear(DialogModule.HOLD, "busy", "unresolved", "Inspect"));
+        assertTrue(blocked.next.contains("ack " + DialogModule.HOLD));
+        f.services.holds.ack(DialogModule.HOLD);
+        f.services.holds.requireClear(DialogModule.HOLD, "busy", "unresolved", "Inspect");
     }
 }

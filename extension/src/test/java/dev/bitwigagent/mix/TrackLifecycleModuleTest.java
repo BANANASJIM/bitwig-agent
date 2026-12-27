@@ -2028,4 +2028,37 @@ public final class TrackLifecycleModuleTest {
             assertTrue(f.services.holds.list().isEmpty());
         }
     }
+
+    @Test
+    void postAttributionRenameFailureDoesNotLeaveUnattributedHold() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.create = factory -> f.addTrack(2, HostFixture.C, "Audio");
+        f.tracks[2].child("name").notifyWrites = false;
+        HostOperation insert = f.submit(module, "tracks.insert", create("audio", -1), f.tasks.after(400));
+        settle(f, insert);
+        JsonObject insertOut = assertUnknown("not_observed", insert);
+        assertEquals(HostFixture.C, insertOut.getAsJsonObject("ref").get("id").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+
+        HostFixture g = new HostFixture();
+        FakeGroup access = new FakeGroup();
+        access.effect = () -> {
+            group(g, 2, G, 0);
+            g.tracks[0].child("position").emit(1);
+            g.tracks[1].child("position").emit(2);
+            g.bank.child("itemCount").emit(3);
+            parent(g, 2, ROOT);
+            parent(g, 0, G);
+            parent(g, 1, G);
+        };
+        TrackLifecycleModule grouped = lifecycle(g, access);
+        JsonObject groupParams = groupRequest(g, HostFixture.A, HostFixture.B);
+        groupParams.addProperty("name", "Drums");
+        HostOperation group = g.submit(grouped, "tracks.group", groupParams, g.tasks.after(400));
+        settle(g, group);
+        JsonObject groupOut = assertUnknown("not_observed", group);
+        assertEquals(G, groupOut.getAsJsonObject("ref").get("id").getAsString());
+        assertTrue(g.services.holds.list().isEmpty());
+    }
 }

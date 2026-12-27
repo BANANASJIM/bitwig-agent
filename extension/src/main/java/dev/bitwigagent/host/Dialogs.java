@@ -90,27 +90,6 @@ public final class Dialogs {
         }
     }
 
-    /** Re-read and invoke in the same document task. Returning to the controller between them could retarget the action. */
-    public void press(HostOperation op, Dialog expected, String button, Runnable invoke, Runnable then) {
-        Access port = access.get(op);
-        scheduler.runNative(op, port::execute, () -> {
-            scheduler.check(op);
-            Seen current = seen(port);
-            if (!current.observed)
-                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Cannot confirm which dialog is open.");
-            Dialog dialog = current.dialog;
-            if (dialog == null
-                    || dialog.identity != expected.identity
-                    || !expected.title.equals(dialog.title)
-                    || !dialog.buttons.contains(button))
-                throw Errors.expectMismatch(
-                        "The dialog changed before the button was pressed.", dialog == null ? null : dialog.json());
-            op.markDispatched();
-            invoke.run();
-            scheduler.schedule(op, then, 0);
-        });
-    }
-
     /** Runs {@code then} unless a dialog is observed open: that refuses the write, which would wait behind it. */
     public void admit(HostOperation op, Runnable then) {
         read(op, seen -> {

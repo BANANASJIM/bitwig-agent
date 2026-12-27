@@ -147,6 +147,18 @@ public final class Holds {
         return Errors.notApplied(Reason.UNRESOLVED, message, inspect + ", then ack " + String.join(" / ", ids) + ".");
     }
 
+    public synchronized void requireClear(String domain, String busyMessage, String unresolvedMessage, String inspect) {
+        List<String> ids = new ArrayList<>();
+        for (Hold hold : holds) {
+            if (!hold.domain.equals(domain) || hold.description.get() == null) continue;
+            if (!hold.ackable.getAsBoolean()) throw Errors.notApplied(Reason.BUSY, busyMessage);
+            ids.add(hold.id);
+        }
+        if (!ids.isEmpty())
+            throw Errors.notApplied(
+                    Reason.UNRESOLVED, unresolvedMessage, inspect + ", then ack " + String.join(" / ", ids) + ".");
+    }
+
     public synchronized List<View> list() {
         List<View> out = new ArrayList<>();
         for (Hold hold : holds) {

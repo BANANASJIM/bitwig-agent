@@ -50,11 +50,11 @@ public final class DialogModule implements HostModule {
     }
 
     private void requireFree() {
-        if (!holds.held(HOLD)) return;
-        for (Holds.View hold : holds.list())
-            if (hold.id.equals(HOLD) && !hold.ackable)
-                throw Errors.notApplied(Reason.BUSY, "Another dialog.answer is waiting for a dialog to close.");
-        throw holds.blocked(HOLD, "An earlier dialog.answer has an unknown outcome.", "Inspect status.dialog");
+        holds.requireClear(
+                HOLD,
+                "Another dialog.answer is waiting for a dialog to close.",
+                "An earlier dialog.answer has an unknown outcome.",
+                "Inspect status.dialog");
     }
 
     @Override
@@ -77,17 +77,14 @@ public final class DialogModule implements HostModule {
                         Reason.UNKNOWN_NAME, "Dialog action \"" + actionName + "\" is absent from the host catalog.");
             String unresolved =
                     "dialog.answer " + button + " on \"" + dialog.title + "\" was not observed to close it.";
+            op.markDispatched();
             holds.untilResult(
                     HOLD,
                     op,
                     "dialog.answer " + button + " on \"" + dialog.title + "\" is waiting for it to close.",
                     unresolved);
-            dialogs.press(
-                    op,
-                    dialog,
-                    button,
-                    action::invoke,
-                    () -> awaitClosed(op, dialog, button, scheduler.observeUntil(op)));
+            action.invoke();
+            awaitClosed(op, dialog, button, scheduler.observeUntil(op));
         });
     }
 

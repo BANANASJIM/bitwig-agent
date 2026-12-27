@@ -1409,6 +1409,9 @@ public final class AutomationModuleTest {
         assertEquals(1, f.lane.writes);
         Holds holds = f.host.services.holds;
         assertRpcError("busy", () -> holds.ack("automation.quarantine"));
+        holds.release("automation.pending", op);
+        assertFalse(holds.held("automation.pending"));
+        assertRpcError("busy", f.start("automation.points.set", set(new JsonArray())));
         f.host.tracks[0].child("exists").data = false;
         f.drain();
         assertUnknown("target_changed", op);

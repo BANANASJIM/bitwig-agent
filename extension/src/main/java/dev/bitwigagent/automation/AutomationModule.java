@@ -750,9 +750,10 @@ public final class AutomationModule implements HostModule {
     private void admit(boolean write) {
         if (holds.held(PENDING))
             throw Errors.notApplied(Reason.BUSY, "Another native automation operation is pending.");
-        if (write && holds.held(QUARANTINE))
-            throw holds.blocked(
+        if (write)
+            holds.requireClear(
                     QUARANTINE,
+                    "Another native automation operation is pending.",
                     "An earlier automation write has an unknown outcome; automation writes are refused.",
                     "Inspect automation.points.get");
     }

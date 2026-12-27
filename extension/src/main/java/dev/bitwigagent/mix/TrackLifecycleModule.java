@@ -162,7 +162,7 @@ public final class TrackLifecycleModule implements HostModule {
         int position = place.index;
         InsertionPoint point = file != null ? between(place, before.tree, file) : null;
         scheduler.check(op);
-        TrackFactories.claim(holds, op, INSERTION);
+        Runnable attributed = TrackFactories.claim(holds, op, INSERTION);
         op.markDispatched();
         if (file != null) point.insertFile(file);
         else if (place.parent != null) createInGroup(place, type, before.tree);
@@ -186,7 +186,10 @@ public final class TrackLifecycleModule implements HostModule {
                 this::capture,
                 after -> !before.groups && after.groups ? "group_appeared_during_insertion" : null,
                 (after, id) -> insertionMatches(p, before, after, id, place, type),
-                id -> insertionAttributed(op, p, before, id, type, place));
+                id -> {
+                    attributed.run();
+                    insertionAttributed(op, p, before, id, type, place);
+                });
     }
 
     /**
@@ -346,7 +349,7 @@ public final class TrackLifecycleModule implements HostModule {
         String name = p.has("name") ? p.get("name").getAsString() : null;
         // The native operation selects the new group: hold the selection lease like other selection-moving calls.
         selection.acquire(op);
-        TrackFactories.claim(holds, op, GROUP);
+        Runnable attributed = TrackFactories.claim(holds, op, GROUP);
         Runnable check = () -> {
             scheduler.check(op);
             transportSafety.recheck(op);
@@ -370,7 +373,10 @@ public final class TrackLifecycleModule implements HostModule {
                                     "group_membership_not_observed",
                                     this::captureTree,
                                     (after, id) -> groupMatches(before, after, id, ordered, parent),
-                                    found -> groupAttributed(op, p, ordered, parent, nativeInfo, found));
+                                    found -> {
+                                        attributed.run();
+                                        groupAttributed(op, p, ordered, parent, nativeInfo, found);
+                                    });
                         },
                         0);
             } catch (RuntimeException | Error error) {

@@ -499,9 +499,10 @@ public final class ArrangerModule implements HostModule {
 
     private Runnable[] guards(HostOperation op, int[] indexes, int offset, boolean write, String where) {
         if (holds.held(PENDING)) throw Errors.notApplied(Reason.BUSY, "Another native arranger operation is pending.");
-        if (write && holds.held(QUARANTINE))
-            throw holds.blocked(
+        if (write)
+            holds.requireClear(
                     QUARANTINE,
+                    "Another native arranger operation is pending.",
                     "An earlier arranger clip write has an unknown outcome; arranger writes are refused.",
                     "Inspect arranger.list");
         if (write) projectState.requireReady();

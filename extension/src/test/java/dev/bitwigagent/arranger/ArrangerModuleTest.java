@@ -671,6 +671,17 @@ public final class ArrangerModuleTest {
         assertEquals(1, x.lane.writes);
         Holds holds = x.f.services.holds;
         assertRpcError("busy", () -> holds.ack("arranger.quarantine"));
+        holds.release("arranger.pending", op);
+        assertFalse(holds.held("arranger.pending"));
+        assertRpcError(
+                "busy",
+                () -> x.f.modules
+                        .get("clips.insert")
+                        .dispatch(
+                                x.later(),
+                                "clips.insert",
+                                dev.bitwigagent.HostBridge.checkSchema(
+                                        dev.bitwigagent.HostFixture.SPECS, "clips.insert", x.insert(8, 4))));
         x.f.observeTrackId("22222222-2222-2222-2222-222222222222");
         x.drain(op);
         assertUnknown("target_changed", op);
