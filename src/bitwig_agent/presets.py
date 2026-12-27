@@ -11,6 +11,8 @@ import os
 import re
 import struct
 import sys
+import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ HEADER_BYTES = 65536
 PROBE_BYTES = 128
 COMMENT_CHARS = 200
 _KEY_RE = re.compile(rb"[A-Za-z0-9_]{1,64}")
+_NON_ALNUM = re.compile(r"[\W_]+")
 _INT, _STRING, _BLOB, _STRING_LIST = 0x03, 0x08, 0x0D, 0x19
 
 
@@ -158,8 +161,12 @@ def scan(roots: list[tuple[str, Path]]) -> tuple[list[dict[str, Any]], list[str]
     return entries, searched
 
 
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"[^0-9a-z]+", "", text.casefold())
+    return _NON_ALNUM.sub("", _fold(text))
 
 
 def _haystack(entry: dict[str, Any]) -> tuple[str, str]:
@@ -177,7 +184,7 @@ def _haystack(entry: dict[str, Any]) -> tuple[str, str]:
 
 
 def _device_norm(text: str) -> str:
-    return " ".join(text.casefold().split())
+    return " ".join(_fold(text).split())
 
 
 def _matches_device(entry: dict[str, Any], device: str) -> bool:
@@ -194,39 +201,58 @@ def _parse_tags(raw: Any) -> list[str]:
     if not raw:
         return []
     parts = [raw] if isinstance(raw, str) else raw
-    return [word.casefold() for part in parts for word in str(part).split() if word]
+    return [_fold(word) for part in parts for word in str(part).split() if word]
 
 
 def _matches_tags(entry: dict[str, Any], wanted: list[str]) -> bool:
-    present = {tag.casefold() for tag in entry.get("tags", ())}
+    present = {_fold(tag) for tag in entry.get("tags", ())}
     return all(tag in present for tag in wanted)
+
+
+@dataclass(frozen=True)
+class _Query:
+    words: list[str]
+    device: str | None
+    category: str | None
+    tags: list[str]
+    kind: str | None
+
+
+def _score_entry(entry: dict[str, Any], q: _Query) -> tuple[int, bool, str, str, dict[str, Any]] | None:
+    if q.kind and entry.get("deviceType") != q.kind:
+        return None
+    if q.device and not _matches_device(entry, q.device):
+        return None
+    if q.category and not any(
+        _contains(entry.get(k), q.category) for k in ("category", "deviceCategory", "folders", "package")
+    ):
+        return None
+    if q.tags and not _matches_tags(entry, q.tags):
+        return None
+    near, far = _haystack(entry)
+    if any(w not in near and w not in far for w in q.words):
+        return None
+    name = _norm(entry["name"])
+    score = sum(2 if w in near else 1 for w in q.words) + (5 if q.words and name == "".join(q.words) else 0)
+    return (-score, entry["source"] != "user", _fold(entry["name"]), entry["path"], entry)
 
 
 def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) -> dict[str, Any]:
     entries, searched = scan(roots if roots is not None else default_roots())
-    words = [_norm(w) for w in args.get("query", "").split() if _norm(w)]
-    device = _device_norm(args["deviceName"]) if args.get("deviceName") else None
-    category = _norm(args["category"]) if args.get("category") else None
-    tags = _parse_tags(args.get("tags"))
-    kind = args.get("deviceType")
-    hits = []
-    for entry in entries:
-        if kind and entry.get("deviceType") != kind:
-            continue
-        if device and not _matches_device(entry, device):
-            continue
-        if category and not any(
-            _contains(entry.get(k), category) for k in ("category", "deviceCategory", "folders", "package")
-        ):
-            continue
-        if tags and not _matches_tags(entry, tags):
-            continue
-        near, far = _haystack(entry)
-        if any(w not in near and w not in far for w in words):
-            continue
-        name = _norm(entry["name"])
-        score = sum(2 if w in near else 1 for w in words) + (5 if words and name == "".join(words) else 0)
-        hits.append((-score, entry["source"] != "user", entry["name"].casefold(), entry["path"], entry))
+    raw_query = args.get("query")
+    raw_device = args.get("deviceName")
+    raw_category = args.get("category")
+    q = _Query(
+        words=[norm for w in (raw_query or "").split() if (norm := _norm(w))],
+        device=_device_norm(raw_device) if raw_device else None,
+        category=_norm(raw_category) if raw_category else None,
+        tags=_parse_tags(args.get("tags")),
+        kind=args.get("deviceType"),
+    )
+    unmatchable = bool(
+        (raw_query and not q.words) or (raw_device and not q.device) or (raw_category and not q.category)
+    )
+    hits = [] if unmatchable else [hit for entry in entries if (hit := _score_entry(entry, q)) is not None]
     hits.sort(key=lambda h: h[:4])
     offset, limit = args.get("offset", 0), args.get("limit", 25)
     page = [h[4] for h in hits[offset : offset + limit]]

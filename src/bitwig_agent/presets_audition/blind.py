@@ -53,6 +53,11 @@ KEPT = (
 )
 LEFT = "Inspect with tracks.list; still to look for: "
 IDENTIFYING = ("requested", "track", "source", "device", "presetName", "identity", "automation")
+PLAN_FIELDS = (
+    ("scanSource", "source"),
+    ("scanVelocity", "scan_velocity"),
+    ("scanDuration", "scan_duration"),
+)
 
 
 def labels(run_id: str, count: int) -> list[int]:
@@ -82,6 +87,11 @@ def row_view(row: dict[str, Any]) -> dict[str, Any]:
     """A row as a blind reader sees it: its measurements, and for an item that did not end applied only how it ended,
     in words that name nothing."""
     out = {k: row[k] for k in SHOWN if k in row}
+    plan = row.get("plan")
+    if isinstance(plan, dict):
+        for out_key, plan_key in PLAN_FIELDS:
+            if out_key not in out and plan.get(plan_key) is not None:
+                out[out_key] = plan[plan_key]
     if "message" in out:
         out["message"] = (
             f"{tag(row).capitalize()} ended {out.get('reason', out['outcome'])}; the manifest has the text."

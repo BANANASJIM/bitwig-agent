@@ -24,13 +24,24 @@ from bitwig_agent import mac_processes
 MAX_READ = 64 * 1024 * 1024
 CHUNK = 1024 * 1024
 START_TOLERANCE = timedelta(seconds=120)
-LINE = re.compile(r"\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d{1,2})\.(\d{1,3}) ([^\]]*)\] ?(.*)")
+LINE = re.compile(r"\[(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d{1,3}) ([^\]]*)\] ?(.*)")
 HEADER = re.compile(rb"^\[[^\]\n]*\] ?Starting application version[^\n]*", re.MULTILINE)
 GRID = re.compile(r"component (\S+) should be rejected from the network because")
 ENGINE = re.compile(r"isEngineReadyChanged\((?:true|false)->(true|false)\)")
 EXCEPTION = re.compile(r"\b(?:[\w$]+\.)*[\w$]*(?:Exception|Error)\b|^Caused by:|^Exception in thread")
 EXTENSION = re.compile(r"extension|controller|script", re.I)
 BENIGN = ("Cannot use realtime priority", "Analyzing audio")
+PROGRESS_NOTIFICATIONS = (
+    "Loading samples",
+    "Opening project",
+    "Saving project",
+    "Exporting audio",
+    "Exporting MIDI",
+    "Bouncing",
+    "Indexing",
+    "Scanning",
+    "Collecting files",
+)
 PROBLEM_LEVELS = ("warn", "warning", "error", "severe", "fatal")
 CATEGORIES = ("grid_rejected", "engine", "extension", "exception", "dialog", "other")
 DIALOG_NOTE = (
@@ -146,6 +157,8 @@ def classify(ts: datetime, component: str, level: str, msg: str) -> dict[str, An
     if m := ENGINE.search(msg):
         return {**event, "category": "engine", "engineReady": m.group(1) == "true"}
     if component == "notifications":
+        if level not in PROBLEM_LEVELS and msg.startswith(PROGRESS_NOTIFICATIONS):
+            return None
         return {**event, "category": "dialog"}
     category = problem_category(component, level, msg)
     return {**event, "category": category} if category else None
@@ -201,7 +214,7 @@ def choose_section(
     if started:
         near = [h for h in sections if abs(h[2] - started) <= START_TOLERANCE]
         if near:
-            if sys.platform == "darwin" and len(near) > 1:
+            if len(near) > 1:
                 reasons.append("multiple Bitwig start headers within 120 s of the process start")
             chosen, method = min(near, key=lambda h: abs(h[2] - started)), "pid_start_time"
         else:
@@ -269,8 +282,7 @@ def _collect_log(
         started, procs = process_start(identity.get("pid")), bitwig_processes()
 
     size = path.stat().st_size
-    threshold = -START_TOLERANCE if sys.platform == "darwin" else START_TOLERANCE
-    target = started + threshold if started else None
+    target = started - START_TOLERANCE if started else None
 
     def done(view: bytes) -> bool:
         times = [t for t in (header_time(m.group(0)) for m in HEADER.finditer(view)) if t]

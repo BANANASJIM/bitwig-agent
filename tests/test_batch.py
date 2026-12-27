@@ -361,22 +361,25 @@ async def test_refuse_call_timeouts_handles_missing_and_invalid_methods():
     assert "<missing>" in response.structured_content["message"]
 
 
+class _TimedHost:
+    def __init__(self, step_seconds: float = 0.0, clock: list[float] | None = None) -> None:
+        self.step_seconds = step_seconds
+        self.clock = clock
+        self.calls: list[tuple[str, int]] = []
+
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+        self.calls.append((method, timeout_ms))
+        if self.clock is not None:
+            self.clock[0] += self.step_seconds
+        return dict(ANSWERS["native"])
+
+
 @pytest.mark.anyio
 async def test_batch_enforces_timeout_ms_and_marks_remaining_entries_not_reached(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(batch.time, "monotonic", lambda: now[0])
 
-    class TimedHost:
-        def __init__(self, step_seconds: float) -> None:
-            self.step_seconds = step_seconds
-            self.calls: list[tuple[str, int]] = []
-
-        async def call(self, method: str, params: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
-            self.calls.append((method, timeout_ms))
-            now[0] += self.step_seconds
-            return dict(ANSWERS["native"])
-
-    slow: Any = TimedHost(0.3)
+    slow: Any = _TimedHost(0.3, now)
     expired = await invoke("batch", {"calls": [WRITE, WRITE, WRITE], "timeoutMs": 200}, slow)
     assert not isinstance(expired, Error)
     assert slow.calls == [("transport.set", 200)]
@@ -385,7 +388,7 @@ async def test_batch_enforces_timeout_ms_and_marks_remaining_entries_not_reached
     assert expired.result["entries"] == [ANSWERS["native"], NOT_REACHED, NOT_REACHED]
 
     now[0] = 0.0
-    fast: Any = TimedHost(0.1)
+    fast: Any = _TimedHost(0.1, now)
     short_write = {"method": "transport.set", "params": {"playing": False, "timeoutMs": 150}}
     completed = await invoke("batch", {"calls": [WRITE, short_write], "timeoutMs": 1000}, fast)
     assert not isinstance(completed, Error)
@@ -394,7 +397,7 @@ async def test_batch_enforces_timeout_ms_and_marks_remaining_entries_not_reached
     assert completed.result["entries"] == [ANSWERS["native"], ANSWERS["native"]]
 
     now[0] = 0.0
-    sub_min: Any = TimedHost(0.15)
+    sub_min: Any = _TimedHost(0.15, now)
     tight = await invoke("batch", {"calls": [WRITE, WRITE], "timeoutMs": 200}, sub_min)
     assert not isinstance(tight, Error)
     assert sub_min.calls == [("transport.set", 200)]
@@ -403,9 +406,48 @@ async def test_batch_enforces_timeout_ms_and_marks_remaining_entries_not_reached
     assert tight.result["entries"] == [ANSWERS["native"], NOT_REACHED]
 
     now[0] = 0.0
-    file_host: Any = TimedHost(0.1)
+    file_host: Any = _TimedHost(0.1, now)
     file_insert = {"method": "tracks.insert", "params": {"file": "/samples/lead.wav"}}
     bounded_file = await invoke("batch", {"calls": [file_insert], "timeoutMs": 10000}, file_host)
     assert not isinstance(bounded_file, Error)
     assert file_host.calls == [("tracks.insert", 10000)]
     assert bounded_file.result["outcome"] == "applied"
+
+
+@pytest.mark.anyio
+async def test_batch_min_timeout_100ms_runs_first_call_under_real_clock_and_ceils_remaining(monkeypatch):
+    real_host: Any = _TimedHost()
+    real_out = await invoke("batch", {"calls": [WRITE], "timeoutMs": 100}, real_host)
+    assert not isinstance(real_out, Error)
+    assert real_host.calls == [("transport.set", 100)]
+    assert real_out.result["outcome"] == "applied"
+
+    clock = [12345.6789]
+    hash_cost = [0.0]
+
+    async def fake_view_hash(_expected: str, _client: Any) -> None:
+        clock[0] += hash_cost[0]
+
+    monkeypatch.setattr(batch.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(batch, "_check_view_hash", fake_view_hash)
+
+    # First call gets options.timeout_ms=100; after 0.8ms ceil(99.2)==100 runs call 2; after 1.6ms ceil(98.4)==99 skips call 3.
+    step_host: Any = _TimedHost(0.0008, clock)
+    step_out = await invoke("batch", {"calls": [WRITE, WRITE, WRITE], "timeoutMs": 100}, step_host)
+    assert not isinstance(step_out, Error)
+    assert step_host.calls == [("transport.set", 100), ("transport.set", 100)]
+    assert step_out.result["entries"] == [ANSWERS["native"], ANSWERS["native"], NOT_REACHED]
+
+    clock[0], hash_cost[0] = 1000.0, 0.0002
+    fast_hash_host: Any = _TimedHost(0.0, clock)
+    fast_out = await invoke("batch", {"calls": [WRITE], "timeoutMs": 100, "expectViewHash": "abc"}, fast_hash_host)
+    assert not isinstance(fast_out, Error)
+    assert fast_hash_host.calls == [("transport.set", 100)]
+    assert fast_out.result["outcome"] == "applied"
+
+    clock[0], hash_cost[0] = 1000.0, 0.05
+    slow_hash_host: Any = _TimedHost(0.0, clock)
+    slow_out = await invoke("batch", {"calls": [WRITE], "timeoutMs": 100, "expectViewHash": "abc"}, slow_hash_host)
+    assert not isinstance(slow_out, Error)
+    assert slow_hash_host.calls == []
+    assert slow_out.result["entries"] == [NOT_REACHED]

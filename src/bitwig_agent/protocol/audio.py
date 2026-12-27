@@ -507,6 +507,12 @@ class ListenSpanArgs(StatusArgs):
     def has_tempo(self) -> bool:
         return self.bpm is not None or self.tempoChanges is not None
 
+    @field_validator("outPath")
+    @classmethod
+    def validate_out_path(cls, value: str) -> str:
+        validate_local_path(value)
+        return value
+
     @model_validator(mode="after")
     def validate_listen_span(self) -> Self:
         check_tempo_changes(self.bpm, self.tempoChanges)

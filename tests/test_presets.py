@@ -13,7 +13,8 @@ from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
 
 
 def _string(key, value):
-    return struct.pack(">II", 1, len(key)) + key.encode() + b"\x08" + struct.pack(">I", len(value)) + value.encode()
+    raw_key, raw_val = key.encode(), value.encode()
+    return struct.pack(">II", 1, len(raw_key)) + raw_key + b"\x08" + struct.pack(">I", len(raw_val)) + raw_val
 
 
 def _plain(device, kind, category, creator, comment=""):
@@ -299,3 +300,40 @@ def test_tags_filter_matches_single_and_multiple_tags_case_insensitively(tmp_pat
     for bad in bad_cases:
         with pytest.raises(ValidationError):
             validate_call("presets.search", bad)
+
+
+def test_unicode_cjk_nfc_nfd_and_punctuation_filters(tmp_path):
+    user = tmp_path / "Library"
+    (user / "Presets" / "Cafe\u0301").mkdir(parents=True)
+    (user / "Presets" / "Cafe\u0301" / "U\u0308ber Pad.bwpreset").write_bytes(
+        _plain_with_tags("Cafe\u0301", "ベース", "Warm tone", "cafe\u0301 warm")
+    )
+    (user / "Presets" / "Polymer").mkdir(parents=True)
+    (user / "Presets" / "Polymer" / "钢琴 Lead.bwpreset").write_bytes(
+        _plain_with_tags("Polymer", "Lead", "Привет мир", "bright")
+    )
+    (user / "Presets" / "Polymer" / "Amber.bwpreset").write_bytes(
+        _plain("Polymer", "note_to_audio", "Pad", "Ada", "Timber wash")
+    )
+    roots = [("user", user)]
+
+    assert names(presets.search({"query": "钢琴"}, roots)) == ["钢琴 Lead"]
+    assert names(presets.search({"query": "不存在"}, roots)) == []
+    assert names(presets.search({"query": "привет"}, roots)) == ["钢琴 Lead"]
+    assert names(presets.search({"category": "ベース"}, roots)) == ["U\u0308ber Pad"]
+    assert names(presets.search({"category": "ドラム"}, roots)) == []
+
+    # NFC queries match NFD paths, device names, and tags; accented letters are preserved (not stripped to "ber").
+    assert names(presets.search({"deviceName": "Café"}, roots)) == ["U\u0308ber Pad"]
+    assert names(presets.search({"query": "Café"}, roots)) == ["U\u0308ber Pad"]
+    assert names(presets.search({"query": "Über"}, roots)) == ["U\u0308ber Pad"]
+    assert names(presets.search({"tags": "Café"}, roots)) == ["U\u0308ber Pad"]
+    assert names(presets.search({"tags": "cafe\u0301"}, roots)) == ["U\u0308ber Pad"]
+
+    # Pure punctuation or whitespace filters match nothing instead of silently matching everything.
+    assert names(presets.search({"query": "---"}, roots)) == []
+    assert names(presets.search({"query": "   "}, roots)) == []
+    assert names(presets.search({"category": "---"}, roots)) == []
+    assert names(presets.search({"deviceName": "   "}, roots)) == []
+    # Mixed punctuation token alongside a real word still ignores the punctuation token.
+    assert names(presets.search({"query": "钢琴 - Lead"}, roots)) == ["钢琴 Lead"]

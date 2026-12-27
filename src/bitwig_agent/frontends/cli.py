@@ -44,6 +44,7 @@ from bitwig_agent.core.shaping import Shape
 
 SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.\s")
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
+NEGATIVE_NUMBER = re.compile(r"-(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?")
 OWN_FLAGS = {"format": "string", "fields": "string"}
 START_FLAGS = ("-h", "--help", "--version", "--read-only", "--wait")
 VERSION_FLAGS = frozenset({"--verbose", "-v"})
@@ -281,6 +282,15 @@ class Flag:
     value: str
 
 
+def _takes_next(flag: Flag, tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    nxt = tokens[0]
+    if nxt == "-" or not nxt.startswith("-"):
+        return True
+    return flag.kind != "string" and bool(NEGATIVE_NUMBER.fullmatch(nxt))
+
+
 def bind(flag: Flag, tokens: list[str], inputs: Inputs) -> Any:
     """The value of one flag: a bare boolean is true; otherwise `=VALUE` or the next token, as a literal string or JSON.
 
@@ -292,7 +302,7 @@ def bind(flag: Flag, tokens: list[str], inputs: Inputs) -> Any:
         return True
     value = flag.value
     if not flag.equals:
-        if not tokens or (tokens[0] != "-" and tokens[0].startswith("-")):
+        if not _takes_next(flag, tokens):
             raise ValueError(f"--{flag.name} needs a value: --{flag.name}=VALUE")
         value = tokens.pop(0)
     if flag.kind == "string":
@@ -395,7 +405,7 @@ def respond(method: str, envelope: Envelope, view: Shape, pretty: bool) -> Outpu
     try:
         shaped = shaping.apply(method, envelope.result, view)
     except ValueError as exc:
-        if views.read_only(method):
+        if views.read_only(method) or "outcome" not in envelope.result:
             return failure(invalid_params("", exc))
         raise
     stdout = shaped.text if shaped.text is not None else text_line(shaped.result, pretty)
@@ -421,7 +431,7 @@ class Progress:
 
 
 async def run(method: str, arguments: dict[str, Any], progress: Progress) -> Envelope:
-    is_write = not (views.read_only(method) or progress.read_only)
+    is_write = not (views.read_only(method) or progress.read_only) and views.effect(method) == "writes"
     progress.inflight = method if is_write else None
     progress.last_write = method if is_write else None
     envelope = await invoke(method, arguments, read_only=progress.read_only)
@@ -812,7 +822,7 @@ def describe(path: str, schema: bool, pretty: bool) -> Output:
     if not path:
         return text_out(overview())
     if path == "batch":
-        return text_out(BATCH_HELP)
+        return Output(stdout=text_line(views.method(path), pretty)) if schema else text_out(BATCH_HELP)
     if path in views.help()["topics"]:
         return text_out(views.help(path)["text"])
     if views.exists(path):

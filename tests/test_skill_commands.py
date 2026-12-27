@@ -247,7 +247,7 @@ def problems(command: str) -> list[str]:
         return [f"{' '.join(leading[: count + 1])}: not a method or resource"]
     if failure := run_cli([*leading[:count], "--help"]):
         return [failure]
-    parsed = [] if not flags or "--help" in flags else parse_problems(words)
+    parsed = [] if "--help" in flags or (not flags and len(words) <= count) else parse_problems(words)
     return field_problems(path, flags) or parsed
 
 
@@ -256,11 +256,13 @@ def prose_method_problems(span: str) -> list[str]:
     words = span.split()
     if len(words) < 2 or words[0] not in RESOURCES:
         return []
-    path, _ = resolve(words)
+    path, count = resolve(words)
     if path not in EXPOSED:
         return [f"`{span}`: not an exposed method"]
     flags = [word.partition("=")[0] for word in words if word.startswith("--")]
-    parsed = [f"`{span}`: {error}" for error in parse_problems(tokens(f"x {span}"), fragment=True)] if flags else []
+    parsed = (
+        [f"`{span}`: {error}" for error in parse_problems(tokens(f"x {span}"), fragment=True)] if words[count:] else []
+    )
     return field_problems(path, flags) or parsed
 
 
@@ -371,13 +373,15 @@ def test_the_checker_rejects_what_the_cli_does_not_have():
         "bitwig-agent tracks set --volumeDb=1",
         "bitwig-agent help nothing",
         "bitwig-agent tracks --target=x",
-        "bitwig-agent clips pitch --target=<clip> --semitones -12",
+        "bitwig-agent tracks set --target=<track> --name -7",
+        "bitwig-agent transport set playing=true",
         "bitwig-agent devices sampler set --target=<device> --keyTracking true",
         "bitwig-agent tracks set --target=<track> --volume=0.5 --loudness=2",
     ]
     good = [
         "bitwig-agent --help",
         "bitwig-agent tracks set --target=<track> --volume=0.5",
+        "bitwig-agent clips pitch --target=<clip> --semitones -12",
         "bitwig-agent help values",
         "bitwig-agent help grid.apply",
         "bitwig-agent tracks --help",
@@ -388,7 +392,9 @@ def test_the_checker_rejects_what_the_cli_does_not_have():
     assert not [command for command in good if problems(command)]
     assert prose_method_problems("notes apply")
     assert prose_method_problems("clips copy --from=x --bogus=1")
-    assert prose_method_problems("clips pitch --semitones -12")
+    assert prose_method_problems("tracks set --name -7")
+    assert prose_method_problems("transport set playing=true")
+    assert not prose_method_problems("clips pitch --semitones -12")
     assert not prose_method_problems("clips pitch --semitones=-12")
     assert not prose_method_problems("clips copy")
     assert not prose_method_problems("tracks sends set")
