@@ -683,6 +683,10 @@ public final class ProjectModuleTest {
                 "the controller reads the opened project's name: " + result);
         assertEquals(other.toString(), result.get("selectedFile").getAsString());
         assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals(
+                Boolean.TRUE,
+                sim.fixture.services.projectState.readiness().ready,
+                "project.open waits for projectReady before returning applied");
         assertOutcome("already_matched", sim.open(sim.file, 5000));
         assertEquals(1, sim.dispatches, "the open project's own file sends nothing");
     }
@@ -744,6 +748,10 @@ public final class ProjectModuleTest {
         HostOperation saveAsOp = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
         sim.drain();
         assertOutcome("applied", saveAsOp);
+        assertEquals(
+                Boolean.TRUE,
+                sim.fixture.services.projectState.readiness().ready,
+                "project.saveAs leaves projectReady true once the verified rename completes");
 
         sim.fixture.project.child("isModified").emit(true);
         JsonObject saved = assertOutcome("applied", sim.call("project.save", 5000));

@@ -208,7 +208,8 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
                     Refs.remotePage(device.ref(), page, ""),
                     "The device has " + count + " Remote Controls page(s), so page " + page + " does not exist.");
         lease(op, source);
-        if (source.pageIndexFresh && source.page.selectedPageIndex().get() == page) {
+        if ((source.pageIndexFresh || (!source.remoteRebindPending && settled(source, page, slot)))
+                && source.page.selectedPageIndex().get() == page) {
             then.run();
             return;
         }

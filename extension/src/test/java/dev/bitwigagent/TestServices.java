@@ -95,7 +95,7 @@ public final class TestServices {
     final Project project;
     public final TrackWindow window;
     public final TrackEpochs epochs;
-    final ProjectState projectState;
+    public final ProjectState projectState;
     public final TransportSafety transportSafety;
     public final TrackRefs trackRefs;
     public final DeviceSources sources;

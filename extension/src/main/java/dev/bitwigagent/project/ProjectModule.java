@@ -312,9 +312,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                 scheduler.deadlineUntil(op),
                                 () -> opening.done
                                         && (opening.failure != null
-                                                || name.equals(application
-                                                        .projectName()
-                                                        .get())),
+                                                || (name.equals(application
+                                                                .projectName()
+                                                                .get())
+                                                        && !Boolean.FALSE.equals(projectState.readiness().ready))),
                                 done -> finishOpen(op, opening, name, file, bridge));
                 });
     }
@@ -621,6 +622,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         JsonObject cached = current.verified;
         if (cached != null) return cached.deepCopy();
         if (!saveObserved(current.plan)) return null;
+        projectState.settleExpectedName(current.plan.name);
         JsonObject result = Results.outcome(Outcome.APPLIED, Verification.FILE_READBACK);
         evidence(result, current, bridge);
         current.verified = result;

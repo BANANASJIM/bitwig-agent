@@ -99,4 +99,9 @@ public final class ProjectState {
     public long modifiedSequence() {
         return modifiedSequence;
     }
+
+    /** Clears the heuristic rename-settle window once an agent-initiated save/saveAs verified the expected name. */
+    public void settleExpectedName(String expectedName) {
+        if (nameObserved && expectedName.equals(observedName)) changedAt = scheduler.now() - SETTLE_NANOS;
+    }
 }
