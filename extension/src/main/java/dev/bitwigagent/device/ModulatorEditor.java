@@ -122,6 +122,10 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
 
         void requireParameterWritable(Object device, Object container, Object owner, Object parameter, Runnable check);
 
+        /** Write-context check for a modulation mapping target (any native parameter, including plugin parameters). */
+        void requireMappingTargetWritable(
+                Object device, Object container, Object owner, Object parameter, Runnable check);
+
         void requireStructureWritable(Object device, Object collection, List<Object> members, Runnable check);
 
         Type resolveType(UUID typeId, String typeName);
@@ -549,7 +553,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE, "This Remote Control's parameter is not a modulation target.");
             Object owner = a.owner(parameter, Owner.DEVICE);
-            found = new Resolved(parameter, owner, owner);
+            Object lifecycleOwner = owner != null ? owner : s.device;
+            found = new Resolved(parameter, lifecycleOwner, lifecycleOwner);
         } else if (ref.direct) {
             Object parameter = DirectParameters.resolve(a.direct(), s.device, s.deviceRef, ref.ref);
             if (!a.isTarget(parameter))
@@ -1054,7 +1059,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                         || !sameAmount(a.amount(existing), amount)
                         || !transfer.equals(a.transfer(existing))
                         || a.enabled(existing) != enabled;
-        a.requireParameterWritable(s.device, target.container, target.owner, target.parameter, check);
+        a.requireMappingTargetWritable(s.device, target.container, target.owner, target.parameter, check);
         Runnable operation = !changed
                 ? null
                 : r.unmap
@@ -1070,7 +1075,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             throw Errors.notApplied(
                     Reason.TARGET_CHANGED, "Modulator, output, target or mapping changed before dispatch.");
         expect(r, existing);
-        a.requireParameterWritable(s.device, target.container, target.owner, target.parameter, check);
+        a.requireMappingTargetWritable(s.device, target.container, target.owner, target.parameter, check);
         check.run();
         if (changed) {
             dispatch.run();

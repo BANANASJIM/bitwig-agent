@@ -13,10 +13,11 @@ import java.util.*;
 
 /** Exact bindings for a source-bound launcher slot; no cursor or GUI selection. */
 public final class NativeLauncherSettingsAccess implements LauncherSettingsModule.Access {
+    private static final String UNDO_LABEL = "Set Clip Launch Settings";
     private static final List<String> NEXT_ACTIONS = MethodSpecs.load().nextActions();
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
-    private final Method actionString;
+    private final Method actionString, begin, end;
     private final NativeClipTiming clipTiming;
     private final NativeClipSeed seed;
     private final Map<String, Method> getters = new LinkedHashMap<>(), setters = new LinkedHashMap<>();
@@ -42,6 +43,8 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
                 "clip.launch.setNextActionDelayBeats",
                 double.class);
         actionString = a.exactMethod("clip.followAction.wireName", String.class, false);
+        begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
+        end = a.exactMethod("project.end", void.class, false, boolean.class);
         for (Object value : action.getEnumConstants()) actions.put((String) a.invoke(actionString, value), value);
         if (!actions.keySet().containsAll(NEXT_ACTIONS))
             throw new NoSuchMethodException("Follow-action enum lacks a nextAction value clips.set takes");
@@ -81,27 +84,23 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
         properties.put("loopEnabled", a.invoke(clipTiming.loopEnabled, timing));
         JsonObject before = read(value, properties);
         Runnable guard = bound::guard;
-        guard.run();
-        JsonObject fields = new JsonObject();
+        List<String> pending = new ArrayList<>();
         for (String key : LauncherSettingsModule.WRITE_ORDER) {
-            if (!changes.has(key)) continue;
-            JsonElement requested = changes.get(key), original = before.get(key);
-            if (!LauncherSettingsModule.matches(original, requested)) {
-                guard.run();
-                beforeWrite.run();
-                if (key.equals("seed")) {
-                    seed.write(value, NativeClipSeed.wireToNative(requested));
-                } else {
-                    Object input;
-                    if (key.equals("nextAction")) input = actions.get(requested.getAsString());
-                    else if (key.equals("nextActionLoopCount")) input = Integer.valueOf(requested.getAsInt());
-                    else if (key.equals("nextActionDelay")) input = Double.valueOf(requested.getAsDouble());
-                    else input = Boolean.valueOf(requested.getAsBoolean());
-                    a.invoke(setters.get(key), value, input);
-                }
-            }
+            if (changes.has(key) && !LauncherSettingsModule.matches(before.get(key), changes.get(key)))
+                pending.add(key);
         }
         guard.run();
+        JsonObject fields = new JsonObject();
+        if (!pending.isEmpty()) {
+            beforeWrite.run();
+            a.invoke(begin, bound.project, UNDO_LABEL, false);
+            try {
+                for (String key : pending) writeField(value, key, changes.get(key));
+            } finally {
+                a.invoke(end, bound.project, false);
+            }
+            guard.run();
+        }
         JsonObject after = read(value, properties);
         for (var e : before.entrySet())
             if (!changes.has(e.getKey()) && !LauncherSettingsModule.matches(e.getValue(), after.get(e.getKey())))
@@ -126,6 +125,19 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
         after.addProperty("selectionSideEffect", "none");
         after.addProperty("verificationScope", "native_model_values_not_playback_or_save_reopen");
         return after;
+    }
+
+    private void writeField(Object value, String key, JsonElement requested) {
+        if (key.equals("seed")) {
+            seed.write(value, NativeClipSeed.wireToNative(requested));
+            return;
+        }
+        Object input;
+        if (key.equals("nextAction")) input = actions.get(requested.getAsString());
+        else if (key.equals("nextActionLoopCount")) input = Integer.valueOf(requested.getAsInt());
+        else if (key.equals("nextActionDelay")) input = Double.valueOf(requested.getAsDouble());
+        else input = Boolean.valueOf(requested.getAsBoolean());
+        a.invoke(setters.get(key), value, input);
     }
 
     private JsonObject read(Object value, Map<String, Object> properties) {

@@ -22,33 +22,52 @@ public final class SamplerNotes {
 
     /**
      * The audio event: the clip beat at which it plays its sample start, that second, and its warp map's anchors (at
-     * least two, in second order): second {@code seconds[i]} plays on warp beat {@code beats[i]}.
+     * least two, in strictly ascending or strictly descending second order): second {@code seconds[i]} plays on warp
+     * beat {@code beats[i]}.
      */
     public static final class Event {
         final double start, sampleStart;
         final double[] seconds, beats;
 
         public Event(double start, double sampleStart, double[] seconds, double[] beats) {
+            if (!Double.isFinite(start) || !Double.isFinite(sampleStart) || !validAnchors(seconds, beats))
+                throw new IllegalArgumentException(
+                        "Warp map requires finite bounds and at least two strictly monotonic anchors.");
             this.start = start;
             this.sampleStart = sampleStart;
-            this.seconds = seconds;
-            this.beats = beats;
+            this.seconds = seconds.clone();
+            this.beats = beats.clone();
+        }
+
+        /** Whether {@code seconds} and {@code beats} have at least two finite anchors with strictly monotonic times. */
+        public static boolean validAnchors(double[] seconds, double[] beats) {
+            if (seconds == null || beats == null || seconds.length != beats.length || seconds.length < 2) return false;
+            for (int i = 0; i < seconds.length; i++)
+                if (!Double.isFinite(seconds[i]) || !Double.isFinite(beats[i])) return false;
+            if (seconds[1] == seconds[0]) return false;
+            boolean descending = seconds[1] < seconds[0];
+            for (int i = 1; i < seconds.length - 1; i++)
+                if (descending ? !(seconds[i + 1] < seconds[i]) : !(seconds[i + 1] > seconds[i])) return false;
+            return true;
         }
 
         /** A linear event: {@code length} beats from {@code start} play its sample from sampleStart to sampleEnd. */
         public static Event linear(double start, double length, double sampleStart, double sampleEnd) {
+            if (!(length > 0 && Double.isFinite(length)))
+                throw new IllegalArgumentException("Linear event length must be finite and positive.");
             return new Event(start, sampleStart, new double[] {sampleStart, sampleEnd}, new double[] {0, length});
         }
 
-        /** The clip beat at which the event plays second {@code seconds} of its sample. */
+        /** The clip beat at which the event plays second {@code at} of its sample. */
         double beat(double at) {
             return start + warp(at) - warp(sampleStart);
         }
 
         /** The warp beat of second {@code at}: on the anchors' stretch around it, the outer ones extended. */
         private double warp(double at) {
+            boolean descending = seconds[1] < seconds[0];
             int i = 0;
-            while (i < seconds.length - 2 && at > seconds[i + 1]) i++;
+            while (i < seconds.length - 2 && (descending ? at < seconds[i + 1] : at > seconds[i + 1])) i++;
             return beats[i] + (at - seconds[i]) * (beats[i + 1] - beats[i]) / (seconds[i + 1] - seconds[i]);
         }
     }
@@ -72,8 +91,9 @@ public final class SamplerNotes {
         List<Note> out = new ArrayList<>();
         for (Slice slice : slices) {
             if (slice.key < 0 || slice.key > MAX_KEY) continue;
-            double start = event.beat(slice.start);
-            out.add(Note.canonical(0, slice.key, start, event.beat(slice.end) - start, VELOCITY));
+            double b0 = event.beat(slice.start), b1 = event.beat(slice.end);
+            double start = Math.min(b0, b1);
+            out.add(Note.canonical(0, slice.key, start, Math.max(b0, b1) - start, VELOCITY));
         }
         return out;
     }

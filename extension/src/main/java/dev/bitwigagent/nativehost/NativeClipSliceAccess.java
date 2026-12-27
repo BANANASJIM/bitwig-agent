@@ -1,6 +1,8 @@
 package dev.bitwigagent.nativehost;
 
 import com.google.gson.JsonObject;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.device.SlicingSettings;
 import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.launcher.AudioClipWrite;
@@ -123,18 +125,45 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
          * point of the warp map on its beat ({@code event.timed.start}) at its second of the sample.
          */
         SamplerNotes.Event event(Object event) {
-            double start = (Double) a.invoke(this.start, event), from = (Double) a.invoke(sampleStart, event);
-            List<?> anchors = (List<?>) a.invoke(points, clips.warpMap(event));
-            if (anchors.size() == LINEAR)
-                return SamplerNotes.Event.linear(
-                        start, (Double) a.invoke(length, event), from, (Double) a.invoke(sampleEnd, event));
+            return event(event, (Double) a.invoke(sampleStart, event), (Double) a.invoke(sampleEnd, event));
+        }
+
+        SamplerNotes.Event event(Object event, double from, double to) {
+            double start = (Double) a.invoke(this.start, event);
+            if (!Double.isFinite(start) || !Double.isFinite(from) || !Double.isFinite(to) || from == to)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Audio event has a zero or non-finite sample span and cannot be sliced to Sampler.");
+            if (from < 0 || to < 0)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Audio event has a negative sample offset and cannot be sliced to Sampler.");
+            Object warpMap = clips.warpMap(event);
+            List<?> anchors = warpMap == null ? null : (List<?>) a.invoke(points, warpMap);
+            if (anchors == null || anchors.size() < LINEAR)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Audio event warp map has fewer than " + LINEAR + " anchors ("
+                                + (anchors == null ? 0 : anchors.size())
+                                + ") and cannot be sliced to Sampler.");
+            if (anchors.size() == LINEAR) {
+                double len = (Double) a.invoke(length, event);
+                if (!(len > 0 && Double.isFinite(len)))
+                    throw Errors.notApplied(
+                            Reason.UNSUPPORTED_SCOPE,
+                            "Audio event has a zero or non-finite beat length and cannot be sliced to Sampler.");
+                return SamplerNotes.Event.linear(start, len, from, to);
+            }
             double[] seconds = new double[anchors.size()], beats = new double[anchors.size()];
+            Method sampleTime = time.get(() -> a.exactMethod("audio.warpPoint.sampleTime", double.class, false));
             for (int i = 0; i < seconds.length; i++) {
-                seconds[i] = (Double) a.invoke(
-                        time.get(() -> a.exactMethod("audio.warpPoint.sampleTime", double.class, false)),
-                        anchors.get(i));
+                seconds[i] = (Double) a.invoke(sampleTime, anchors.get(i));
                 beats[i] = (Double) a.invoke(this.start, anchors.get(i));
             }
+            if (!SamplerNotes.Event.validAnchors(seconds, beats))
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Audio event warp map has zero-span or non-monotonic anchors and cannot be sliced to Sampler.");
             return new SamplerNotes.Event(start, from, seconds, beats);
         }
 
@@ -203,16 +232,25 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         List<Object> events = at.audio ? clips.events(at.clip) : List.of();
         List<String> before = tracks.ids(at.project);
         at.guard.run();
+        Object event = null;
+        double sampleStart = 0, sampleEnd = 0;
+        SamplerNotes.Event played = null;
+        if (at.audio && events.size() == 1) {
+            event = events.get(0);
+            sampleStart = (Double) a.invoke(b.sampleStart, event);
+            sampleEnd = (Double) a.invoke(b.sampleEnd, event);
+            played = b.event(event, sampleStart, sampleEnd);
+            if (slicing != null) b.samplers.requireSlicing();
+            at.guard.run();
+        }
         admit.admit(at.audio, events.size());
         Object source = a.construct(target.arrangerRef != null ? arrangerSource : launcherSource, at.clip);
-        Object event = events.get(0);
-        double sampleStart = (Double) a.invoke(b.sampleStart, event), sampleEnd = (Double) a.invoke(b.sampleEnd, event);
-        SamplerNotes.Event played = b.event(event);
         Object[] made = new Object[2];
         SlicingSettings[] asked = new SlicingSettings[1];
-        if (slicing != null) b.samplers.requireSlicing();
+        Object audioEvent = event;
+        double from = sampleStart, to = sampleEnd;
         b.notes.transaction(at.project, Sampling.LABEL, () -> {
-            made[0] = a.invoke(b.sampler, null, a.invoke(b.file, event), sampleStart, sampleEnd, false);
+            made[0] = a.invoke(b.sampler, null, a.invoke(b.file, audioEvent), from, to, false);
             made[1] = a.invoke(b.track, tracks.root(at.project), b.instrument);
             a.invoke(b.add, tracks.root(at.project), made[1]);
             a.invoke(b.insert, a.invoke(b.devices, made[1]), made[0], 0, false, null);

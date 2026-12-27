@@ -12,6 +12,7 @@ import dev.bitwigagent.grid.GridParameterContext;
 import dev.bitwigagent.grid.GridSnapshotReader;
 import dev.bitwigagent.grid.GridTopologyContext;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.host.NativeReadContext;
 import java.io.File;
 import java.lang.reflect.*;
 import java.util.*;
@@ -28,6 +29,8 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     private final NativeHost.Access bindings;
     private final DeviceSources.Native targets;
     private final GridSnapshotReader grid;
+    private final NativeGridParameterContext parameterContextAccess;
+    private final NativeReadContext readContexts;
     private final GridParameterContext parameterContexts;
     private final GridTopologyContext topologyContexts;
     private final NativeGridParameterWriter rawWriter;
@@ -78,6 +81,9 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     private final Object noModifiers;
     private final String completed;
     private final Class<?> transferType;
+    private static final String[] TARGET_LIFECYCLE = {
+        "deviceDeleted", "containerDeleted", "ownerDeleted", "parameterDeleted", "projectDeleted"
+    };
     private static final String UPDATE_LABEL = "Change Modulation";
     private final LazyBinding<Update> update = new LazyBinding<>("Exact modulation mapping setters unavailable: ");
 
@@ -89,8 +95,9 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
         this.gridAccess = gridAccess;
         targets = new DeviceSources.Native(new NativeDeviceTargetAccess(bindings));
         grid = new GridSnapshotReader(gridAccess);
-        parameterContexts = new GridParameterContext(
-                new NativeGridParameterContext(bindings, null, null, gridAccess.stepArrays(), null));
+        parameterContextAccess = new NativeGridParameterContext(bindings, null, null, gridAccess.stepArrays(), null);
+        readContexts = new NativeReadContext(parameterContextAccess);
+        parameterContexts = new GridParameterContext(parameterContextAccess);
         topologyContexts = new GridTopologyContext(new NativeGridTopologyContext(bindings));
         rawWriter = new NativeGridParameterWriter(bindings);
         bindings.requireModelThreadAvailable();
@@ -433,6 +440,63 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE, "Only float, integer, enum and boolean controls are supported.");
         parameterContexts.requireWritable(device, container, owner, parameter, kind, null, check);
+    }
+
+    @Override
+    public void requireMappingTargetWritable(
+            Object device, Object container, Object owner, Object parameter, Runnable check) {
+        check.run();
+        if (!targetType.isInstance(parameter))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Target is not a supported modulation parameter.");
+        if (device == null || container == null || owner == null)
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "Mapping target lifecycle owner is unavailable.");
+        Object project = parameterContextAccess.read(GridParameterContext.Field.PARAMETER_PROJECT, parameter);
+        if (project == null) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Owning project is unavailable.");
+        NativeReadContext.Capture ctx = readContexts.capture(
+                project, new Object[] {device, container, owner, parameter}, TARGET_LIFECYCLE, check, false);
+        requireTargetContext(ctx, project);
+        requireTargetState(device, parameter, ctx);
+        check.run();
+    }
+
+    private void requireTargetContext(NativeReadContext.Capture ctx, Object project) {
+        if (!ctx.initialized) throw Errors.notApplied(Reason.UNSAFE_STATE, "Document context is not initialized.");
+        if (ctx.root != project)
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "Attached context root differs from owning project.");
+        if (!ctx.hasDefault || ctx.current == null || ctx.defaultDt == null)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Default transaction context is unavailable.");
+        if (ctx.current != ctx.defaultDt || ctx.defaultDtContext != ctx.context)
+            throw Errors.notApplied(Reason.UNSAFE_STATE, "Transaction is outside the default document context.");
+    }
+
+    private void requireTargetState(Object device, Object parameter, NativeReadContext.Capture ctx) {
+        if (!contextFlag(GridParameterContext.Field.LICENSED, parameter))
+            throw Errors.notApplied(Reason.UNSAFE_STATE, "Target parameter effective licensing is false.");
+        if (contextFlag(GridParameterContext.Field.CIU, parameter)
+                || contextFlag(GridParameterContext.Field.TOUCHED, parameter))
+            throw Errors.notApplied(Reason.UNSAFE_STATE, "Target parameter skip or active touch blocks mapping.");
+        Object undo = parameterContextAccess.read(GridParameterContext.Field.UNDO, parameter);
+        if (undo == null) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Ancestor undo manager is unavailable.");
+        if (contextFlag(GridParameterContext.Field.UNDO_EXECUTING, undo)
+                || contextFlag(GridParameterContext.Field.UNDO_ACTIVE, undo)
+                || contextFlag(GridParameterContext.Field.UNDO_ICL, undo))
+            throw Errors.notApplied(Reason.UNSAFE_STATE, "Undo manager is not in an idle state.");
+        if (!parameterContextAccess.lockHasOwner()) return;
+        Object lock = parameterContextAccess.read(GridParameterContext.Field.LOCK, device);
+        Object lockOwner =
+                lock == null ? null : parameterContextAccess.read(GridParameterContext.Field.LOCK_OWNER, lock);
+        if (lock == null || lockOwner == null)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Device lock or owner is unavailable.");
+        Object lockContext = parameterContextAccess.read(NativeReadContext.Field.DT_CONTEXT, lockOwner);
+        if (lockOwner != ctx.current || lockOwner != ctx.defaultDt || lockContext != ctx.context)
+            throw Errors.notApplied(Reason.UNSAFE_STATE, "Device lock owner differs from the default context.");
+    }
+
+    private boolean contextFlag(GridParameterContext.Field field, Object object) {
+        Object value = parameterContextAccess.read(field, object);
+        if (!(value instanceof Boolean))
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Context predicate unavailable: " + field);
+        return (Boolean) value;
     }
 
     @Override

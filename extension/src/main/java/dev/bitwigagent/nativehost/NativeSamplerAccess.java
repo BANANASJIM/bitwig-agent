@@ -3,10 +3,13 @@ package dev.bitwigagent.nativehost;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.device.SamplerModule;
 import dev.bitwigagent.device.SlicingSettings;
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -437,7 +440,19 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         if (!Files.isRegularFile(Path.of(path)))
             throw Errors.notApplied(Reason.INVALID_TARGET, "No file at " + path + ".");
         Loading b = loading.get(() -> new Loading(a));
-        return a.invoke(b.open, null, a.construct(b.path, new File(path)));
+        Object ioFile = a.construct(b.path, new File(path));
+        try {
+            return a.invoke(b.open, null, ioFile);
+        } catch (RpcException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof InvocationTargetException && cause.getCause() instanceof IOException) {
+                String detail = cause.getCause().getMessage();
+                throw Errors.notApplied(
+                        Reason.INVALID_TARGET,
+                        "Cannot open audio file " + path + (detail == null || detail.isEmpty() ? "." : ": " + detail));
+            }
+            throw error;
+        }
     }
 
     @Override

@@ -173,6 +173,8 @@ public final class ModulatorEditorTest {
         final Param elsewhere = new Param("CONTENTS/RES", "Resonance", "float", 0.1, 0, 1, other);
 
         final Param volume = new Param("volume", "Volume", "float", 0.7, 0, 1, new Object());
+        /** A VST/CLAP plugin parameter: a modulation target (HXB) that is not a Grid scalar kind (kind == null). */
+        final Param pluginParam = new Param("CONTENTS/PID1", "Filter", null, 0.5, 0, 1, device);
 
         final Object text = new Object();
         final Deque<Runnable> queue = new ArrayDeque<>();
@@ -180,6 +182,10 @@ public final class ModulatorEditorTest {
         final DeviceSources.Native natives;
         int dispatched;
         boolean ignoreWrites, rejectInsert, wrongType, canModulate = true, insertAlso, deleteAlso;
+        /** The target returned for Remote Control slot 0; defaults to another device's parameter. */
+        Param remoteTarget = elsewhere;
+        /** The lifecycle owners passed to the last mapping-target writability check. */
+        Object lastTargetContainer, lastTargetOwner;
         /** A modulation range other than the target's span, for a target that reports none. */
         Double reportedRange;
 
@@ -330,6 +336,7 @@ public final class ModulatorEditorTest {
                 case MODULE:
                     return owner instanceof Module ? owner : null;
                 default:
+                    if (model == volume) return null;
                     return model instanceof Param && ((Param) model).outside ? other : device;
             }
         }
@@ -481,17 +488,21 @@ public final class ModulatorEditorTest {
                 @Override
                 public String[] parameterIds(Object device) {
                     assertSame(Fake.this.device, device);
-                    return new String[] {cutoff.id, "CONTENTS/TEXT"};
+                    return new String[] {cutoff.id, pluginParam.id, "CONTENTS/TEXT"};
                 }
 
                 @Override
                 public Object parameter(Object device, String id) {
-                    return id.equals(cutoff.id) ? cutoff : text;
+                    if (id.equals(cutoff.id)) return cutoff;
+                    if (id.equals(pluginParam.id)) return pluginParam;
+                    return text;
                 }
 
                 @Override
                 public String parameterName(Object parameter) {
-                    return parameter == cutoff ? cutoff.name : "Text";
+                    if (parameter == cutoff) return cutoff.name;
+                    if (parameter == pluginParam) return pluginParam.name;
+                    return "Text";
                 }
             };
         }
@@ -500,7 +511,7 @@ public final class ModulatorEditorTest {
         public Object remoteSlot(DeviceSources.Owner owner, JsonObject page, int slot, Runnable check) {
             check.run();
             if (slot != 0) throw Errors.targetNotFound(page, "empty slot");
-            return elsewhere;
+            return remoteTarget;
         }
 
         @Override
@@ -555,9 +566,26 @@ public final class ModulatorEditorTest {
         @Override
         public void requireParameterWritable(
                 Object device, Object container, Object owner, Object parameter, Runnable check) {
+            Objects.requireNonNull(device, "device");
+            Objects.requireNonNull(container, "container");
+            Objects.requireNonNull(owner, "owner");
+            if (parameter instanceof Param && ((Param) parameter).kind == null)
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "unsupported kind");
             boolean writable =
                     parameter instanceof StepArray ? ((StepArray) parameter).writable : ((Param) parameter).writable;
             if (!writable) throw Errors.notApplied(Reason.UNSAFE_STATE, "touched");
+        }
+
+        @Override
+        public void requireMappingTargetWritable(
+                Object device, Object container, Object owner, Object parameter, Runnable check) {
+            Objects.requireNonNull(device, "device");
+            Objects.requireNonNull(container, "container");
+            Objects.requireNonNull(owner, "owner");
+            lastTargetContainer = container;
+            lastTargetOwner = owner;
+            if (!isTarget(parameter)) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "not target");
+            if (!((Param) parameter).writable) throw Errors.notApplied(Reason.UNSAFE_STATE, "touched");
         }
 
         @Override
@@ -1164,6 +1192,55 @@ public final class ModulatorEditorTest {
         e.host.tracks[0].child("channelId").emit(HostFixture.C);
         assertNull(e.runMap(r, new int[] {0}).error);
         assertEquals(HostFixture.A, e.f.mixerTrack);
+    }
+
+    @Test
+    void pluginParametersWithoutAGridScalarKindMapAndUnmapCleanly() {
+        Env e = new Env();
+        int[] d = {0};
+        JsonObject pluginRef = Refs.parameter(e.device, "CONTENTS/PID1", "Filter");
+        Outcome mapped = e.upsert(e.lfo, pluginRef, "\"amount\":0.4", d);
+        assertNull(mapped.error);
+        assertEquals(1, d[0]);
+        assertSame(e.f.pluginParam, e.f.source(1).mappings.get(0).target);
+        assertEquals("applied", mapped.value.get("outcome").getAsString());
+        assertEquals(pluginRef, mapped.value.get("ref"));
+
+        Outcome unmapped = e.unmap(e.lfo, pluginRef, "", d);
+        assertNull(unmapped.error);
+        assertEquals(2, d[0]);
+        assertTrue(e.f.source(1).mappings.isEmpty());
+
+        e.f.pluginParam.writable = false;
+        assertEquals("unsafe_state", code(e.upsert(e.lfo, pluginRef, "\"amount\":0.4", d)));
+        assertEquals(2, d[0]);
+    }
+
+    @Test
+    void remoteControlSlotMappedToTrackVolumeFallsBackToModulatorDeviceWithoutNpe() {
+        Env e = new Env();
+        int[] d = {0};
+        JsonObject page = Refs.remotePage(e.device, 0, "Track Controls");
+        JsonObject slotRef = Refs.parameter(page, "0", null);
+
+        e.f.remoteTarget = e.f.volume;
+        Outcome mapped = e.upsert(e.lfo, slotRef, "\"amount\":0.25", d);
+        assertNull(mapped.error);
+        assertEquals(1, d[0]);
+        assertSame(e.f.device, e.f.lastTargetContainer);
+        assertSame(e.f.device, e.f.lastTargetOwner);
+        assertSame(e.f.volume, e.f.source(1).mappings.get(0).target);
+
+        Outcome unmapped = e.unmap(e.lfo, slotRef, "", d);
+        assertNull(unmapped.error);
+        assertEquals(2, d[0]);
+        assertTrue(e.f.source(1).mappings.isEmpty());
+
+        e.f.remoteTarget = e.f.elsewhere;
+        Outcome deviceSlot = e.upsert(e.lfo, slotRef, "\"amount\":0.5", d);
+        assertNull(deviceSlot.error);
+        assertSame(e.f.other, e.f.lastTargetContainer);
+        assertSame(e.f.other, e.f.lastTargetOwner);
     }
 
     @Test
