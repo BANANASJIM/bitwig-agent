@@ -105,7 +105,7 @@ jobs:
             --pattern "SHA256SUMS"
           wheel="$work/bitwig_agent-${RELEASE_VERSION}-py3-none-any.whl"
           "$py" -I -m pip --isolated install --dry-run --ignore-installed --only-binary=:all: \
-            --report "$work/report.json" "${wheel}[audio,analysis]"
+            --platform macosx_14_0_arm64 --report "$work/report.json" "${wheel}[audio,analysis]"
 
           PYTHONPATH=scripts "$py" scripts/homebrew.py --lock-from "$work" > "$out/wheels.json"
           PYTHONPATH=scripts "$py" - "$out/wheels.json" > "$out/bitwig-agent.rb" <<'PY'

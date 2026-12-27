@@ -51,7 +51,7 @@ gh release download "$tag" --repo BANANASJIM/bitwig-agent --dir "$work" \
   --pattern '*.whl' --pattern 'BitwigAgent.bwextension' --pattern SHA256SUMS
 wheel="$work/bitwig_agent-${tag#v}-py3-none-any.whl"
 python3.13 -I -m pip --isolated install --dry-run --ignore-installed --only-binary=:all: \
-  --report "$work/report.json" "${wheel}[audio,analysis]"
+  --platform macosx_14_0_arm64 --report "$work/report.json" "${wheel}[audio,analysis]"
 python3.13 scripts/homebrew.py --lock-from "$work" > "$work/wheels.json"
 diff -u packaging/homebrew/wheels.json "$work/wheels.json"
 ```

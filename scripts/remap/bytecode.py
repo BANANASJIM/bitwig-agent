@@ -32,6 +32,11 @@ def rename_desc(rename: Rename) -> Rename:
     return lambda desc: TYPE.sub(lambda m: "L" + rename(m.group(1)) + ";", desc)
 
 
+def class_name(name: str, nc: Rename, nd: Rename) -> str:
+    """Translate a CONSTANT_Class name, which is either an internal class name or an array descriptor."""
+    return nd(name) if name.startswith("[") else nc(name)
+
+
 def constant(cp: list[Any], index: int, nc: Rename, nd: Rename, nm: Rename) -> str:
     """A constant-pool entry as text, class/descriptor/member names passed through nc/nd/nm."""
     entry = cp[index]
@@ -39,8 +44,7 @@ def constant(cp: list[Any], index: int, nc: Rename, nd: Rename, nm: Rename) -> s
         case "u":
             text = str(entry[1])
         case "c":
-            name = cp[entry[1]][1]
-            text = "C:" + (nd(name) if name.startswith("[") else nc(name))
+            text = "C:" + class_name(cp[entry[1]][1], nc, nd)
         case "s":
             text = "S:" + cp[entry[1]][1]
         case "n":
@@ -59,7 +63,7 @@ def reference(cp: list[Any], entry: tuple[str, int, tuple[int, int]], nc: Rename
     if tag == NAME_AND_TYPE:
         return nm(cp[a][1]) + ":" + nd(cp[b][1])
     if tag in (FIELD_REF, METHOD_REF, INTERFACE_METHOD_REF):
-        return f"R{tag}:" + nc(cp[cp[a][1]][1]) + "." + constant(cp, b, nc, nd, nm)
+        return f"R{tag}:" + class_name(cp[cp[a][1]][1], nc, nd) + "." + constant(cp, b, nc, nd, nm)
     return f"I{tag}:" + constant(cp, b, nc, nd, nm)
 
 

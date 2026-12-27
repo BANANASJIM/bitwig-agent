@@ -12,11 +12,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from remap import classfile, classmap, inventory, propertynumbers, subtypes, table, typenumbers
+from remap import bytecode, classfile, classmap, inventory, propertynumbers, subtypes, table, typenumbers
 from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
 from remap.hierarchy import Hierarchy
 from remap.members import Members
+from remap.symbols import Mapper
 from tooling import sha256_of
 
 OBJECT = "java/lang/Object"
@@ -82,7 +83,8 @@ def assemble(code: list, pool: Pool, cls, member) -> bytes:
         elif ins[0] == "ldc":
             out += bytes([0x12, pool.string(ins[1])])
         elif ins[0] == "ldc_class":
-            out += bytes([0x12, pool.cls(cls(ins[1]))])
+            target = rename_desc(ins[1], cls) if ins[1].startswith("[") else cls(ins[1])
+            out += bytes([0x12, pool.cls(target)])
         elif ins[0] == "ldc2":
             out += bytes([0x14]) + struct.pack(">H", pool.add(("J", ins[1]), bytes([5]) + struct.pack(">q", ins[1]), 2))
         elif ins[0] == "invokeinterface":
@@ -91,8 +93,9 @@ def assemble(code: list, pool: Pool, cls, member) -> bytes:
         else:
             op, owner, name, desc = ins
             tag = 9 if op in ("getfield", "getstatic") else 10
+            target = rename_desc(owner, cls) if owner.startswith("[") else cls(owner)
             desc = desc if owner == OBJECT else rename_desc(desc, cls)
-            out += bytes([OPCODES[op]]) + struct.pack(">H", pool.ref(tag, cls(owner), member(owner, name), desc))
+            out += bytes([OPCODES[op]]) + struct.pack(">H", pool.ref(tag, target, member(owner, name), desc))
     return bytes(out)
 
 
@@ -1050,3 +1053,226 @@ def test_first_switch_reads_both_switches():
     lookup = bytes([ICONST_1, 0xAB, 0, 0]) + struct.pack(">iiii", 20, 1, 7, 19) + bytes([RETURN] * 2)
     assert classfile.first_switch(lookup) == (3, {7: 2})
     assert classfile.first_switch(bytes([RETURN])) is None
+
+
+def test_array_owner_member_refs_translate_in_bytecode_and_canonical_bodies(tmp_path):
+    enum_code = [
+        ("ldc_class", "[Le1;"),
+        ("getstatic", "e1", "arr", "[Le1;"),
+        ("invokevirtual", "[Le1;", "clone", "()Ljava/lang/Object;"),
+        ("invokevirtual", "[[Le1;", "clone", "()Ljava/lang/Object;"),
+        ("invokevirtual", "[I", "clone", "()Ljava/lang/Object;"),
+        ARETURN,
+    ]
+    unmapped_code = [("invokevirtual", "[Lu1;", "clone", "()Ljava/lang/Object;"), ARETURN]
+    base_specs = [
+        Spec(
+            "e1",
+            fields=[(0x1A, "arr", "[Le1;")],
+            methods=[(0x9, "values", "()[Le1;", enum_code), (0x1, "tag", "()V", [("ldc", "enum-anchor"), RETURN])],
+        ),
+        Spec(
+            "com/acme/Holder",
+            methods=[
+                (0x1, "cloneMapped", "()Ljava/lang/Object;", enum_code),
+                (0x1, "cloneUnmapped", "()Ljava/lang/Object;", unmapped_code),
+            ],
+        ),
+    ]
+    old_jar = classfile.read_jar(write_jar(tmp_path / "old.jar", [*base_specs, Spec("u1"), Spec("u2")]))
+    new_jar = classfile.read_jar(
+        write_jar(
+            tmp_path / "new.jar",
+            [*base_specs, Spec("u1"), Spec("u2")],
+            cls=lambda n: {"e1": "z1", "u1": "v1", "u2": "v2"}.get(n, n),
+            member=lambda o, n: "xrr" if (o, n) == ("e1", "arr") else n,
+        )
+    )
+    cm = classmap.build(old_jar, new_jar)
+    assert cm.forward["e1"] == "z1"
+    assert "u1" not in cm.forward
+
+    # bytecode.tokens and bytecode.class_refs translate array-typed owners.
+    old_enum = old_jar["e1"]
+    old_values = next(m for m in old_enum.methods if m.name == "values")
+    assert old_values.code is not None
+
+    def nc(name: str) -> str:
+        return {"e1": "z1"}.get(name, name)
+
+    toks = tokens(old_values.code, old_enum.cp, nc, bytecode.rename_desc(nc), str)
+    assert any("R10:[Lz1;.clone:()Ljava/lang/Object;" in t for t in toks)
+    assert any("R10:[[Lz1;.clone:()Ljava/lang/Object;" in t for t in toks)
+    assert any("R10:[I.clone:()Ljava/lang/Object;" in t for t in toks)
+    assert bytecode.class_refs(old_values.code, old_enum.cp) == [
+        (0x12, ("e1",)),
+        (0xB2, ("e1", "e1")),
+        (0xB6, ("e1", "java/lang/Object")),
+        (0xB6, ("e1", "java/lang/Object")),
+        (0xB6, ("java/lang/Object",)),
+        (ARETURN, ()),
+    ]
+
+    # Members.canonical, strict_equal, masked, and compare_bodies agree across renamed array owners.
+    members = Members(cm, use_order=False)
+    members.solve({"e1", "com/acme/Holder"})
+    old_h, new_h = old_jar["com/acme/Holder"], new_jar["com/acme/Holder"]
+    m_old = next(m for m in old_h.methods if m.name == "cloneMapped")
+    m_new = next(m for m in new_h.methods if m.name == "cloneMapped")
+    assert members.strict_equal("com/acme/Holder", m_old, m_new)
+    assert members.compare_bodies("com/acme/Holder", m_old, m_new) == ("renamed-only", "")
+
+    u_old = next(m for m in old_h.methods if m.name == "cloneUnmapped")
+    u_new = next(m for m in new_h.methods if m.name == "cloneUnmapped")
+    assert u_old.code is not None
+    assert u_new.code is not None
+    assert members.masked(old_h, u_old.code, "A") == members.masked(new_h, u_new.code, "B")
+    assert not members.strict_equal("com/acme/Holder", u_old, u_new)
+    assert any("[L!A:u1;.clone" in t for t in members.canonical(old_h, u_old.code, "A"))
+    assert any("[L!B:v1;.clone" in t for t in members.canonical(new_h, u_new.code, "B"))
+
+
+@pytest.mark.parametrize(
+    ("chain", "direction", "expected"),
+    [
+        # Forbidden propagations: static, private, cross-package package-private, interface static/private/non-public
+        ((("p/Base", 0x21, 0x9), ("p/Child", 0x21, 0x9)), "down", False),
+        ((("p/Base", 0x21, 0x9), ("p/Child", 0x21, 0x9)), "up", False),
+        ((("p/Base", 0x21, 0x1), ("p/Child", 0x21, 0x9)), "down", False),
+        ((("p/Base", 0x21, 0x9), ("p/Child", 0x21, 0x1)), "down", False),
+        ((("p/Base", 0x21, 0x1), ("p/Child", 0x21, 0x9)), "up", False),
+        ((("p/Base", 0x21, 0x2), ("p/Child", 0x21, 0x2)), "down", False),
+        ((("p/Base", 0x21, 0x2), ("p/Child", 0x21, 0x2)), "up", False),
+        ((("p/Base", 0x21, 0x2), ("p/Child", 0x21, 0x4)), "down", False),
+        ((("p/Base", 0x21, 0x4), ("p/Child", 0x21, 0x2)), "up", False),
+        ((("p/Base", 0x21, 0x0), ("q/Child", 0x21, 0x1)), "down", False),
+        ((("p/Base", 0x21, 0x0), ("q/Child", 0x21, 0x1)), "up", False),
+        ((("p/Iface", 0x601, 0xA), ("p/Impl", 0x21, 0xA)), "down", False),
+        ((("p/Iface", 0x601, 0xA), ("p/Impl", 0x21, 0xA)), "up", False),
+        ((("p/Iface", 0x601, 0x2), ("p/Impl", 0x21, 0x1)), "down", False),
+        ((("p/Iface", 0x601, 0x401), ("p/Impl", 0x21, 0x0)), "down", False),
+        # Allowed propagations: public, protected, same-package, transitive package-private, interface impl & subiface
+        ((("p/Base", 0x21, 0x1), ("q/Child", 0x21, 0x1)), "down", True),
+        ((("p/Base", 0x21, 0x1), ("q/Child", 0x21, 0x1)), "up", True),
+        ((("p/Base", 0x21, 0x4), ("q/Child", 0x21, 0x1)), "down", True),
+        ((("p/Base", 0x21, 0x4), ("q/Child", 0x21, 0x1)), "up", True),
+        ((("p/Base", 0x21, 0x0), ("p/Child", 0x21, 0x1)), "down", True),
+        ((("p/Base", 0x21, 0x0), ("p/Child", 0x21, 0x1)), "up", True),
+        ((("p/Base", 0x21, 0x0), ("p/Middle", 0x21, 0x1), ("q/Child", 0x21, 0x1)), "down", True),
+        ((("p/Base", 0x21, 0x0), ("p/Middle", 0x21, 0x1), ("q/Child", 0x21, 0x1)), "up", True),
+        ((("p/Iface", 0x601, 0x401), ("q/Impl", 0x21, 0x1)), "down", True),
+        ((("p/Iface", 0x601, 0x401), ("q/Impl", 0x21, 0x1)), "up", True),
+        ((("p/Iface", 0x601, 0x401), ("q/SubIface", 0x601, 0x401)), "down", True),
+    ],
+)
+def test_override_families_respects_static_private_package_and_interface_rules(tmp_path, chain, direction, expected):
+    sup_name, sup_cls_acc, sup_m_acc = chain[0]
+    sub_name, sub_cls_acc, sub_m_acc = chain[-1]
+    is_iface = bool(sup_cls_acc & 0x200)
+
+    def make_methods(m_acc: int, names: tuple[str, ...]) -> list[tuple]:
+        body = None if (m_acc & 0x400) else [RETURN]
+        return [(m_acc, n, "()V", body) for n in names]
+
+    sup_names = ("mA",) if direction == "down" else ("mA", "mB")
+    sub_names = ("mA", "mB") if direction == "down" else ("mA",)
+    target_name = sub_name if direction == "down" else sup_name
+
+    hierarchy_specs = [Spec(sup_name, access=sup_cls_acc, methods=make_methods(sup_m_acc, sup_names))]
+    parent = sup_name
+    for mid_name, mid_cls_acc, mid_m_acc in chain[1:-1]:
+        hierarchy_specs.append(
+            Spec(mid_name, access=mid_cls_acc, super=parent, methods=make_methods(mid_m_acc, ("mA", "mC")))
+        )
+        parent = mid_name
+    hierarchy_specs.append(
+        Spec(
+            sub_name,
+            access=sub_cls_acc,
+            super=OBJECT if is_iface else parent,
+            interfaces=[parent] if is_iface else [],
+            methods=make_methods(sub_m_acc, sub_names),
+        )
+    )
+    # Extra subclass without mA ensures override checks skip non-declaring relatives cleanly.
+    hierarchy_specs.append(
+        Spec("p/EmptyChild", super=OBJECT if is_iface else sup_name, interfaces=[sup_name] if is_iface else [])
+    )
+
+    old_jar = classfile.read_jar(write_jar(tmp_path / "old.jar", hierarchy_specs))
+    new_jar = classfile.read_jar(
+        write_jar(
+            tmp_path / "new.jar",
+            hierarchy_specs,
+            member=lambda _o, n: {"mA": "xA", "mB": "xB", "mC": "xC"}.get(n, n),
+        )
+    )
+    members = Members(classmap.build(old_jar, new_jar), use_order=False)
+    for cls_name in (sup_name, sub_name):
+        members.align(cls_name)
+    members.override_families(target_name)
+    paired = members.alignments[target_name].pairs.get(("m", "mA", "()V"))
+    assert (paired == ("m", "xA", "()V")) is expected
+
+
+def test_const_resolution_handles_inherited_and_same_name_different_descriptor_fields(tmp_path):
+    old_specs = [
+        Spec("com/acme/Base", fields=[(0x19, "aA", "I")]),
+        Spec("com/acme/Iface", access=0x601, fields=[(0x19, "iI", "J")]),
+        Spec("com/acme/Child", super="com/acme/Base", interfaces=["com/acme/Iface"]),
+        Spec("com/acme/Clash", fields=[(0x19, "aA", "I"), (0x19, "aA", "Ljava/lang/String;")]),
+    ]
+    new_specs = [
+        Spec("com/acme/Base", fields=[(0x19, "xX", "I")]),
+        Spec("com/acme/Iface", access=0x601, fields=[(0x19, "yY", "J")]),
+        Spec("com/acme/Child", super="com/acme/Base", interfaces=["com/acme/Iface"]),
+        Spec("com/acme/Clash", fields=[(0x19, "nI", "I"), (0x19, "nS", "Ljava/lang/String;")]),
+    ]
+    old_path = write_jar(tmp_path / "old.jar", old_specs)
+    new_path = write_jar(tmp_path / "new.jar", new_specs)
+    names: table.Table = {
+        "classes": {"child": "com.acme.Child", "clash": "com.acme.Clash"},
+        "members": {
+            "child.fromBase": {"owner": "child", "name": "aA", "desc": "I"},
+            "child.fromIface": {"owner": "child", "name": "iI", "desc": "J"},
+            "clash.int": {"owner": "clash", "name": "aA", "desc": "I"},
+            "clash.str": {"owner": "clash", "name": "aA", "desc": "Ljava/lang/String;"},
+        },
+    }
+    old_jar, new_jar = classfile.read_jar(old_path), classfile.read_jar(new_path)
+    assert table.resolve_errors(names, old_jar) == []
+    res = run_table(old_path, new_path, names, use_order=False)
+    assert res["errors"] == []
+    assert res["table"]["members"] == {
+        "child.fromBase": {"owner": "child", "name": "xX", "desc": "I"},
+        "child.fromIface": {"owner": "child", "name": "yY", "desc": "J"},
+        "clash.int": {"owner": "clash", "name": "nI", "desc": "I"},
+        "clash.str": {"owner": "clash", "name": "nS", "desc": "Ljava/lang/String;"},
+    }
+    assert res["symbols"]["com.acme.Child.aA:I"]["old_decl"] == "com.acme.Base"
+    assert res["symbols"]["com.acme.Child.iI:J"]["old_decl"] == "com.acme.Iface"
+    assert table.resolve_errors(res["table"], new_jar) == []
+
+    # Direct Mapper.resolve edge cases: nonexistent descriptor, empty-descriptor fallback (inherited & missing).
+    cm = classmap.build(old_jar, new_jar)
+    mapper = Mapper(cm, Members(cm, use_order=False))
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Clash", "aA", "D", "table")) == (None, None)
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "aA", "", "harness")) == (
+        "com/acme/Base",
+        ("f", "aA", "I"),
+    )
+    assert mapper.resolve(inventory.Symbol("CONST", "com/acme/Child", "missing", "", "harness")) == (None, None)
+
+    # Inherited CONST fails closed as uncertain if new_owner no longer resolves to the declaring class.
+    broken_new = write_jar(
+        tmp_path / "broken_new.jar",
+        [Spec("com/acme/Base", fields=[(0x19, "xX", "I")]), Spec("com/acme/Child")],
+    )
+    broken_table: table.Table = {
+        "classes": {"child": "com.acme.Child"},
+        "members": {"child.fromBase": {"owner": "child", "name": "aA", "desc": "I"}},
+    }
+    broken = run_table(old_path, broken_new, broken_table, use_order=False)
+    assert broken["symbols"]["com.acme.Child.aA:I"]["status"] == "uncertain"
+    assert "RESOLUTION via com.acme.Child hits None" in broken["symbols"]["com.acme.Child.aA:I"]["evidence"]
+    assert broken["errors"]

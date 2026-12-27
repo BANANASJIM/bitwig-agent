@@ -36,8 +36,14 @@ class Mapper:
         """The old declaring class and member a lookup of `s` reaches."""
         old = self.cm.old
         if s.kind == "CONST":
-            desc = next((f.desc for f in old[s.owner].fields if f.name == s.name), None)
-            return s.owner, ("f", s.name, desc) if desc else None
+            if s.desc:
+                decl = self.members.old.declaring(s.owner, s.name, s.desc, field=True)
+                return decl, ("f", s.name, s.desc) if decl else None
+            for n in self.members.old.chain(s.owner) + [c for c in self.members.old.supers(s.owner) if c in old]:
+                desc = next((f.desc for f in old[n].fields if f.name == s.name), None)
+                if desc is not None:
+                    return n, ("f", s.name, desc)
+            return None, None
         if s.kind in ("CTOR", "DECLARED"):
             found = any(m.name == s.name and m.desc == s.desc for m in old[s.owner].methods)
             return s.owner, ("m", s.name, s.desc) if found else None
@@ -136,8 +142,12 @@ class Mapper:
         flags_ok = (ma.access & COMPARED_FLAGS) == (mb.access & COMPARED_FLAGS)
         if not flags_ok:
             how += f"; ACCESS FLAGS {ma.access:#x}->{mb.access:#x}"
-        if s.kind in ("METHOD", "OVERRIDE"):
-            hit, _ = self.members.new.public_method(new_owner, kb[1], kb[2])
+        if s.kind in ("METHOD", "OVERRIDE", "CONST"):
+            hit = (
+                self.members.new.declaring(new_owner, kb[1], kb[2], field=True)
+                if s.kind == "CONST"
+                else self.members.new.public_method(new_owner, kb[1], kb[2])[0]
+            )
             if hit != bd:
                 how += f"; RESOLUTION via {java(new_owner)} hits {hit}"
                 flags_ok = False
