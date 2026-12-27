@@ -465,7 +465,6 @@ def test_batch_preflight_refuses_oversized_request_before_dispatching_earlier_wr
     _, framed = bridge_client._encode_request("automation.points.set", validated_params, validated_timeout)
     exact_size = len(framed)
 
-    # At exact limit: preflight succeeds and both writes dispatch.
     monkeypatch.setattr(bridge_client, "MAX_MESSAGE_BYTES", exact_size)
     ok_host = BatchHost(["native", "native"])
     ok_env = batch_call(ok_host, {"calls": [WRITE, points_call]})
@@ -473,7 +472,6 @@ def test_batch_preflight_refuses_oversized_request_before_dispatching_earlier_wr
     assert ok_env.result["outcome"] == "applied"
     assert ok_host.calls == ["transport.set", "automation.points.set"]
 
-    # One byte over limit: validate_batch and batch execution refuse before transport.set dispatches.
     monkeypatch.setattr(bridge_client, "MAX_MESSAGE_BYTES", exact_size - 1)
     refused_val = batch.validate_batch([WRITE, points_call])
     assert isinstance(refused_val, Error)
@@ -506,3 +504,34 @@ def test_batch_preflight_refuses_real_16_mib_automation_points_set():
     assert envelope.error["code"] == "invalid_params"
     assert envelope.error["entries"][0] == NOT_REACHED
     assert "16 MiB" in envelope.error["entries"][1]["message"]
+
+
+def test_batch_preflight_converts_json_serialization_value_error_to_invalid_params():
+    launcher_clip = {
+        "kind": "clip",
+        "track": EXAMPLE_TRACK,
+        "slot": {"scene": {"kind": "scene", "index": 0, "name": "Scene 1"}},
+        "name": "Intro",
+    }
+    unserializable = {
+        "method": "clips.set",
+        "params": {
+            "target": launcher_clip,
+            "name": "New",
+            "expect": {"nextActionLoopCount": 10**5000},
+        },
+    }
+    refused_val = batch.validate_batch([WRITE, unserializable])
+    assert isinstance(refused_val, Error)
+    assert refused_val.error["code"] == "invalid_params"
+    assert refused_val.error["entries"][0] == NOT_REACHED
+    assert refused_val.error["entries"][1]["code"] == "invalid_params"
+    assert "digits" in refused_val.error["entries"][1]["message"]
+
+    host = BatchHost(["native", "native"])
+    envelope = batch_call(host, {"calls": [WRITE, unserializable]})
+    assert isinstance(envelope, Error)
+    assert host.calls == []
+    assert envelope.error["code"] == "invalid_params"
+    assert envelope.error["entries"][0] == NOT_REACHED
+    assert "Call 2 (clips.set):" in envelope.error["message"]

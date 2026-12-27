@@ -1444,7 +1444,7 @@ def test_python_wait_on_real_batched_audition_runs_cleanup_and_measurement(tmp_p
         running = bw.batch(calls=calls)
         assert isinstance(running, RunningJob)
         assert isinstance(running.get("runId"), str)
-        assert len(host.tracks) == len(EXISTING) + 1  # temporary track still present while rendering
+        assert len(host.tracks) == len(EXISTING) + 1
 
         host.running = 1
         with pytest.raises(NotApplied) as done:
@@ -1459,10 +1459,80 @@ def test_python_wait_on_real_batched_audition_runs_cleanup_and_measurement(tmp_p
     assert entries[1]["original"]["equal"] is True
     assert entries[1]["items"][0]["outcome"] == "applied"
     assert entries[2] == {"outcome": "not_applied", "reason": "not_reached"}
-    assert host.tracks == EXISTING  # temporary track cleaned up by resumed audition
+    assert host.tracks == EXISTING
     assert host.methods().count("tracks.delete") == 1
     assert host.methods().count("export.audio") == 1
     assert [p for m, p in host.calls if m == "transport.set"] == [{"playing": False}]
+
+
+def test_python_wait_on_batched_job_snapshots_resume_params_and_fails_closed_without_outcome(monkeypatch, clock):
+    run_id = "20261222T010203000000Z-cafe1234"
+    tree_running: dict[str, Any] = {
+        "job": {"id": "render:10", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/orig",
+    }
+    tree_done: dict[str, Any] = {
+        "outcome": "applied",
+        "verification": "file_readback",
+        "runId": run_id,
+        "nodes": [],
+    }
+    seen_tree: list[dict[str, Any]] = []
+    tree_replies = iter([tree_running, tree_done])
+
+    async def fake_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        seen_tree.append(dict(args))
+        return next(tree_replies)
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", fake_tree)
+    fake = FakeClient(lambda m, p, t: {"outcome": "applied", "verification": "api_readback"})
+    calls: list[dict[str, Any]] = [
+        {"method": "transport.set", "params": {"playing": False}},
+        {"method": "project.analyzeTree", "params": {"cacheDir": "/tmp/orig", "limit": 7}},
+    ]
+
+    with connect(client=fake) as bw:
+        running = bw.batch(calls=calls)
+        assert isinstance(running, RunningJob)
+        calls[1]["method"] = "presets.audition"
+        calls[1]["params"]["cacheDir"] = "/tmp/mutated"
+        calls[1]["params"]["limit"] = 99
+        calls.clear()
+        exposed = running.params
+        exposed["calls"][1]["params"]["cacheDir"] = "/tmp/mutated-copy"
+
+        settled = bw.wait(running)
+        assert settled["outcome"] == "applied"
+        assert settled["entries"][1] == tree_done
+    assert seen_tree == [
+        {"cacheDir": "/tmp/orig", "limit": 7},
+        {"run": run_id, "cacheDir": "/tmp/orig", "limit": 7},
+    ]
+
+    export_running = {
+        "job": {"id": "render:11", "method": "export.audio", "state": "running"},
+        "next": "Follow it with jobs.get render:11; never resend it.",
+    }
+    malformed_done = {"job": {"id": "render:11", "method": "export.audio", "state": "completed"}}
+    bad_answers: dict[str, Any] = {
+        "transport.set": {"outcome": "applied", "verification": "api_readback"},
+        "export.audio": export_running,
+        "jobs.get": malformed_done,
+    }
+    with connect(client=FakeClient(lambda m, p, t: bad_answers[m])) as bw:
+        running_exp = bw.batch(
+            calls=[
+                {"method": "transport.set", "params": {"playing": False}},
+                {"method": "export.audio", "params": TOOLS["export.audio"].examples[0]},
+            ]
+        )
+        assert isinstance(running_exp, RunningJob)
+        with pytest.raises(UnknownOutcome) as unk:
+            bw.wait(running_exp)
+        assert unk.value.reason == "transport"
+        assert unk.value.result["entries"][0]["outcome"] == "applied"
+        assert unk.value.result["entries"][1]["outcome"] == "unknown"
 
 
 def test_injected_client_enforces_read_only_on_nested_composed_calls():
@@ -1504,7 +1574,6 @@ def test_injected_client_enforces_read_only_on_nested_composed_calls():
             return {"notes": [{"beat": 0.0, "pitch": 60, "velocity": 100, "duration": 1.0}]}
         return {"ok": True}
 
-    # Exact reproduction of #603: connect(read_only=True, client=spy).
     spy = FakeClient(handler)
     with connect(read_only=True, client=spy) as bw:
         with pytest.raises(BridgeError) as direct_err:
@@ -1516,7 +1585,22 @@ def test_injected_client_enforces_read_only_on_nested_composed_calls():
         assert (nested_err.value.code, nested_err.value.reason) == ("refused", "read_only")
     assert [m for m, _, _ in spy.calls] == ["project.read"]
 
-    # Same enforcement via AsyncBitwig(read_only=True, client=spy).
+    class CustomBridge(BridgeClient):
+        def __init__(self, *, read_only: bool = True) -> None:
+            super().__init__(61172, read_only=read_only)
+            self.recorded: list[str] = []
+
+        async def call(self, method: str, params: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+            self.recorded.append(method)
+            return handler(method, params, timeout_ms)
+
+    subclass_client = CustomBridge(read_only=True)
+    with connect(client=subclass_client) as sub_bw:
+        with pytest.raises(BridgeError) as sub_err:
+            sub_bw.project.analyze(metrics=["density"])
+        assert (sub_err.value.code, sub_err.value.reason) == ("refused", "read_only")
+    assert subclass_client.recorded == ["project.read"]
+
     async def check_async_and_variants() -> None:
         aspy = FakeClient(handler)
         async with AsyncBitwig(read_only=True, client=aspy) as abw:
@@ -1525,25 +1609,22 @@ def test_injected_client_enforces_read_only_on_nested_composed_calls():
             assert (async_err.value.code, async_err.value.reason) == ("refused", "read_only")
         assert [m for m, _, _ in aspy.calls] == ["project.read"]
 
-        # Custom client advertising read_only=True without self-enforcement is also wrapped.
         ro_spy = FakeClient(handler, read_only=True)
         env = await invoke("project.analyze", {"metrics": ["density"]}, ro_spy)
         assert isinstance(env, Error)
         assert (env.error["code"], env.error["reason"]) == ("refused", "read_only")
         assert [m for m, _, _ in ro_spy.calls] == ["project.read"]
 
-        # BridgeClient(read_only=False) passed with read_only=True is wrapped without mutating it.
         rw_bridge = BridgeClient(61172, read_only=False)
         wrapped = _select_bridge(rw_bridge, read_only=True)
         assert isinstance(wrapped, _ReadOnlyClient)
         assert rw_bridge.read_only is False
         assert _select_bridge(wrapped, read_only=True) is wrapped
+        assert isinstance(_select_bridge(subclass_client, read_only=True), _ReadOnlyClient)
 
-        # BridgeClient(read_only=True) is already read-only enforcing and returned unchanged.
         ro_bridge = BridgeClient(61172, read_only=True)
         assert _select_bridge(ro_bridge, read_only=True) is ro_bridge
 
-        # Unknown methods fail closed in _ReadOnlyClient.
         with pytest.raises(BridgeError) as unk_err:
             await wrapped.call("no.such.method", {}, 1000)
         assert (unk_err.value.code, unk_err.value.reason) == ("refused", "read_only")

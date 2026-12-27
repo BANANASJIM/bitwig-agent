@@ -458,7 +458,6 @@ def test_capture_skips_restore_after_pre_dispatch_stale_refusal(rig):
     _, original, probing = grid_probe._plan_rewire(rows, cables, source, "OUT")
     rewire = grid_probe._Rewire(read, write, names, original, probing)
 
-    # Independent user changes the Audio Out cables to match the probe wiring before listen() runs.
     independent = {(host.out1, "IN"): (host.osc, "OUT")}
     host.conns = dict(independent)
     capture = AsyncMock(return_value={"outcome": "applied"})

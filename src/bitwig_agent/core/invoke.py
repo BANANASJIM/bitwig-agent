@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
@@ -283,9 +284,9 @@ class _ReadOnlyClient:
 
 def _select_bridge(client: HostClient | None, *, read_only: bool) -> HostClient:
     if client is not None:
-        if not read_only or isinstance(client, _ReadOnlyClient):
+        if not read_only or type(client) is _ReadOnlyClient:
             return client
-        if isinstance(client, BridgeClient) and client.read_only:
+        if type(client) is BridgeClient and client.read_only:
             return client
         return _ReadOnlyClient(client)
     return BridgeClient(configured_port(), read_only=True) if read_only else BridgeClient(configured_port())
@@ -423,10 +424,11 @@ async def _follow_single_running(envelope: Running, opts: FollowOptions) -> Enve
 
 
 async def _follow_running_batch(envelope: Running, stop: int, opts: FollowOptions) -> Envelope:
-    entries = envelope.result["entries"]
+    entries = copy.deepcopy(list(envelope.result["entries"]))
     entry = dict(entries[stop])
     entry_method = jobs.batch_entry_method(envelope.result, stop, opts.params)
-    entry_params = jobs.batch_entry_params(stop, opts.params)
+    raw_entry_params = jobs.batch_entry_params(stop, opts.params)
+    entry_params = copy.deepcopy(dict(raw_entry_params)) if raw_entry_params is not None else None
 
     def _on_step(current: Envelope) -> None:
         if opts.on_step is not None:

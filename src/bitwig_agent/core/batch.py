@@ -19,9 +19,9 @@ from pydantic import ValidationError
 from bitwig_agent.client import METHODS, HostClient, _encode_request
 from bitwig_agent.core import composed, views
 from bitwig_agent.core import invoke as call_path
-from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
+from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied, unknown_result
 from bitwig_agent.protocol import TOOLS, validate_call
-from bitwig_agent.protocol.base import REASONS, ErrorCode, InputError, Outcome, shared_verification, worst
+from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, worst
 from bitwig_agent.protocol.batch import BatchCall
 from bitwig_agent.protocol.clips import plain
 from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
@@ -63,7 +63,7 @@ def refusal(method: str, params: Mapping[str, Any]) -> call_path.Error | None:
     if method in METHODS and method not in composed.HANDLERS:
         try:
             _encode_request(method, arguments, timeout_ms)
-        except InputError as exc:
+        except ValueError as exc:
             return call_path.invalid_params_error(str(exc))
     return None
 
@@ -187,9 +187,12 @@ def _running_report(running: Mapping[str, Any], next_text: str, entries: list[di
     return top
 
 
+VALID_OUTCOMES = frozenset(item.value for item in Outcome)
+
+
 def _summarize_entries(entries: list[dict[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
-    outcomes = [e["outcome"] for e in entries if "outcome" in e]  # a dry run carries none
+    outcomes = [e["outcome"] for e in entries if "outcome" in e]
     if outcomes:
         outcome = worst(outcomes)
         result["outcome"] = outcome.value
@@ -197,6 +200,23 @@ def _summarize_entries(entries: list[dict[str, Any]]) -> dict[str, Any]:
         if shared is not None:
             result["verification"] = shared.value
     return result
+
+
+def _validated_settled(method: str, settled: call_path.Result) -> call_path.Result:
+    outcome = settled.result.get("outcome")
+    if isinstance(outcome, str) and outcome in VALID_OUTCOMES:
+        return settled
+    preserved = {key: settled.result[key] for key in ("job", "runId") if key in settled.result}
+    next_inspect = TOOLS[method].inspect if method in TOOLS else None
+    return call_path.Result(
+        unknown_result(
+            "transport",
+            f"{method} returned a missing or invalid write outcome; its state is unknown. "
+            "Inspect the real state and never resend it.",
+            next=next_inspect,
+            **preserved,
+        )
+    )
 
 
 def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelope]) -> dict[str, Any]:
@@ -222,16 +242,18 @@ def settle_running(
 ) -> call_path.Result | call_path.Running:
     """Reconstruct a batch envelope after following its running entry at `stop`."""
     updated = [dict(item) for item in entries]
-    updated[stop] = settled.result
     if isinstance(settled, call_path.Running):
+        updated[stop] = settled.result
         return call_path.Running(
             _running_report(settled.result, _next_hint_for(len(updated), stop, method, settled.result), updated)
         )
+    checked = _validated_settled(method, settled)
+    updated[stop] = checked.result
     result = _summarize_entries(updated)
-    if settled.failed:
-        if "reason" in settled.result:
-            result["reason"] = settled.result["reason"]
-        result["next"] = _next_hint_for(len(updated), stop, method, settled.result)
+    if checked.failed:
+        if "reason" in checked.result:
+            result["reason"] = checked.result["reason"]
+        result["next"] = _next_hint_for(len(updated), stop, method, checked.result)
     elif stop < len(updated) - 1:
         if "reason" in updated[stop + 1]:
             result["reason"] = updated[stop + 1]["reason"]

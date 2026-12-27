@@ -367,14 +367,12 @@ async def test_jobs_poll_does_not_issue_extra_request_after_deadline(monkeypatch
     monkeypatch.setattr(jobs, "clock", lambda: now[0])
     monkeypatch.setattr(jobs, "sleep", exact_sleep)
 
-    # If a 4th post-deadline request were sent, it would raise a deadline error instead of returning cached handle.
     client = Client(handle("rendering"), handle("rendering"), handle("verifying"), bridge_error("deadline", "too late"))
     envelope = await call("jobs.get", {"id": "render:1", "timeoutMs": 2500}, client)
     assert isinstance(envelope, Running)
     assert envelope.result == handle("verifying")
     assert len(client.calls) == 3
 
-    # Oversleeping past the deadline also returns the cached running handle without another call.
     now[0] = 0.0
 
     async def oversleep(seconds: float) -> None:
@@ -386,7 +384,6 @@ async def test_jobs_poll_does_not_issue_extra_request_after_deadline(monkeypatch
     assert res == handle("rendering")
     assert len(overslept.calls) == 1
 
-    # Waking <1ms early (int(remaining*1000) == 0) does not fire another 100ms RPC.
     now[0] = 0.0
 
     async def almost_deadline(seconds: float) -> None:
@@ -495,7 +492,6 @@ def test_batch_running_helpers_preserve_composed_run_metadata():
     assert jobs.batch_entry_method(reported, 1, {"calls": calls}) == "presets.audition"
     assert jobs.batch_entry_method(reported, 1) == "presets.audition"
 
-    # Fallback when entry has runId without next: top-level batch next names the composed method.
     no_entry_next = {
         "job": audition_running["job"],
         "runId": run_id,
@@ -505,7 +501,6 @@ def test_batch_running_helpers_preserve_composed_run_metadata():
     assert jobs.resume_method(no_entry_next) == "presets.audition"
     assert jobs.batch_entry_method(no_entry_next, 0) == "presets.audition"
 
-    # Fallback for raw job and unknown-method batch entries.
     raw_batch = {
         "job": handle()["job"],
         "next": "Call 1 (export.audio) stopped: Follow it with jobs.get render:1.",
@@ -563,7 +558,6 @@ async def test_follow_running_on_batch_reports_on_step_and_handles_acknowledged_
     assert isinstance(steps[1], Result)
     assert steps[1].result == settled.result
 
-    # Error returned while resuming propagates as Error (and forwards to on_step).
     async def err_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
         raise bridge_error("invalid_params", "No stored run.")
 
@@ -578,7 +572,6 @@ async def test_follow_running_on_batch_reports_on_step_and_handles_acknowledged_
     assert len(err_steps) == 1
     assert isinstance(err_steps[0], Error)
 
-    # Entry already acknowledged returns Running without invoking resume.
     acked_entry = {**tree_running, "job": {**dict(tree_running["job"]), "acknowledged": True}}
     acked_batch = {
         **batch_running,
@@ -587,3 +580,26 @@ async def test_follow_running_on_batch_reports_on_step_and_handles_acknowledged_
     res_acked = await follow_running(Running(acked_batch), FollowOptions(client=Client()))
     assert isinstance(res_acked, Running)
     assert res_acked.result["job"]["acknowledged"] is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        {"job": {"id": "render:1", "method": "export.audio", "state": "completed"}},
+        {"outcome": "bogus", "job": {"id": "render:1", "method": "export.audio", "state": "completed"}},
+        {"outcome": [], "job": {"id": "render:1", "method": "export.audio", "state": "completed"}},
+    ],
+)
+async def test_follow_running_batch_fails_closed_when_terminal_job_lacks_valid_outcome(clock, terminal):
+    batch_running = batch.report([WRITE, EXPORT], [Result(APPLIED), Running(handle())])
+    settled = await follow_running(Running(batch_running), FollowOptions(client=Client(terminal)))
+    assert isinstance(settled, Result)
+    assert settled.failed is True
+    assert settled.result["outcome"] == "unknown"
+    assert settled.result["reason"] == "transport"
+    assert "Never resend it." in settled.result["next"]
+    assert settled.result["entries"][0] == APPLIED
+    assert settled.result["entries"][1]["outcome"] == "unknown"
+    assert settled.result["entries"][1]["reason"] == "transport"
+    assert settled.result["entries"][1]["job"] == terminal["job"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import difflib
 import json
 import keyword
@@ -93,7 +94,7 @@ class RunningJob(dict[str, Any]):
     ) -> None:
         super().__init__(mapping)
         self._method = method
-        self._params = dict(params) if params is not None else {}
+        self._params = copy.deepcopy(dict(params)) if params is not None else {}
 
     @property
     def id(self) -> str:
@@ -108,7 +109,7 @@ class RunningJob(dict[str, Any]):
 
     @property
     def params(self) -> dict[str, Any]:
-        return dict(self._params)
+        return copy.deepcopy(self._params)
 
     @property
     def progress(self) -> dict[str, Any] | None:
