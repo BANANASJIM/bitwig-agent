@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +20,8 @@ from bitwig_agent.song.constants import LEVELS
 
 EPS = 1e-9  # float noise on beats, which Bitwig stores in multiples of 1/1048576
 BAR_SPAN = re.compile(r"(-?\d+)(?:-(-?\d+))?")
+NON_LAYER_TRACK_TYPES = frozenset({"group", "effect", "master"})
+NON_NOTE_TRACK_TYPES = frozenset({"group", "effect", "master", "audio"})
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,11 @@ class Context:
         song = self.view["song"]
         self.origin: float = song["originBeat"]
         self.beats_per_bar: float = song["beatsPerBar"]
-        self.tolerance: dict[str, float] = self.intent.get("tolerance", {})
+        self.tolerance: dict[str, float] = {
+            k: v for k, v in (self.intent.get("tolerance") or {}).items() if v is not None
+        }
+        raw_filter = self.view.get("trackFilter")
+        self.included_tracks: frozenset[str] | None = frozenset(raw_filter) if raw_filter is not None else None
         source = self.view["source"]
         self.gaps: list[tuple[str, float, float]] = [
             (g["track"], g["startBeat"], g["endBeat"]) for g in source["unknown"] if g.get("element") == "clipNotes"
@@ -129,6 +136,26 @@ class Context:
 
     def track_rows(self, name: str) -> list[dict[str, Any]]:
         return [t for t in self.view["tracks"] if t["name"] == name]
+
+    def track_included(self, track: str) -> bool:
+        """Whether the view's track filter includes this track (always True for an unfiltered view)."""
+        return self.included_tracks is None or track in self.included_tracks
+
+    def filtered_out_tracks(self, *, note_only: bool = False, include: Iterable[str] = ()) -> list[str]:
+        """Track names present in the view's inventory that were excluded by its trackFilter."""
+        if self.included_tracks is None:
+            return []
+        skip_types = NON_NOTE_TRACK_TYPES if note_only else NON_LAYER_TRACK_TYPES
+        wanted = set(include)
+        return list(
+            dict.fromkeys(
+                row["name"]
+                for row in self.view["tracks"]
+                if row["name"] not in self.included_tracks
+                and (note_only or not row.get("mute") or row["name"] in wanted)
+                and (row["name"] in wanted or str(row.get("type") or "").lower() not in skip_types)
+            )
+        )
 
 
 def finding(id: str, level: int, kind: str, **fields: Any) -> dict[str, Any]:
