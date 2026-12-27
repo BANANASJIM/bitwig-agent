@@ -946,6 +946,84 @@ public final class ParameterModuleTest {
         assertEquals("not_applied", failed.get("outcome").getAsString(), failed.toString());
         assertEquals("display_not_reachable", failed.get("failure").getAsString());
         assertEquals(0.1, dead.ratio.value, 1e-12);
+
+        Fixture delayedDead = new Fixture();
+        delayedDead.plugin();
+        delayedDead.compParameters.delayMs = 120;
+        delayedDead.ratio.display = v -> v >= 0.9999 ? "7 dB" : String.format(Locale.ROOT, "%.0f dB", -60 + 66 * v);
+        delayedDead.compParameters.displays.put("ratio", delayedDead.ratio.display);
+        delayedDead.ratio.reported = v -> {
+            delayedDead.compParameters.values.put("ratio", v);
+            if (v >= 0.9999) delayedDead.compParameters.displays.clear();
+        };
+        JsonObject delayedFailed = delayedDead.run(
+                "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"6 dB\"}"));
+        assertEquals("not_applied", delayedFailed.get("outcome").getAsString(), delayedFailed.toString());
+        assertEquals("display_not_reachable", delayedFailed.get("failure").getAsString());
+        assertEquals(0.1, delayedDead.ratio.value, 1e-12);
+    }
+
+    @Test
+    void optionLookupFallbackPreservesParameterIdentityAcrossSameNameDeviceReplacement() {
+        Fixture rootSwap = new Fixture();
+        HostOperation rootOp =
+                rootSwap.start("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        rootSwap.host.next();
+        FakeChains.Node replacementEq = new FakeChains.Node("EQ+", "audio-effect");
+        FakeChains.Param replacementFreq = replacementEq.param("freq", "Frequency", 0.25);
+        replacementFreq.display = Fixture::hertz;
+        rootSwap.eqNode.child("exists").emit(false);
+        rootSwap.host.services.nativeChains.root(0, 0, replacementEq);
+        rootSwap.eqNode.child("exists").emit(true);
+        rootSwap.finish(rootOp);
+        assertRpcError("target_changed", rootOp);
+        assertEquals(0, rootSwap.freq.writes);
+        assertEquals(0, replacementFreq.writes);
+
+        Fixture nestedSwap = new Fixture();
+        HostOperation nestedOp = nestedSwap.start(
+                "parameters.set", params(Refs.parameter(synth, "cutoff", null), "{\"display\":\"800 Hz\"}"));
+        nestedSwap.host.next();
+        FakeChains.Node replacementSynth = new FakeChains.Node("Polysynth", "instrument");
+        FakeChains.Param replacementCutoff = replacementSynth.param("cutoff", "Cutoff", 0.5);
+        replacementCutoff.display = Fixture::hertz;
+        FakeChains.Node rackNode =
+                (FakeChains.Node) nestedSwap.host.services.nativeChains.root(nestedSwap.sources.roots[0][2], () -> {});
+        rackNode.chains.get(0).devices.set(0, replacementSynth);
+        nestedSwap.finish(nestedOp);
+        JsonObject nestedResult = nestedOp.result.join();
+        assertEquals("target_changed", nestedResult.get("reason").getAsString(), nestedResult.toString());
+        assertEquals(0, nestedSwap.synth.params.get("cutoff").writes);
+        assertEquals(0, replacementCutoff.writes);
+    }
+
+    @Test
+    void publicDisplaySolveNeverAcceptsEndpointWhenAsyncDisplayStopsReporting() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        f.eqParameters.values.put("freq", 0.2);
+        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("freq", 0.2);
+        f.eqParameters.displays.put("freq", v -> {
+            if (v >= 0.9999) {
+                f.eqParameters.displays.remove("freq");
+                return null;
+            }
+            return String.format(Locale.ROOT, "%.0f Hz", v * 100.0);
+        });
+        f.eqNode.on("setDirectParameterValueNormalized", args -> {
+            String id = (String) args[0];
+            double value = ((Number) args[1]).doubleValue() / (((Number) args[2]).doubleValue() - 1);
+            f.eqParameters.writes++;
+            f.eqParameters.values.put(id, value);
+            f.eqParameters.valueCallback.directParameterNormalizedValueChanged(id, value);
+            if (value >= 0.9999) f.eqParameters.displays.remove(id);
+            else f.eqParameters.showIfObserved(id);
+            return null;
+        });
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"50 Hz\"}"));
+        assertEquals("not_applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("display_not_reachable", result.get("failure").getAsString());
+        assertEquals(0.2, f.eqParameters.values.get("freq"), 1e-4);
     }
 
     @Test

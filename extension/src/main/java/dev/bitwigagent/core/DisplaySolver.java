@@ -20,6 +20,11 @@ public final class DisplaySolver {
     private static final double DB_SEED_MIN = 0.02;
     private static final double DB_SEED_MAX = 0.98;
 
+    /** Whether two normalized values round to the same 14-bit controller tick (1/16383). */
+    public static boolean sameTick(double value, double x) {
+        return Math.round(value * TICK_COUNT) == Math.round(x * TICK_COUNT);
+    }
+
     /** One writable parameter as seen on the controller thread. */
     public interface Port {
         long valueSeq();
@@ -45,7 +50,7 @@ public final class DisplaySolver {
          * default two values are the same when they round to the same tick.
          */
         default boolean at(double value, double x) {
-            return Math.round(value * TICK_COUNT) == Math.round(x * TICK_COUNT);
+            return sameTick(value, x);
         }
 
         default long displaySeq() {
@@ -317,7 +322,8 @@ public final class DisplaySolver {
                         return;
                     }
                     boolean fresh = !counted || (reported && port.displaySeq() > shown);
-                    boolean unchanged = !fresh && (!tracksSettled || (reported && port.displaySettledSeq() > settled));
+                    boolean unchanged =
+                            !fresh && reported && (tracksSettled ? port.displaySettledSeq() > settled : bounded);
                     evaluate(x, fresh, unchanged);
                 });
     }

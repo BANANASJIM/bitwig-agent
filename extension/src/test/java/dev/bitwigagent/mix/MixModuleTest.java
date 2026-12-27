@@ -1153,6 +1153,45 @@ public final class MixModuleTest {
     }
 
     @Test
+    void failedSecondDisplaySolveRestoresOneTickMinusInfVolumeChange() {
+        double oneTick = 1.0 / (dev.bitwigagent.core.HostLimits.RESOLUTION - 1);
+        HostFixture f = new HostFixture();
+        FakeHost volumeParam = f.tracks[0].child("volume");
+        FakeHost volume = volumeParam.child("value");
+        FakeHost volumeDisplay = volumeParam.child("displayedValue");
+        volume.emit(oneTick);
+        volumeDisplay.emit("-Inf dB");
+        volume.afterWrite = () -> {
+            double v = ((Number) volume.data).doubleValue();
+            volumeDisplay.emit(
+                    v <= oneTick ? "-Inf dB" : String.format(java.util.Locale.ROOT, "%.1f dB", 60 * Math.log10(v) + 6));
+        };
+        FakeHost panParam = f.tracks[0].child("pan");
+        FakeHost pan = panParam.child("value");
+        FakeHost panDisplay = panParam.child("displayedValue");
+        pan.afterWrite = () -> {
+            double p = (((Number) pan.data).doubleValue() - 0.5) * 200.0;
+            panDisplay.emit(Math.abs(p) < 0.5 ? "0.00 %" : String.format(java.util.Locale.ROOT, "%.0f %%", p));
+        };
+        MixModule module = f.services.mix();
+
+        JsonObject req = set(HostFixture.A, "{\"volume\":{\"display\":\"-inf dB\"},\"pan\":{\"display\":\"500% R\"}}");
+        JsonObject failed = f.settle(module, "tracks.set", req);
+        assertEquals("not_applied", failed.get("outcome").getAsString(), failed.toString());
+        assertFalse(failed.get("otherFieldsApplied").getAsBoolean(), failed.toString());
+        assertEquals(oneTick, ((Number) volume.data).doubleValue(), 1e-12, "1-tick volume change must be restored");
+
+        volume.afterWrite = () -> {
+            double v = ((Number) volume.data).doubleValue();
+            if (v > 0) volume.emit(0.0);
+            volumeDisplay.emit("-Inf dB");
+        };
+        JsonObject stuck = f.settle(module, "tracks.set", req);
+        assertEquals("unknown", stuck.get("outcome").getAsString(), stuck.toString());
+        assertTrue(stuck.get("otherFieldsApplied").getAsBoolean(), stuck.toString());
+    }
+
+    @Test
     void tracksGetMapsSendsToReadableEffectTracksInPositionOrder() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();

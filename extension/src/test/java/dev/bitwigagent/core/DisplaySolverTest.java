@@ -550,4 +550,58 @@ public final class DisplaySolverTest {
         assertEquals(0, finiteFloor.writes);
         assertEquals("display_not_reachable", unreachable.failure);
     }
+
+    @Test
+    void asyncPortTimeoutWithoutSettledSeqDoesNotConfirmUnverifiedEndpoint() {
+        DoubleFunction<String> linearHz = v -> String.format(Locale.ROOT, "%.0f Hz", v * 100.0);
+        MockPort deadAtTop = new MockPort(false, 0.2, linearHz) {
+            boolean dead;
+
+            @Override
+            public boolean asyncDisplay() {
+                return true;
+            }
+
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = Math.round(normalized * TICK_COUNT) / TICK_COUNT;
+                valueSeq++;
+                if (value >= 1.0) dead = true;
+                if (dead) return;
+                String next = linearHz.apply(value);
+                if (!next.equals(shown)) {
+                    shown = next;
+                    displaySeq++;
+                }
+            }
+        };
+        DisplaySolver.Result failed = solveQuantity(deadAtTop, "50 Hz");
+        assertFalse(failed.ok, "async timeout without settled evidence must never accept 1.0 (100 Hz)");
+        assertEquals("display_not_reachable", failed.failure);
+        assertTrue(failed.restored);
+        assertEquals(Math.round(0.2 * TICK_COUNT) / TICK_COUNT, deadAtTop.value, 1e-12);
+
+        MockPort dropsOnlyTop = new MockPort(false, 0.2, linearHz) {
+            @Override
+            public boolean asyncDisplay() {
+                return true;
+            }
+
+            @Override
+            public void write(double normalized) {
+                writes++;
+                value = Math.round(normalized * TICK_COUNT) / TICK_COUNT;
+                valueSeq++;
+                if (value >= 1.0) return;
+                shown = linearHz.apply(value);
+                displaySeq++;
+            }
+        };
+        DisplaySolver.Result returned = solveQuantity(dropsOnlyTop, "50 Hz");
+        assertTrue(returned.ok, () -> returned.json("50 Hz", 50).toString());
+        assertEquals("50 Hz", returned.observedDisplay);
+        assertEquals(0.5, returned.normalized, 1e-3);
+        assertEquals(0.5, dropsOnlyTop.value, 1e-3);
+    }
 }
