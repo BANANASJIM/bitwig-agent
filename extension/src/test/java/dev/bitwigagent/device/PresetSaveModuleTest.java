@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
 import dev.bitwigagent.TestPaths;
+import dev.bitwigagent.core.FileJobsTest;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import java.io.IOException;
@@ -127,6 +128,15 @@ public final class PresetSaveModuleTest {
     }
 
     @Test
+    void aDanglingSymlinkParentIsRefusedBeforeDispatch() throws IOException {
+        Path broken = folder.resolve("broken_link");
+        Assumptions.assumeTrue(FileJobsTest.symlink(broken, folder.resolve("missing")), "symlinks unavailable");
+        assertRpcError("invalid_target", run(save(f.device(0, "Polymer"), broken.resolve("Pad.bwpreset"))));
+        assertRpcError("invalid_target", run(save(f.device(0, "Polymer"), broken.resolve("sub/Pad.bwpreset"))));
+        assertEquals(0, job.saves);
+    }
+
+    @Test
     void anotherDeviceAtThePositionIsRefused() {
         assertRpcError("target_changed", run(save(f.device(0, "Polymer 2"), folder.resolve("New.bwpreset"))));
         assertEquals(0, job.saves);
@@ -181,8 +191,9 @@ public final class PresetSaveModuleTest {
     @Test
     void validationIsStrict() {
         JsonObject target = Refs.device(f.trackRef, 0, "Polymer");
-        for (String bad : new String[] {"relative/A.bwpreset", "/p/A.txt", "/p/.bwpreset", "/p/../A.bwpreset"})
-            assertInvalidParams(() -> module.validate("presets.save", params("target", target, "path", bad)));
+        for (String bad : new String[] {
+            "relative/A.bwpreset", "/p/A.txt", "/p/.bwpreset", "/p/../A.bwpreset", TestPaths.absolute("/")
+        }) assertInvalidParams(() -> module.validate("presets.save", params("target", target, "path", bad)));
         assertInvalidParams(() -> module.validate(
                 "presets.save", save(target, Path.of(TestPaths.absolute("/p/A.bwpreset")), "tags", " \t ")));
         JsonObject extra = save(target, Path.of(TestPaths.absolute("/p/A.bwpreset")), "overwrite", true);

@@ -90,7 +90,7 @@ class ProjectSaveAsArgs(StrictModel):
             raise ValueError(
                 f"project name must be 1..{MAX_PROJECT_NAME_UNITS} characters without leading/trailing whitespace or a leading dot, and not 'template'"
             )
-        if "auto-backups" in path.parts:
+        if any(part.lower() == "auto-backups" for part in path.parts):
             raise ValueError("Bitwig refuses to save inside an auto-backups folder")
         return self
 

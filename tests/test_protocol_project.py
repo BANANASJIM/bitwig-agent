@@ -57,6 +57,11 @@ def test_project_save_as_takes_a_final_bwproject_path_and_explicit_flags():
         {"path": "/p/Song/.bwproject"},
         {"path": "/p/t/Template.bwproject"},
         {"path": "/p/auto-backups/S/S.bwproject"},
+        {"path": "/p/MySong/Auto-Backups/v2.bwproject"},
+        {"path": "/p/MySong/AUTO-BACKUPS/S/S.bwproject"},
+        {"path": "C:\\Users\\me\\MySong\\Auto-Backups\\v2.bwproject"},
+        {"path": "/"},
+        {"path": "C:\\"},
         {"path": path, "overwrite": "yes"},
         {"path": path, "overwrite": None},
         {"path": path, "force": True},
@@ -77,10 +82,20 @@ def test_export_midi_takes_a_new_mid_path_and_never_overwrites():
         {"path": "/p/Song.txt"},
         {"path": "/p/Song"},
         {"path": "/p/../Song.mid"},
+        {"path": "/"},
+        {"path": "C:\\"},
         {"path": path, "overwrite": True},
     ):
         with pytest.raises(ValidationError):
             validate_call("export.midi", bad)
+
+
+def test_project_open_rejects_root_and_non_bwproject_paths():
+    path = "/home/me/Bitwig Studio/Projects/Song/Song.bwproject"
+    assert validate_call("project.open", {"path": path}) == ({"path": path}, 30000)
+    for bad in ({}, {"path": "/"}, {"path": "C:\\"}, {"path": "/p/.bwproject"}, {"path": "/p/Song.wav"}):
+        with pytest.raises(ValidationError):
+            validate_call("project.open", bad)
 
 
 def test_activate_engine_is_a_write_tool_without_arguments():

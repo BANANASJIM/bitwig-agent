@@ -136,7 +136,8 @@ public final class MidiExportModuleTest {
 
     @Test
     void validationIsStrict() {
-        for (String bad : new String[] {"relative/Song.mid", "/p/Song.txt", "/p/Song", "/p/../Song.mid"})
+        for (String bad :
+                new String[] {"relative/Song.mid", "/p/Song.txt", "/p/Song", "/p/../Song.mid", TestPaths.absolute("/")})
             assertInvalidParams(() -> module.validate("export.midi", params(bad)));
         assertInvalidParams(() -> module.validate("export.midi", new JsonObject()));
         JsonObject extra = params(TestPaths.absolute("/p/Song.mid"));

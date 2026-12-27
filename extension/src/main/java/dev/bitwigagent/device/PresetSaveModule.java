@@ -95,7 +95,8 @@ public final class PresetSaveModule implements HostModule {
     @Override
     public void validate(String method, JsonObject params) {
         Params.fields(params, Set.of("target", "path"), Set.of("creator", "category", "tags", "description"));
-        String name = Params.absoluteFilePath(params, "path").getFileName().toString();
+        Path fileName = Params.absoluteFilePath(params, "path").getFileName();
+        String name = fileName == null ? "" : fileName.toString();
         if (!name.toLowerCase(Locale.ROOT).endsWith(EXTENSION) || name.length() == EXTENSION.length())
             throw Errors.invalid("path must name a .bwpreset file.");
         if (params.has("tags") && tags(params.get("tags").getAsString()).isEmpty())
