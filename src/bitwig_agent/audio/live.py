@@ -378,5 +378,6 @@ async def _readback(recorder: Recorder, args: dict[str, Any], isolation: dict[st
             isolation.setdefault("warnings", []).append(
                 "Both channels contain only zero samples. If unexpected, check playback and system audio recording permission."
             )
-    stats["silent"] = stats["peak"] < analysis.SILENT_PEAK
+    if "silent" not in stats:
+        stats["silent"] = stats["peak"] < analysis.SILENT_PEAK
     return stats

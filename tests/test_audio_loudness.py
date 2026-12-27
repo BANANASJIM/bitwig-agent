@@ -277,3 +277,25 @@ def test_sub_100ms_audio_returns_null_loudness_and_keeps_peaks(tmp_path):
     assert out["gating"]["blocks"] == 0
     assert out["samplePeakDbfs"] == pytest.approx(-6.0, abs=0.05)
     assert out["truePeakDbtp"] == pytest.approx(-6.0, abs=0.1)
+
+
+def test_true_peak_overs_keeps_exceedances_at_both_file_edges(tmp_path):
+    x = np.zeros(2 * RATE)
+    x[2] = 0.95  # inside leading TP_EDGE (first 10 samples)
+    x[RATE] = 0.99  # global sample max in interior
+    x[-3] = 0.96  # inside trailing TP_EDGE (last 10 samples)
+    write_float_wav(tmp_path / "edges.wav", [x.tolist(), np.zeros(2 * RATE).tolist()])
+    out = analyze(tmp_path / "edges.wav")
+    overs = out["truePeakOvers"]
+    assert len(overs) == 3
+    assert overs[0]["t"] == pytest.approx(0.0, abs=0.001)
+    assert overs[1]["t"] == pytest.approx(1.0, abs=0.002)
+    assert overs[2]["t"] == pytest.approx(2.0, abs=0.001)
+    assert all(row["truePeakDbtp"] > -1.0 for row in overs)
+
+    # Short file (<= 2 * TP_EDGE) also preserves multiple separated sample exceedances.
+    short = np.zeros(15)
+    short[0] = 0.95
+    short[14] = 0.98
+    short_overs = loudness.analyze([short], 100)["truePeakOvers"]
+    assert [row["t"] for row in short_overs] == [0.0, 0.14]

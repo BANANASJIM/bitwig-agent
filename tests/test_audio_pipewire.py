@@ -1,6 +1,7 @@
 """audio.* against synthetic WAVs and a fake PipeWire (no real subprocess, no Bitwig)."""
 
 import asyncio
+import concurrent.futures
 import errno
 import io
 import math
@@ -1553,3 +1554,105 @@ def test_publish_capture_async_runs_off_loop_and_settles_on_cancel(tmp_path, mon
     asyncio.run(cancel_mid_copy())
     assert not target.exists()
     assert not staged.exists()
+
+
+def test_concurrent_restore_and_silent_serialize_and_preserve_saved_route(pw, monkeypatch):
+    original = set(pw.links)
+    assert route("silent")["outcome"] == "applied"
+    assert pw.links == SINK_LINKS
+
+    events: list[str] = []
+    restore_paused = threading.Event()
+    release_restore = threading.Event()
+    real_remove, real_run = pipewire.remove_own_sink, pipewire.run
+    restore_tid: list[int] = []
+
+    def tracking_run(args, timeout=5.0):
+        if restore_tid and threading.get_ident() != restore_tid[0]:
+            events.append("silent_run")
+        return real_run(args, timeout)
+
+    def paused_remove(index):
+        restore_tid.append(threading.get_ident())
+        events.append("restore_after_readback")
+        restore_paused.set()
+        assert release_restore.wait(2.0)
+        result = real_remove(index)
+        events.append("restore_removing_state")
+        return result
+
+    monkeypatch.setattr(pipewire, "run", tracking_run)
+    monkeypatch.setattr(pipewire, "remove_own_sink", paused_remove)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_restore = pool.submit(pipewire._route, {"mode": "restore"})
+        assert restore_paused.wait(2.0)
+        f_silent = pool.submit(pipewire._route, {"mode": "silent"})
+        with pytest.raises(concurrent.futures.TimeoutError):
+            f_silent.result(timeout=0.1)
+        assert "silent_run" not in events
+        release_restore.set()
+        assert f_restore.result(timeout=5.0)["outcome"] == "applied"
+        assert f_silent.result(timeout=5.0)["outcome"] == "applied"
+
+    assert events.index("restore_removing_state") < events.index("silent_run")
+    assert pw.links == SINK_LINKS
+    assert pipewire.state_path().exists()
+
+    monkeypatch.setattr(pipewire, "remove_own_sink", real_remove)
+    monkeypatch.setattr(pipewire, "run", real_run)
+    restored = route("restore")
+    assert (restored["outcome"], restored["silent"]) == ("applied", False)
+    assert pw.links == original
+    assert not pipewire.state_path().exists()
+
+
+def test_route_lock_serializes_across_processes(pw):
+    holder_code = (
+        "import sys; from bitwig_agent.audio import pipewire\n"
+        "with pipewire._route_lock():\n"
+        "    print('locked', flush=True)\n"
+        "    sys.stdin.read()\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", holder_code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "XDG_CACHE_HOME": os.environ["XDG_CACHE_HOME"]},
+    )
+    try:
+        assert proc.stdout is not None
+        assert proc.stdin is not None
+        assert proc.stdout.readline().strip() == "locked"
+        done: list[dict[str, Any]] = []
+        worker = threading.Thread(target=lambda: done.append(pipewire._route({"mode": "silent"})))
+        worker.start()
+        worker.join(0.15)
+        assert worker.is_alive()
+        assert not done
+        assert not pw.calls
+        proc.stdin.close()
+        worker.join(5.0)
+        assert not worker.is_alive()
+        assert done[0]["outcome"] == "applied"
+        assert pw.links == SINK_LINKS
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+
+
+def test_route_lock_failure_raises_job_failed(pw, monkeypatch):
+    pipewire.lock_path().mkdir(parents=True)
+    with pytest.raises(BridgeError) as open_err:
+        route("silent")
+    assert open_err.value.error["reason"] == "job_failed"
+
+    pipewire.lock_path().rmdir()
+    monkeypatch.setattr(pipewire, "_lock_stream", lambda _h: (_ for _ in ()).throw(OSError("lock failed")))
+    with pytest.raises(BridgeError) as lock_err:
+        route("silent")
+    assert lock_err.value.error["reason"] == "job_failed"

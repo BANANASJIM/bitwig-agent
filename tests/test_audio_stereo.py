@@ -124,3 +124,13 @@ def test_the_band_filter_starts_ahead_of_the_span_by_cycles_of_its_lowest_edge(t
     for start in (0.1, 1.0):
         row = run(path, mode="stereo", startSeconds=start, endSeconds=start + 0.5, bands=[[20, 120]])["bands"][0]
         assert (row["correlation"], row["sideFraction"]) == (1.0, 0.0)
+
+
+def test_close_custom_bands_do_not_collide_and_duplicates_are_rejected(tmp_path):
+    x = tone(2, -12, 1050)
+    path = write(tmp_path / "close.wav", x, x)
+    out = run(path, mode="stereo", bands=[[1000.001, 1124.999], [1000.002, 1125.001]])
+    assert [row["band"] for row in out["bands"]] == ["1000.001-1124.999", "1000.002-1125.001"]
+    assert bandsplit.band_name(0.0, 120.0) == "0-120"
+    with pytest.raises(BridgeError, match="duplicate frequency band"):
+        run(path, mode="stereo", bands=[[100, 500], [100.0, 500.0]])

@@ -9,6 +9,7 @@ import socket
 import struct
 import tempfile
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ from bitwig_agent.protocol.base import Outcome, Verification
 MAX_RESPONSE = 128
 PREPARE_TIMEOUT = 120
 TAP_FIELDS = 3
+PROJECT_CHANGE_TOLERANCE_S = 0.5
 RESTORE = "Inspect audio.route mode=status on this Bitwig instance before making another change."
 _SHUT_RDWR = socket.SHUT_RDWR
 _T = TypeVar("_T")
@@ -35,14 +37,40 @@ def host_pid(status: dict[str, Any]) -> int:
     return pid
 
 
-def check_target(before: dict[str, Any], after: dict[str, Any]) -> None:
+def check_target(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    before_at: float | None = None,
+    after_at: float | None = None,
+    tolerance_s: float = PROJECT_CHANGE_TOLERANCE_S,
+) -> None:
     if host_pid(before) != host_pid(after):
         raise bridge_error("not_ready", "The Bitwig instance changed while setting up audio.")
     old, new = before.get("projectChangedMsAgo"), after.get("projectChangedMsAgo")
-    if before.get("projectName") != after.get("projectName") or (
-        isinstance(old, int) and isinstance(new, int) and new < old
+    changed = before.get("projectName") != after.get("projectName")
+    if (
+        not changed
+        and isinstance(old, int)
+        and not isinstance(old, bool)
+        and isinstance(new, int)
+        and not isinstance(new, bool)
     ):
+        if new < old:
+            changed = True
+        elif before_at is not None and after_at is not None:
+            before_changed = before_at - old / 1000.0
+            after_changed = after_at - new / 1000.0
+            changed = abs(after_changed - before_changed) > tolerance_s
+    if changed:
         raise bridge_error("not_ready", "The Bitwig project changed while setting up audio.")
+
+
+async def _observe_ready(bridge: Any, timeout_ms: int) -> tuple[dict[str, Any], float, float]:
+    started = time.monotonic()
+    status = await checks.require_ready(bridge, timeout_ms)
+    ended = time.monotonic()
+    return status, (started + ended) / 2.0, (ended - started) / 2.0
 
 
 def _shutdown_socket(control: socket.socket) -> None:
@@ -272,11 +300,18 @@ class Recorder:
 async def prepare(
     bridge: Any, args: dict[str, Any], timeout_ms: int, before: dict[str, Any] | None
 ) -> AsyncIterator[Recorder]:
-    status = await checks.require_ready(bridge, timeout_ms)
+    status, status_at, status_err = await _observe_ready(bridge, timeout_ms)
     if before is not None:
         check_target(before, status)
     async with tap(host_pid(status), args["outPath"], args.get("allowAudible", False)) as recorder:
-        check_target(status, await checks.require_ready(bridge, timeout_ms))
+        after, after_at, after_err = await _observe_ready(bridge, timeout_ms)
+        check_target(
+            status,
+            after,
+            before_at=status_at,
+            after_at=after_at,
+            tolerance_s=PROJECT_CHANGE_TOLERANCE_S + status_err + after_err,
+        )
         yield recorder
 
 
