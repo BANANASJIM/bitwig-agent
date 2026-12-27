@@ -99,9 +99,8 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
             List<Object> restore = new ArrayList<>(previous.size());
             for (Object item : previous) {
                 if (item == track) {
-                    Object now = resolver.target(proxy);
-                    if (resolver.kind(now) != NativeTrackResolver.Kind.CHANNEL
-                            || !UUID.fromString(trackId).equals(resolver.identity(now))) continue;
+                    Object now = replacement(proxy, trackId);
+                    if (now == null) continue;
                     item = now;
                 }
                 restore.add(item);
@@ -144,6 +143,18 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
         // Children that are groups now sit in the ungrouped group's parent: read from the model.
         out.add("groupParents", resolver.parentIds(groups));
         return out;
+    }
+
+    private Object replacement(Object proxy, String trackId) {
+        try {
+            Object now = resolver.target(proxy);
+            return resolver.kind(now) == NativeTrackResolver.Kind.CHANNEL
+                            && UUID.fromString(trackId).equals(resolver.identity(now))
+                    ? now
+                    : null;
+        } catch (RuntimeException error) {
+            return null;
+        }
     }
 
     /** Sets the selection to {@code items} and reads it back: true when exactly those items are selected. */

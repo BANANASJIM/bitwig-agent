@@ -1116,7 +1116,7 @@ final class NativeAuditFixesTest {
             for (Object value : new Object[] {null, parent}) {
                 host.set(group, "parentGroup", value);
                 RpcException failure = assertThrows(RpcException.class, () -> resolver.parentIds(groups));
-                assertTrue(failure.unknown && failure.is(Reason.TARGET_CHANGED));
+                assertTrue(!failure.unknown && failure.is(Reason.TARGET_CHANGED));
             }
             host.set(parent, "project", host.make(StubProject.class));
             host.set(parent, "uuid", TRACK_ID);
@@ -1166,10 +1166,15 @@ final class NativeAuditFixesTest {
             host.set(wrongId, "uuid", MODULE_ID);
             host.set(wrongKind, "uuid", TRACK_ID);
             Object[] currentTarget = {track};
-            Object proxy = Proxy.newProxyInstance(
-                    host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> currentTarget[0]);
+            boolean[] failProxy = {false};
+            Object proxy =
+                    Proxy.newProxyInstance(host.loader, new Class<?>[] {host.type(StubProxy.class)}, (p, m, a) -> {
+                        if (failProxy[0]) throw new IllegalStateException("disposed proxy");
+                        return currentTarget[0];
+                    });
             for (Object next : new Object[] {null, wrongId, wrongKind, track, rebuilt}) {
                 currentTarget[0] = track;
+                failProxy[0] = false;
                 host.set(sel, "selectionList", List.of(other, track));
                 host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = next);
                 JsonObject result =
@@ -1179,6 +1184,29 @@ final class NativeAuditFixesTest {
                 assertEquals(valid ? List.of(other, next) : List.of(other), host.get(sel, "selectionList"));
             }
             currentTarget[0] = track;
+            failProxy[0] = false;
+            host.set(sel, "selectionList", List.of(other, track));
+            host.set(sel, "onCommand", (Runnable) () -> failProxy[0] = true);
+            JsonObject disposed =
+                    access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});
+            assertFalse(disposed.get("selectionRestored").getAsBoolean());
+            assertEquals(List.of(other), host.get(sel, "selectionList"));
+
+            currentTarget[0] = track;
+            failProxy[0] = false;
+            host.set(sel, "selectionList", List.of(other, track));
+            host.set(sel, "onCommand", (Runnable) () -> {
+                failProxy[0] = true;
+                throw new IllegalArgumentException("dispatch failed");
+            });
+            RpcException dispatchFailure = assertThrows(
+                    RpcException.class,
+                    () -> access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {}));
+            assertTrue(dispatchFailure.is(Reason.NATIVE_UNAVAILABLE));
+            assertEquals(List.of(other), host.get(sel, "selectionList"));
+
+            currentTarget[0] = track;
+            failProxy[0] = false;
             host.set(sel, "selectionList", List.of(other));
             host.set(sel, "onCommand", (Runnable) () -> currentTarget[0] = wrongId);
             JsonObject result = access.convert(proxy, TRACK_ID.toString(), 6919, (au, no) -> true, () -> {}, () -> {});

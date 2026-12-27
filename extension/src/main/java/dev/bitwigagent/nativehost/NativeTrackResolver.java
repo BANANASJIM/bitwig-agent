@@ -159,9 +159,9 @@ final class NativeTrackResolver {
     }
 
     String parentId(Object parent) {
-        if (parent == null) throw Errors.unknown(Reason.TARGET_CHANGED, "Track no longer has a parent.");
+        if (parent == null) throw Errors.notApplied(Reason.TARGET_CHANGED, "Track no longer has a parent.");
         Object project = owner(parent, projectType);
-        if (project == null) throw Errors.unknown(Reason.TARGET_CHANGED, "Parent no longer belongs to a project.");
+        if (project == null) throw Errors.notApplied(Reason.TARGET_CHANGED, "Parent no longer belongs to a project.");
         return parent == a.invoke(rootTrack, project)
                 ? TrackWindow.ROOT_PARENT
                 : identity(parent).toString();
