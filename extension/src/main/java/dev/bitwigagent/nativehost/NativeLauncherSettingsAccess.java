@@ -17,11 +17,22 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
     private static final List<String> NEXT_ACTIONS = MethodSpecs.load().nextActions();
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
-    private final Method actionString, begin, end;
+    private final Method actionString;
     private final NativeClipTiming clipTiming;
     private final NativeClipSeed seed;
+    private final LazyBinding<Transaction> transaction =
+            new LazyBinding<>("Exact launcher settings transaction bindings unavailable: ");
     private final Map<String, Method> getters = new LinkedHashMap<>(), setters = new LinkedHashMap<>();
     private final Map<String, Object> actions = new LinkedHashMap<>();
+
+    private static final class Transaction {
+        final Method begin, end;
+
+        Transaction(NativeHost.Access a) throws ReflectiveOperationException {
+            begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
+            end = a.exactMethod("project.end", void.class, false, boolean.class);
+        }
+    }
 
     public NativeLauncherSettingsAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -43,8 +54,6 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
                 "clip.launch.setNextActionDelayBeats",
                 double.class);
         actionString = a.exactMethod("clip.followAction.wireName", String.class, false);
-        begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
-        end = a.exactMethod("project.end", void.class, false, boolean.class);
         for (Object value : action.getEnumConstants()) actions.put((String) a.invoke(actionString, value), value);
         if (!actions.keySet().containsAll(NEXT_ACTIONS))
             throw new NoSuchMethodException("Follow-action enum lacks a nextAction value clips.set takes");
@@ -57,6 +66,10 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
 
     Object seed() {
         return seed.bind();
+    }
+
+    Transaction transaction() {
+        return transaction.get(() -> new Transaction(a));
     }
 
     @Override
@@ -92,12 +105,16 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
         guard.run();
         JsonObject fields = new JsonObject();
         if (!pending.isEmpty()) {
+            Transaction tx = transaction();
             beforeWrite.run();
-            a.invoke(begin, bound.project, UNDO_LABEL, false);
+            a.invoke(tx.begin, bound.project, UNDO_LABEL, false);
             try {
-                for (String key : pending) writeField(value, key, changes.get(key));
+                for (String key : pending) {
+                    guard.run();
+                    writeField(value, key, changes.get(key));
+                }
             } finally {
-                a.invoke(end, bound.project, false);
+                a.invoke(tx.end, bound.project, false);
             }
             guard.run();
         }

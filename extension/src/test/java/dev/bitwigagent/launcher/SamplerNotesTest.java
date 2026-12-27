@@ -51,7 +51,7 @@ final class SamplerNotesTest {
     }
 
     @Test
-    void aReversedWarpedEventFollowsDecreasingSecondsAcrossSegmentsAndExtrapoloatesOuterStretches() {
+    void aReversedWarpedEventFollowsDecreasingSecondsAcrossSegmentsAndExtrapolatesOuterStretches() {
         // 2..1 s plays over warp beats 10..12 (2 beats/s), 1..0 s plays over 12..16 (4 beats/s);
         // event plays 1.5 s at clip beat 4 (warp beat 11).
         SamplerNotes.Event event = new SamplerNotes.Event(4, 1.5, new double[] {2, 1, 0}, new double[] {10, 12, 16});
@@ -91,6 +91,12 @@ final class SamplerNotesTest {
         assertFalse(SamplerNotes.Event.validAnchors(new double[] {2, 1, 1}, new double[] {0, 2, 4}));
         assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1, .5}, new double[] {0, 2, 4}));
         assertFalse(SamplerNotes.Event.validAnchors(new double[] {2, 1, 1.5}, new double[] {0, 2, 4}));
+        assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1}, new double[] {0, 0}));
+        assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1}, new double[] {4, 0}));
+        assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1, 2}, new double[] {0, 0, 4}));
+        assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1, 2}, new double[] {0, 2, 2}));
+        assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1, 2}, new double[] {0, 4, 2}));
+        assertFalse(SamplerNotes.Event.validAnchors(new double[] {2, 1, 0}, new double[] {0, 4, 2}));
         assertFalse(SamplerNotes.Event.validAnchors(new double[] {Double.NaN, 1}, new double[] {0, 4}));
         assertFalse(SamplerNotes.Event.validAnchors(new double[] {0, 1}, new double[] {0, Double.POSITIVE_INFINITY}));
 
@@ -100,6 +106,12 @@ final class SamplerNotesTest {
         assertThrows(IllegalArgumentException.class, () -> SamplerNotes.Event.linear(Double.NaN, 4, 0, 2));
         assertThrows(
                 IllegalArgumentException.class, () -> new SamplerNotes.Event(0, 0, new double[] {0}, new double[] {0}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new SamplerNotes.Event(0, 0, new double[] {0, 1, 2}, new double[] {0, 0, 4}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new SamplerNotes.Event(0, 0, new double[] {0, 1, 2}, new double[] {0, 4, 2}));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new SamplerNotes.Event(0, Double.NaN, new double[] {0, 1}, new double[] {0, 4}));

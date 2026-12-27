@@ -133,21 +133,8 @@ final class NativeModulatorSliceSettingsSamplerTest {
     void launcherSettingsWrapsAllChangedSettersInOneUndoTransactionAndCallsBeforeWriteOnce() throws Exception {
         launcherSettingsHost().run(access -> {
             NativeLauncherSettingsAccess settings = new NativeLauncherSettingsAccess(access);
-            Object project = newInstance(access, "project");
-            Object track = newInstance(access, "track.channel");
-            setField(track, "uuid", TRACK_ID);
-            setField(track, "project", project);
-            Object slot = newInstance(access, "launcher.slot");
-            setField(slot, "project", project);
-            setField(slot, "track", track);
-            Object clip = newInstance(access, "clip.event");
-            setField(clip, "project", project);
-            setField(clip, "slot", slot);
-            setField(clip, "name", "Loop");
-            setField(clip, "action", enumConst(access, "clip.followAction", "do_nothing"));
-            Object proxy = newInstance(access, "proxy");
-            setField(proxy, "target", slot);
-            setField(proxy, "clip", clip);
+            Object[] fixture = setupLauncherClip(access);
+            Object project = fixture[0], clip = fixture[1], proxy = fixture[2];
 
             List<String> log = new ArrayList<>();
             setField(project, "log", log);
@@ -260,11 +247,100 @@ final class NativeModulatorSliceSettingsSamplerTest {
                             "setNextActionLoopCount:2",
                             "end:false"),
                     log);
+
+            // Guard runs before each setter inside the transaction: if check fails mid-loop, remaining setters stop
+            // immediately while project.end(false) still runs in finally.
+            setField(clip, "failOnEnabled", false);
+            log.clear();
+            beforeWrites[0] = 0;
+            boolean[] tripAfterFirstSetter = {false};
+            setField(clip, "onLoopCountSet", (Runnable) () -> tripAfterFirstSetter[0] = true);
+            JsonObject midGuard = new JsonObject();
+            midGuard.addProperty("nextActionLoopCount", 5);
+            midGuard.addProperty("nextActionEnabled", false);
+            assertRpcError(
+                    Reason.TARGET_CHANGED.wire(),
+                    () -> settings.apply(
+                            proxy,
+                            TRACK_ID.toString(),
+                            "Loop",
+                            midGuard,
+                            () -> {
+                                if (tripAfterFirstSetter[0])
+                                    throw dev.bitwigagent.core.Errors.notApplied(
+                                            Reason.TARGET_CHANGED, "transport started mid-loop");
+                            },
+                            () -> {
+                                beforeWrites[0]++;
+                                log.add("beforeWrite");
+                            }));
+            assertEquals(1, beforeWrites[0]);
+            assertEquals(
+                    List.of(
+                            "beforeWrite",
+                            "begin:Set Clip Launch Settings:false",
+                            "setNextActionLoopCount:5",
+                            "end:false"),
+                    log);
+        });
+
+        // Lazy transaction binding: when project.begin/project.end are absent, reads and already_matched writes still
+        // succeed while a mutating write fails closed with native_unavailable before calling beforeWrite.
+        launcherSettingsHost(false).run(access -> {
+            NativeLauncherSettingsAccess settings = new NativeLauncherSettingsAccess(access);
+            Object proxy = setupLauncherClip(access)[2];
+
+            int[] beforeWrites = {0};
+            JsonObject read = settings.apply(
+                    proxy, TRACK_ID.toString(), "Loop", new JsonObject(), () -> {}, () -> beforeWrites[0]++);
+            assertEquals("do_nothing", read.get("nextAction").getAsString());
+
+            JsonObject same = new JsonObject();
+            same.addProperty("nextAction", "do_nothing");
+            JsonObject already =
+                    settings.apply(proxy, TRACK_ID.toString(), "Loop", same, () -> {}, () -> beforeWrites[0]++);
+            assertEquals(
+                    "already_matched",
+                    already.getAsJsonObject("fields")
+                            .getAsJsonObject("nextAction")
+                            .get("outcome")
+                            .getAsString());
+
+            JsonObject mutate = new JsonObject();
+            mutate.addProperty("nextAction", "play_next");
+            assertRpcError(
+                    Reason.NATIVE_UNAVAILABLE.wire(),
+                    () -> settings.apply(
+                            proxy, TRACK_ID.toString(), "Loop", mutate, () -> {}, () -> beforeWrites[0]++));
+            assertEquals(0, beforeWrites[0], "missing transaction binding must refuse before beforeWrite");
         });
     }
 
+    private static Object[] setupLauncherClip(NativeHost.Access access) throws Exception {
+        Object project = newInstance(access, "project");
+        Object track = newInstance(access, "track.channel");
+        setField(track, "uuid", TRACK_ID);
+        setField(track, "project", project);
+        Object slot = newInstance(access, "launcher.slot");
+        setField(slot, "project", project);
+        setField(slot, "track", track);
+        Object clip = newInstance(access, "clip.event");
+        setField(clip, "project", project);
+        setField(clip, "slot", slot);
+        setField(clip, "name", "Loop");
+        setField(clip, "action", enumConst(access, "clip.followAction", "do_nothing"));
+        Object proxy = newInstance(access, "proxy");
+        setField(proxy, "target", slot);
+        setField(proxy, "clip", clip);
+        return new Object[] {project, clip, proxy};
+    }
+
     private static StandInHost launcherSettingsHost() {
-        StandInHost h = baseModelHost();
+        return launcherSettingsHost(true);
+    }
+
+    private static StandInHost launcherSettingsHost(boolean withTransaction) {
+        StandInHost h = baseModelHost(withTransaction);
         for (String key : List.of(
                 "clip",
                 "clip.event",
@@ -350,6 +426,7 @@ final class NativeModulatorSliceSettingsSamplerTest {
         public double delayBeats;
         public int seedVal;
         public boolean failOnEnabled;
+        public Runnable onLoopCountSet;
 
         public LaunchClipStub slot() {
             return slot;
@@ -430,6 +507,7 @@ final class NativeModulatorSliceSettingsSamplerTest {
         public void setNextActionLoopCount(int v) {
             if (log != null) log.add("setNextActionLoopCount:" + v);
             loopCount = v;
+            if (onLoopCountSet != null) onLoopCountSet.run();
         }
 
         public double nextActionDelayBeats() {
@@ -573,10 +651,12 @@ final class NativeModulatorSliceSettingsSamplerTest {
             assertFalse(admitted[0]);
             setField(event, "lengthVal", 4.0);
 
-            // Warped event with duplicate consecutive sampleTime or non-monotonic sampleTime
+            // Warped event with duplicate consecutive sampleTime, non-monotonic sampleTime, or non-increasing beats
             for (List<?> badWarp : List.of(
                     List.of(warpPoint(access, 0.0, 0.0), warpPoint(access, 1.0, 2.0), warpPoint(access, 1.0, 4.0)),
-                    List.of(warpPoint(access, 0.0, 0.0), warpPoint(access, 1.0, 2.0), warpPoint(access, 0.5, 4.0)))) {
+                    List.of(warpPoint(access, 0.0, 0.0), warpPoint(access, 1.0, 2.0), warpPoint(access, 0.5, 4.0)),
+                    List.of(warpPoint(access, 0.0, 0.0), warpPoint(access, 1.0, 0.0), warpPoint(access, 2.0, 4.0)),
+                    List.of(warpPoint(access, 0.0, 0.0), warpPoint(access, 1.0, 4.0), warpPoint(access, 2.0, 2.0)))) {
                 admitted[0] = false;
                 setField(warpMap, "warpPoints", badWarp);
                 assertRpcError(
@@ -1474,7 +1554,11 @@ final class NativeModulatorSliceSettingsSamplerTest {
     // ------------------------------------------------------------------ shared stand-in model base
 
     private static StandInHost baseModelHost() {
-        return new StandInHost()
+        return baseModelHost(true);
+    }
+
+    private static StandInHost baseModelHost(boolean withProjectTransaction) {
+        StandInHost h = new StandInHost()
                 .unnamed(
                         FollowActionStub.class,
                         CopyModeStub.class,
@@ -1516,9 +1600,11 @@ final class NativeModulatorSliceSettingsSamplerTest {
                 .member("track.group.alias", "track.group", "alias")
                 .member("track.alias.uuid", "track.alias", "uuid")
                 .member("launcher.trackSlot.track", "model.object", "slotTrack")
-                .member("project.rootTrack", "project", "rootTrack")
-                .member("project.begin", "project", "begin")
-                .member("project.end", "project", "end");
+                .member("project.rootTrack", "project", "rootTrack");
+        if (withProjectTransaction) {
+            h.member("project.begin", "project", "begin").member("project.end", "project", "end");
+        }
+        return h;
     }
 
     public static class ModelBase {

@@ -39,15 +39,20 @@ public final class SamplerNotes {
             this.beats = beats.clone();
         }
 
-        /** Whether {@code seconds} and {@code beats} have at least two finite anchors with strictly monotonic times. */
+        /**
+         * Whether {@code seconds} and {@code beats} have at least two finite anchors with strictly monotonic sample
+         * times and strictly ascending warp beats.
+         */
         public static boolean validAnchors(double[] seconds, double[] beats) {
             if (seconds == null || beats == null || seconds.length != beats.length || seconds.length < 2) return false;
             for (int i = 0; i < seconds.length; i++)
                 if (!Double.isFinite(seconds[i]) || !Double.isFinite(beats[i])) return false;
             if (seconds[1] == seconds[0]) return false;
             boolean descending = seconds[1] < seconds[0];
-            for (int i = 1; i < seconds.length - 1; i++)
-                if (descending ? !(seconds[i + 1] < seconds[i]) : !(seconds[i + 1] > seconds[i])) return false;
+            for (int i = 1; i < seconds.length; i++) {
+                if (!(beats[i] > beats[i - 1])) return false;
+                if (descending ? !(seconds[i] < seconds[i - 1]) : !(seconds[i] > seconds[i - 1])) return false;
+            }
             return true;
         }
 
