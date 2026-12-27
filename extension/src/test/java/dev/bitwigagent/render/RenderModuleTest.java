@@ -15,12 +15,15 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.project.ProjectSaveAsPlan;
 import dev.bitwigagent.recovery.JobsModule;
 import dev.bitwigagent.rpc.RpcServer;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.AfterAll;
@@ -31,7 +34,9 @@ public final class RenderModuleTest {
     static final String A = HostFixture.A,
             B = HostFixture.B,
             C = "00000000-0000-0000-0000-000000000003",
-            D = "00000000-0000-0000-0000-000000000004";
+            D = "00000000-0000-0000-0000-000000000004",
+            E = "00000000-0000-0000-0000-000000000005",
+            F = "00000000-0000-0000-0000-000000000006";
     private static final List<Path> temporary = new ArrayList<>();
 
     @AfterAll
@@ -68,10 +73,43 @@ public final class RenderModuleTest {
         bad.add(p);
         p = export("/tmp/../x", "master");
         bad.add(p);
-        for (String name : List.of("", ".hidden", " a", "a ", "a/b", "a\\b", "x".repeat(129))) {
+        for (String name : List.of(
+                "",
+                ".hidden",
+                " a",
+                "a ",
+                "a/b",
+                "a\\b",
+                "a<b",
+                "a>b",
+                "a:b",
+                "a\"b",
+                "a|b",
+                "a?b",
+                "a*b",
+                "a\u0000b",
+                "CON",
+                "con",
+                "Prn",
+                "AUX",
+                "nul",
+                "COM1",
+                "com9",
+                "LPT1",
+                "lpt9",
+                "CON.mix",
+                "nul.2",
+                "COM3 .take",
+                "x".repeat(129))) {
             p = export(TestPaths.absolute("/tmp"), "master");
             p.addProperty("baseName", name);
             bad.add(p);
+        }
+        for (String allowed :
+                List.of("Console", "Aux Bus", "Nullify", "COM10", "LPT0", "NUL1", "track.con", "Mix.v2")) {
+            p = export(TestPaths.absolute("/tmp"), "master");
+            p.addProperty("baseName", allowed);
+            valid("export.audio", p);
         }
         p = export(TestPaths.absolute("/tmp"), "master");
         p.addProperty("end", 0);
@@ -234,6 +272,114 @@ public final class RenderModuleTest {
         assertEquals(Reason.TARGET_EXISTS, refused.reason);
         assertTrue(refused.moved.isEmpty());
         assertArrayEquals(replacement, Files.readAllBytes(existing));
+    }
+
+    @Test
+    void renderPlanRefusesWindowsIllegalBaseNamesAndPublishesAtomicallyWithoutOverwrite() throws IOException {
+        Path dir = temp("bwa-render-publish");
+        assertRpcError("invalid_params", () -> RenderPlan.export(dir, "bad:name", 1, List.of("wav"), false));
+        assertRpcError("invalid_params", () -> RenderPlan.export(dir, "NUL.mix", 1, List.of("wav"), false));
+
+        Path staged = Files.writeString(dir.resolve("staged.wav"), "new-data");
+        Path existing = Files.writeString(dir.resolve("existing.wav"), "old-data");
+        // Atomic link rejects existing target without overwriting it.
+        assertThrows(
+                FileAlreadyExistsException.class, () -> RenderPlan.publishNew(staged, existing, Files::createLink));
+        assertEquals("old-data", Files.readString(existing));
+
+        // When hard links are unsupported, publishNew falls back to CREATE_NEW copy and still refuses existing targets.
+        RenderPlan.Linker unsupported = (t, s) -> {
+            throw new UnsupportedOperationException("no hard links");
+        };
+        assertThrows(FileAlreadyExistsException.class, () -> RenderPlan.publishNew(staged, existing, unsupported));
+        assertEquals("old-data", Files.readString(existing));
+
+        Path copied = dir.resolve("copied.wav");
+        RenderPlan.publishNew(staged, copied, unsupported);
+        assertEquals("new-data", Files.readString(copied));
+
+        RenderPlan.Linker ioUnsupported = (t, s) -> {
+            throw new IOException("Operation not supported");
+        };
+        Path copied2 = dir.resolve("copied2.wav");
+        RenderPlan.publishNew(staged, copied2, ioUnsupported);
+        assertEquals("new-data", Files.readString(copied2));
+
+        // A mid-stream I/O error during CREATE_NEW copy cleans up the partial target.
+        Path partial = dir.resolve("partial.wav");
+        InputStream failing = new InputStream() {
+            int count;
+
+            @Override
+            public int read() throws IOException {
+                if (count++ < 4) return 'x';
+                throw new IOException("simulated disk full");
+            }
+        };
+        assertThrows(IOException.class, () -> RenderPlan.copyNew(failing, partial));
+        assertFalse(Files.exists(partial, LinkOption.NOFOLLOW_LINKS));
+
+        // A dangling symlink that appears after staging is not overwritten when overwrite=false.
+        RenderPlan linkPlan = RenderPlan.export(dir, "Link", 1, List.of("wav"), false);
+        linkPlan.stage();
+        wav(Path.of(linkPlan.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 100);
+        Path symlinkTarget = dir.resolve("Link.wav");
+        try {
+            Files.createSymbolicLink(symlinkTarget, dir.resolve("nowhere.wav"));
+        } catch (UnsupportedOperationException | IOException ignored) {
+            symlinkTarget = null;
+        }
+        if (symlinkTarget != null) {
+            RenderPlan.Settled linkSettled = linkPlan.settle(24, 48000, false);
+            assertFalse(linkSettled.verified);
+            assertEquals(Reason.TARGET_EXISTS, linkSettled.reason);
+            assertEquals("target_exists", linkSettled.rows.get(0).get("problem").getAsString());
+            assertTrue(Files.isSymbolicLink(symlinkTarget));
+        } else {
+            linkPlan.discard();
+        }
+    }
+
+    @Test
+    void compressedInspectHandlesFilesLargerThanTwoGiB() throws IOException {
+        Path dir = temp("bwa-render-large");
+        ProjectSaveAsPlan.Stat none = ProjectSaveAsPlan.Stat.of(dir.resolve("none"));
+        Path largeMp3 = dir.resolve("huge.mp3");
+        Path fourGiBMp3 = dir.resolve("fourgib.mp3");
+        Path largeOpus = dir.resolve("huge.opus");
+        try {
+            writeSparse(largeMp3, new byte[] {(byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0x64}, (1L << 31) + 64L);
+            JsonObject mp3Row = RenderPlan.inspect(largeMp3, none, "mp3", 24, 48000);
+            assertTrue(mp3Row.get("valid").getAsBoolean(), "2 GiB+ mp3 must not overflow int array length");
+            assertEquals("mp3", mp3Row.get("codec").getAsString());
+
+            writeSparse(fourGiBMp3, new byte[] {(byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0x64}, 1L << 32);
+            JsonObject fourRow = RenderPlan.inspect(fourGiBMp3, none, "mp3", 24, 48000);
+            assertTrue(fourRow.get("valid").getAsBoolean(), "exact 4 GiB mp3 must not truncate length to 0");
+
+            ByteBuffer opusHead = ByteBuffer.allocate(36);
+            opusHead.put("OggS".getBytes())
+                    .put(new byte[22])
+                    .put((byte) 1)
+                    .put((byte) 8)
+                    .put("OpusHead".getBytes());
+            writeSparse(largeOpus, opusHead.array(), (1L << 31) + 128L);
+            JsonObject opusRow = RenderPlan.inspect(largeOpus, none, "opus", 24, 48000);
+            assertTrue(opusRow.get("valid").getAsBoolean(), "2 GiB+ opus must inspect cleanly");
+            assertEquals("opus", opusRow.get("codec").getAsString());
+        } finally {
+            Files.deleteIfExists(largeMp3);
+            Files.deleteIfExists(fourGiBMp3);
+            Files.deleteIfExists(largeOpus);
+        }
+    }
+
+    private static void writeSparse(Path path, byte[] header, long totalBytes) throws IOException {
+        try (FileChannel ch = FileChannel.open(
+                path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SPARSE)) {
+            ch.write(ByteBuffer.wrap(header), 0);
+            ch.write(ByteBuffer.wrap(new byte[] {0}), totalBytes - 1);
+        }
     }
 
     @Test
@@ -584,16 +730,55 @@ public final class RenderModuleTest {
                         .contains("follows the arranger"),
                 "a clip on a track outside the group does not count");
 
+        // Real Bitwig behavior: every Group's public createParentTrack() reports itself, while TrackWindow carries the
+        // native parent.
         Sim nested = new Sim();
         nested.launcherContent = true;
+        makeGroup(nested, 0, A);
+        makeGroup(nested, 1, B);
         nested.fixture.addTrack(2, C, "Instrument");
-        parent(nested, 1, A);
         parent(nested, 2, B);
+        nested.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, B, A));
         nested.clips.put(C, lanes(clip(8, 16, "Verse", "instrument")));
         op = nested.start("export.audio", export(nested.dir.toString(), "master", A), 5000);
         nested.drainUntil(op);
         JsonObject deep = assertOutcome("applied", op);
-        assertFalse(deep.has("warnings"), "a clip in a group inside the group counts too: " + deep);
+        assertFalse(deep.has("warnings"), "a clip in a nested group whose parent proxy reports itself counts: " + deep);
+
+        // Three-level nesting: G1 -> G2 -> G3 -> Child.
+        Sim deep3 = new Sim();
+        deep3.launcherContent = true;
+        makeGroup(deep3, 0, A);
+        makeGroup(deep3, 1, B);
+        deep3.fixture.addTrack(2, C, "Group");
+        makeGroup(deep3, 2, C);
+        deep3.fixture.addTrack(3, D, "Instrument");
+        parent(deep3, 3, C);
+        deep3.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, B, A, C, B));
+        deep3.clips.put(D, lanes(clip(8, 16, "Deep", "instrument")));
+        op = deep3.start("export.audio", export(deep3.dir.toString(), "master", A), 5000);
+        deep3.drainUntil(op);
+        assertFalse(assertOutcome("applied", op).has("warnings"), "3-level nested group clip counts");
+
+        // Adjacent top-level groups: clip inside sibling top-level group B must NOT suppress warning for empty group A.
+        Sim siblings = new Sim();
+        siblings.launcherContent = true;
+        makeGroup(siblings, 0, A);
+        makeGroup(siblings, 1, B);
+        siblings.fixture.addTrack(2, C, "Instrument");
+        parent(siblings, 2, B);
+        siblings.fixture.services.window.rememberGroupParents(
+                Map.of(A, TrackWindow.ROOT_PARENT, B, TrackWindow.ROOT_PARENT));
+        siblings.clips.put(C, lanes(clip(8, 16, "OtherGroup", "instrument")));
+        op = siblings.start("export.audio", export(siblings.dir.toString(), "master", A), 5000);
+        siblings.drainUntil(op);
+        assertTrue(
+                assertOutcome("applied", op)
+                        .getAsJsonArray("warnings")
+                        .get(0)
+                        .getAsString()
+                        .contains("follows the arranger"),
+                "a clip in a sibling top-level group does not count for the preceding group");
     }
 
     @Test
@@ -1193,10 +1378,399 @@ public final class RenderModuleTest {
         assertOutcome("applied", op);
     }
 
+    private static void makeGroup(Sim sim, int slot, String id) {
+        sim.fixture.tracks[slot].child("trackType").emit("Group");
+        sim.fixture.tracks[slot].child("isGroup").data = true;
+        // Real Bitwig 6.1.10 behavior: every Group's createParentTrack() reports itself.
+        parent(sim, slot, id);
+    }
+
     private static void parent(Sim sim, int slot, String id) {
         FakeHost parent = sim.fixture.tracks[slot].child("createParentTrack");
         parent.child("exists").data = true;
         parent.child("channelId").data = id;
+    }
+
+    @Test
+    void nestedGroupsBounceToNewTrackAfterTheirFullSubtreeUsingNativeGroupParents() throws IOException {
+        // Real Bitwig behavior: OuterGroup (A) -> InnerGroup (B) -> Child (C); both groups report themselves as parent.
+        Sim nested = new Sim();
+        makeGroup(nested, 0, A);
+        makeGroup(nested, 1, B);
+        nested.fixture.addTrack(2, C, "Instrument");
+        parent(nested, 2, B);
+        nested.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, B, A));
+        nested.newTracks = List.of(D);
+        nested.shift = 2; // Bitwig inserts ^OuterGroup after InnerGroup and Child (slot 3).
+        HostOperation op = nested.start("tracks.bounce", newTrack(A), 5000);
+        nested.drainUntil(op);
+        JsonObject row =
+                assertOutcome("applied", op).getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertEquals(Refs.track(D, "^Track 0"), row.get("newTrack"));
+        assertTrue(nested.holds().isEmpty());
+
+        // Bouncing InnerGroup (B) inserts ^InnerGroup inside OuterGroup right after Child.
+        Sim inner = new Sim();
+        makeGroup(inner, 0, A);
+        makeGroup(inner, 1, B);
+        inner.fixture.addTrack(2, C, "Instrument");
+        parent(inner, 2, B);
+        inner.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, B, A));
+        inner.finish = false;
+        op = inner.start("tracks.bounce", newTrack(B), 5000);
+        inner.fixture.next();
+        inner.document.removeFirst().run();
+        inner.fixture.addTrack(3, D, "Audio");
+        inner.fixture.tracks[3].child("name").emit("^Track 1");
+        parent(inner, 3, A);
+        inner.clips.put(D, inner.newLane);
+        inner.done = true;
+        inner.drainUntil(op);
+        assertEquals(
+                Refs.track(D, "^Track 1"),
+                assertOutcome("applied", op)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+
+        // Bouncing both OuterGroup (A) and InnerGroup (B) in one call.
+        Sim both = new Sim();
+        makeGroup(both, 0, A);
+        makeGroup(both, 1, B);
+        both.fixture.addTrack(2, C, "Instrument");
+        parent(both, 2, B);
+        both.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, B, A));
+        both.finish = false;
+        op = both.start("tracks.bounce", newTrack(A, B), 5000);
+        both.fixture.next();
+        both.document.removeFirst().run();
+        both.fixture.addTrack(3, D, "Audio");
+        both.fixture.tracks[3].child("name").emit("^Track 1");
+        parent(both, 3, A);
+        both.clips.put(D, both.newLane);
+        both.fixture.addTrack(4, E, "Audio");
+        both.fixture.tracks[4].child("name").emit("^Track 0");
+        both.clips.put(E, both.newLane);
+        both.done = true;
+        both.drainUntil(op);
+        JsonArray rows = assertOutcome("applied", op).getAsJsonArray("tracks");
+        assertEquals(Refs.track(E, "^Track 0"), rows.get(0).getAsJsonObject().get("newTrack"));
+        assertEquals(Refs.track(D, "^Track 1"), rows.get(1).getAsJsonObject().get("newTrack"));
+
+        // Adjacent top-level groups: GroupA -> ChildA, GroupB -> ChildB; bounce GroupA inserts before GroupB.
+        Sim siblings = new Sim();
+        makeGroup(siblings, 0, A);
+        parent(siblings, 1, A);
+        siblings.fixture.addTrack(2, C, "Group");
+        makeGroup(siblings, 2, C);
+        siblings.fixture.addTrack(3, D, "Audio");
+        parent(siblings, 3, C);
+        siblings.fixture.services.window.rememberGroupParents(
+                Map.of(A, TrackWindow.ROOT_PARENT, C, TrackWindow.ROOT_PARENT));
+        siblings.newTracks = List.of(E);
+        siblings.shift = 1;
+        op = siblings.start("tracks.bounce", newTrack(A), 5000);
+        siblings.drainUntil(op);
+        assertEquals(
+                Refs.track(E, "^Track 0"),
+                assertOutcome("applied", op)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+
+        // Pre-order enclosure without rememberGroupParents: Sibling at slot 3 has parent=A, enclosing InnerGroup at
+        // slot 1.
+        Sim enclosed = new Sim();
+        makeGroup(enclosed, 0, A);
+        makeGroup(enclosed, 1, B);
+        enclosed.fixture.addTrack(2, C, "Audio");
+        parent(enclosed, 2, B);
+        enclosed.fixture.addTrack(3, D, "Audio");
+        parent(enclosed, 3, A);
+        enclosed.newTracks = List.of(E);
+        enclosed.shift = 3;
+        op = enclosed.start("tracks.bounce", newTrack(A), 5000);
+        enclosed.drainUntil(op);
+        assertEquals(
+                Refs.track(E, "^Track 0"),
+                assertOutcome("applied", op)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+
+        // Ambiguous unobserved nested group (no rememberGroupParents): refused cleanly before dispatch with NOT_READY.
+        Sim ambiguous = new Sim();
+        makeGroup(ambiguous, 0, A);
+        makeGroup(ambiguous, 1, B);
+        ambiguous.fixture.addTrack(2, C, "Instrument");
+        parent(ambiguous, 2, B);
+        op = ambiguous.start("tracks.bounce", newTrack(A), 5000);
+        ambiguous.drainUntil(op);
+        RpcException notReady = assertRpcError("not_ready", op);
+        assertTrue(notReady.next.contains("tracks.list"));
+        assertEquals(0, ambiguous.dispatches);
+        assertTrue(ambiguous.holds().isEmpty());
+
+        // Stale rememberGroupParents violating pre-order (GroupC moved after top-level Audio B) is ignored.
+        Sim stale = new Sim();
+        makeGroup(stale, 0, A);
+        stale.fixture.addTrack(2, C, "Group");
+        makeGroup(stale, 2, C);
+        stale.fixture.services.window.rememberGroupParents(Map.of(A, TrackWindow.ROOT_PARENT, C, A));
+        stale.newTracks = List.of(D);
+        op = stale.start("tracks.bounce", newTrack(A), 5000);
+        stale.drainUntil(op);
+        assertEquals(
+                Refs.track(D, "^Track 0"),
+                assertOutcome("applied", op)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+    }
+
+    @Test
+    void effectAndMasterTracksAreRefusedBeforeBounceDispatchWhileHybridIsAllowed() throws IOException {
+        for (String unsupported : List.of("Effect", "Master")) {
+            for (boolean inPlace : new boolean[] {true, false}) {
+                Sim sim = new Sim();
+                sim.fixture.tracks[0].child("trackType").emit(unsupported);
+                JsonObject req = inPlace ? bounce(A) : newTrack(A);
+                HostOperation op = sim.start("tracks.bounce", req, 5000);
+                sim.drainUntil(op);
+                RpcException refused = assertRpcError("unsupported_scope", op);
+                assertFalse(refused.unknown);
+                assertTrue(refused.getMessage().contains(unsupported));
+                assertTrue(refused.getMessage().contains("export.audio"));
+                assertEquals(0, sim.dispatches);
+                assertTrue(sim.holds().isEmpty());
+            }
+        }
+
+        // Unobserved trackType is refused as not_ready before dispatch.
+        Sim unobserved = new Sim();
+        unobserved.fixture.tracks[0].child("trackType").emit("");
+        HostOperation op = unobserved.start("tracks.bounce", bounce(A), 5000);
+        unobserved.drainUntil(op);
+        assertRpcError("not_ready", op);
+        assertEquals(0, unobserved.dispatches);
+
+        // Hybrid tracks are supported for both inPlace=true and inPlace=false, and Effect/Master neighbors do not
+        // interfere.
+        Sim hybrid = new Sim();
+        hybrid.fixture.tracks[0].child("trackType").emit("Hybrid");
+        hybrid.fixture.addTrack(2, C, "Effect");
+        hybrid.fixture.addTrack(3, D, "Master");
+        hybrid.newTracks = List.of(E);
+        op = hybrid.start("tracks.bounce", newTrack(A), 5000);
+        hybrid.drainUntil(op);
+        assertEquals(
+                Refs.track(E, "^Track 0"),
+                assertOutcome("applied", op)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+        assertTrue(hybrid.holds().isEmpty());
+    }
+
+    @Test
+    void partialTrackBankFlushesRetryWithinApplyGraceWithoutQuarantining() throws IOException {
+        // 1. itemCount increments before new slot's exists/channelId flushes.
+        Sim incompleteSlot = new Sim();
+        incompleteSlot.finish = false;
+        HostOperation op = incompleteSlot.start("tracks.bounce", newTrack(A), 5000);
+        incompleteSlot.fixture.next();
+        incompleteSlot.document.removeFirst().run();
+        incompleteSlot.fixture.bank.child("itemCount").emit(3); // slot 2 still has exists=false, id=""
+        incompleteSlot.done = true;
+        // Run one evaluation cycle inside applyGraceNanos: must NOT finalize or quarantine!
+        incompleteSlot.fixture.next();
+        incompleteSlot.document.removeFirst().run();
+        incompleteSlot.fixture.next();
+        assertFalse(op.result.isDone(), "incomplete bank flush retries inside grace window");
+        assertFalse(incompleteSlot.fixture.services.holds.held("render.quarantine"));
+        // Flush 2 completes the track shift and clip attachment.
+        incompleteSlot.fixture.tracks[1].child("channelId").emit(C);
+        incompleteSlot.fixture.tracks[1].child("name").emit("^Track 0");
+        incompleteSlot.fixture.tracks[2].child("exists").emit(true);
+        incompleteSlot.fixture.tracks[2].child("channelId").emit(B);
+        incompleteSlot.fixture.tracks[2].child("name").emit("Track 1");
+        incompleteSlot.clips.put(C, incompleteSlot.newLane);
+        incompleteSlot.drainUntil(op);
+        assertEquals(
+                Refs.track(C, "^Track 0"),
+                assertOutcome("applied", op)
+                        .getAsJsonArray("tracks")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("newTrack"));
+        assertTrue(incompleteSlot.holds().isEmpty());
+
+        // 2. Duplicate channelId mid-shift ([A, B, B]) retries until shift settles.
+        Sim dup = new Sim();
+        dup.finish = false;
+        op = dup.start("tracks.bounce", newTrack(A), 5000);
+        dup.fixture.next();
+        dup.document.removeFirst().run();
+        dup.fixture.addTrack(2, B, "Audio"); // duplicate B while slot 1 still holds B
+        dup.done = true;
+        dup.fixture.next();
+        dup.document.removeFirst().run();
+        dup.fixture.next();
+        assertFalse(op.result.isDone(), "duplicate channelId mid-shift retries inside grace");
+        dup.fixture.tracks[1].child("channelId").emit(C);
+        dup.fixture.tracks[1].child("name").emit("^Track 0");
+        dup.clips.put(C, dup.newLane);
+        dup.drainUntil(op);
+        assertOutcome("applied", op);
+        assertTrue(dup.holds().isEmpty());
+
+        // 3. Multi-track bounce [A, B]: track 1's new track arrives before track 2's (size 3 < expected 4).
+        Sim partialMulti = new Sim();
+        partialMulti.finish = false;
+        op = partialMulti.start("tracks.bounce", newTrack(A, B), 5000);
+        partialMulti.fixture.next();
+        partialMulti.document.removeFirst().run();
+        partialMulti.fixture.tracks[1].child("channelId").emit(C);
+        partialMulti.fixture.tracks[1].child("name").emit("^Track 0");
+        partialMulti.fixture.addTrack(2, B, "Audio");
+        partialMulti.fixture.tracks[2].child("name").emit("Track 1");
+        partialMulti.clips.put(C, partialMulti.newLane);
+        partialMulti.done = true;
+        partialMulti.fixture.next();
+        partialMulti.document.removeFirst().run();
+        partialMulti.fixture.next();
+        assertFalse(op.result.isDone(), "partial multi-track flush (3 of 4) retries inside grace");
+        partialMulti.fixture.addTrack(3, D, "Audio");
+        partialMulti.fixture.tracks[3].child("name").emit("^Track 1");
+        partialMulti.clips.put(D, partialMulti.newLane);
+        partialMulti.drainUntil(op);
+        JsonArray multiRows = assertOutcome("applied", op).getAsJsonArray("tracks");
+        assertEquals(
+                Refs.track(C, "^Track 0"), multiRows.get(0).getAsJsonObject().get("newTrack"));
+        assertEquals(
+                Refs.track(D, "^Track 1"), multiRows.get(1).getAsJsonObject().get("newTrack"));
+        assertTrue(partialMulti.holds().isEmpty());
+
+        // 4. New track appears in TrackBank before its bounced clip attaches.
+        Sim lateClip = new Sim();
+        lateClip.newTracks = List.of(C);
+        lateClip.newLane = lanes();
+        op = lateClip.start("tracks.bounce", newTrack(A), 5000);
+        lateClip.fixture.next();
+        lateClip.document.removeFirst().run();
+        lateClip.fixture.next();
+        lateClip.document.removeFirst().run();
+        lateClip.fixture.next();
+        assertFalse(op.result.isDone(), "empty new track retries while clip attachment is pending");
+        lateClip.clips.put(C, lanes(clip(0, 16, "Bounce", "audio")));
+        lateClip.drainUntil(op);
+        assertOutcome("applied", op);
+        assertTrue(lateClip.holds().isEmpty());
+
+        // 5. Transient TARGET_CHANGED readback error during proxy rebind retries inside grace.
+        Sim staleProxy = new Sim();
+        staleProxy.newTracks = List.of(C);
+        int[] failOnce = {1};
+        staleProxy.clipsHook = id -> {
+            if (staleProxy.done && id.equals(C) && failOnce[0]-- > 0)
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "proxy rebinding");
+        };
+        op = staleProxy.start("tracks.bounce", newTrack(A), 5000);
+        staleProxy.drainUntil(op);
+        assertOutcome("applied", op);
+        assertTrue(staleProxy.holds().isEmpty());
+
+        // 6. Shifted child's createParentTrack proxy lags by one flush in multi-track bounce [Track 0, OuterGroup].
+        Sim laggedParent = new Sim();
+        makeGroup(laggedParent, 1, B);
+        laggedParent.fixture.addTrack(2, C, "Audio");
+        parent(laggedParent, 2, B);
+        laggedParent.finish = false;
+        op = laggedParent.start("tracks.bounce", newTrack(A, B), 5000);
+        laggedParent.fixture.next();
+        laggedParent.document.removeFirst().run();
+        // Flush 1: [A, D(^A), B(Group), C(Child, parent proxy still stale/absent!), E(^B)].
+        laggedParent.fixture.tracks[1].child("channelId").emit(D);
+        laggedParent.fixture.tracks[1].child("name").emit("^Track 0");
+        laggedParent.fixture.tracks[1].child("trackType").emit("Audio");
+        laggedParent.fixture.tracks[1].child("isGroup").data = false;
+        laggedParent.fixture.tracks[1].child("createParentTrack").child("exists").data = false;
+        laggedParent.fixture.addTrack(2, B, "Group");
+        laggedParent.fixture.tracks[2].child("name").emit("Track 1");
+        makeGroup(laggedParent, 2, B);
+        laggedParent.fixture.addTrack(3, C, "Audio");
+        laggedParent.fixture.tracks[3].child("createParentTrack").child("exists").data = false; // lagged!
+        laggedParent.fixture.addTrack(4, E, "Audio");
+        laggedParent.fixture.tracks[4].child("name").emit("^Track 1");
+        laggedParent.clips.put(D, laggedParent.newLane);
+        laggedParent.clips.put(E, laggedParent.newLane);
+        laggedParent.done = true;
+        laggedParent.fixture.next();
+        laggedParent.document.removeFirst().run();
+        laggedParent.fixture.next();
+        assertFalse(op.result.isDone(), "lagged parent proxy on shifted child retries inside grace");
+        parent(laggedParent, 3, B); // Flush 2 updates Child's parent proxy.
+        laggedParent.drainUntil(op);
+        assertOutcome("applied", op);
+        assertTrue(laggedParent.holds().isEmpty());
+
+        // 7. Multi-track inPlace=true: track A updates before track B; retries inside grace.
+        Sim partialInPlace = new Sim();
+        partialInPlace.finish = false;
+        op = partialInPlace.start("tracks.bounce", bounce(A, B), 5000);
+        partialInPlace.fixture.next();
+        partialInPlace.document.removeFirst().run();
+        partialInPlace.clips.put(A, lanes(clip(0, 16, "Bounce A", "audio")));
+        partialInPlace.done = true;
+        partialInPlace.fixture.next();
+        partialInPlace.document.removeFirst().run();
+        partialInPlace.fixture.next();
+        assertFalse(op.result.isDone(), "partial multi-track in-place bounce retries inside grace");
+        partialInPlace.clips.put(B, lanes(clip(0, 16, "Bounce B", "audio")));
+        partialInPlace.drainUntil(op);
+        assertOutcome("applied", op);
+        assertTrue(partialInPlace.holds().isEmpty());
+
+        // 8. Stuck incomplete TrackBank still finalizes readback_mismatch + quarantine after grace expires.
+        Sim stuckIncomplete = new Sim();
+        stuckIncomplete.finish = false;
+        op = stuckIncomplete.start("tracks.bounce", newTrack(A), 5000);
+        stuckIncomplete.fixture.next();
+        stuckIncomplete.document.removeFirst().run();
+        stuckIncomplete.fixture.bank.child("itemCount").emit(3); // slot 2 never populates
+        stuckIncomplete.done = true;
+        stuckIncomplete.drainUntil(op);
+        assertTrue(assertUnknown("readback_mismatch", op)
+                .get("message")
+                .getAsString()
+                .contains("track_window_incomplete"));
+        assertEquals(1, stuckIncomplete.holds().size());
+
+        // 9. Irreversible unexpected mutation (wrong clip length on new track) fails immediately without waiting out 2s
+        // grace.
+        Sim wrongClip = new Sim();
+        wrongClip.newTracks = List.of(C);
+        wrongClip.newLane = lanes(clip(0, 8, "Half", "audio"));
+        op = wrongClip.start("tracks.bounce", newTrack(A), 200);
+        wrongClip.drainUntil(op);
+        assertTrue(assertUnknown("readback_mismatch", op)
+                .get("message")
+                .getAsString()
+                .contains("new_track_lacks_one_audio_clip_at_range"));
+        assertEquals(1, wrongClip.holds().size());
+
+        // 10. Incomplete TrackBank before dispatch refuses inPlace=false cleanly with not_ready.
+        Sim unready = new Sim();
+        unready.fixture.tracks[1].child("exists").emit(false);
+        op = unready.start("tracks.bounce", newTrack(A), 5000);
+        unready.drainUntil(op);
+        assertRpcError("not_ready", op);
+        assertEquals(0, unready.dispatches);
     }
 
     @Test
@@ -1565,6 +2139,7 @@ public final class RenderModuleTest {
 
         int shift;
         List<JsonObject> newLane = lanes(clip(0, 16, "Bounce", "audio"));
+        java.util.function.Consumer<String> clipsHook;
 
         void completeBounce() {
             if (inPlace || afterBounce != null)
@@ -1575,26 +2150,39 @@ public final class RenderModuleTest {
                                     ? new ArrayList<>()
                                     : afterBounce.apply(clips.getOrDefault(id, new ArrayList<>())));
             if (!inPlace) {
-                List<String[]> list = new ArrayList<>();
+                List<Object[]> list = new ArrayList<>();
                 int count = (Integer) fixture.bank.child("itemCount").data;
-                for (int slot = 0; slot < count; slot++)
-                    list.add(new String[] {
-                        (String) fixture.tracks[slot].child("channelId").data,
-                        (String) fixture.tracks[slot].child("name").data
+                for (int slot = 0; slot < count; slot++) {
+                    FakeHost t = fixture.tracks[slot];
+                    FakeHost p = t.child("createParentTrack");
+                    list.add(new Object[] {
+                        t.child("channelId").data,
+                        t.child("name").data,
+                        t.child("trackType").data,
+                        t.child("isGroup").data,
+                        p.child("exists").data,
+                        p.child("channelId").data
                     });
+                }
                 for (int k = 0; k < Math.min(bounced.size(), newTracks.size()); k++) {
                     int at = 0;
                     while (!list.get(at)[0].equals(bounced.get(k))) at++;
                     list.add(
                             Math.min(at + 1 + shift, list.size()),
-                            new String[] {newTracks.get(k), "^" + list.get(at)[1]});
+                            new Object[] {newTracks.get(k), "^" + list.get(at)[1], "Audio", false, false, ""});
                     clips.put(newTracks.get(k), newLane);
                 }
-                if (extraTrack != null) list.add(new String[] {extraTrack, "Other"});
+                if (extraTrack != null) list.add(new Object[] {extraTrack, "Other", "Audio", false, false, ""});
                 for (int slot = 0; slot < list.size(); slot++) {
-                    fixture.tracks[slot].child("exists").emit(true);
-                    fixture.tracks[slot].child("channelId").emit(list.get(slot)[0]);
-                    fixture.tracks[slot].child("name").emit(list.get(slot)[1]);
+                    Object[] row = list.get(slot);
+                    FakeHost t = fixture.tracks[slot];
+                    t.child("exists").emit(true);
+                    t.child("channelId").emit(row[0]);
+                    t.child("name").emit(row[1]);
+                    t.child("trackType").emit(row[2]);
+                    t.child("isGroup").data = row[3];
+                    t.child("createParentTrack").child("exists").data = row[4];
+                    t.child("createParentTrack").child("channelId").data = row[5];
                 }
                 fixture.bank.child("itemCount").emit(list.size());
             }
@@ -1659,6 +2247,7 @@ public final class RenderModuleTest {
 
                         public RenderModule.Clips clips(Object track, String id, Runnable check) {
                             check.run();
+                            if (clipsHook != null) clipsHook.accept(id);
                             List<JsonObject> lane = new ArrayList<>(clips.getOrDefault(id, new ArrayList<>()));
                             JsonArray rows = new JsonArray();
                             for (JsonObject c : lane) rows.add(c.deepCopy());

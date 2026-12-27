@@ -129,3 +129,35 @@ def test_a_full_song_render_and_a_calibrated_analysis_fit_the_default_and_the_ce
     assert validate_call("project.analyzeTree", {"calibrate": True, "timeoutMs": 600000})[1] == 600000
     with pytest.raises(ValidationError):
         validate_call("project.analyzeTree", {"timeoutMs": 600001})
+
+
+def test_export_base_name_rejects_windows_illegal_chars_and_reserved_names():
+    base = {
+        "sources": ["master"],
+        "directory": "/home/me/Music",
+        "baseName": "Mix",
+        "start": 0,
+        "end": 16,
+        "fileType": "wav",
+    }
+    for illegal in ("a<b", "a>b", "a:b", 'a"b', "a|b", "a?b", "a*b", "a/b", "a\\b", "a\x00b", "a\x7fb"):
+        with pytest.raises(ValidationError, match="baseName"):
+            validate_call("export.audio", base | {"baseName": illegal})
+    for reserved in (
+        "CON",
+        "con",
+        "Prn",
+        "AUX",
+        "nul",
+        "COM1",
+        "com9",
+        "LPT1",
+        "lpt9",
+        "CON.mix",
+        "nul.2",
+        "COM3 .take",
+    ):
+        with pytest.raises(ValidationError, match="baseName"):
+            validate_call("export.audio", base | {"baseName": reserved})
+    for allowed in ("Console", "Aux Bus", "Nullify", "COM10", "LPT0", "NUL1", "track.con", "Mix.v2"):
+        assert validate_call("export.audio", base | {"baseName": allowed})[0]["baseName"] == allowed

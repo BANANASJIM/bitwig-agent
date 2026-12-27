@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 public final class RenderModule implements HostModule, JobsModule.Source {
     static final String EXPORT = "export.audio", BOUNCE = "tracks.bounce";
     static final Set<String> METHODS = Set.of(EXPORT, BOUNCE);
+    private static final Set<String> BOUNCE_TYPES = Set.of("Audio", "Instrument", "Hybrid", "Group");
     static final String MASTER = "master";
     static final double MAX_LENGTH = 65536, EPS = 1e-6;
     /** After the latch, how long the bounce's undoable content replacement may take to show in the lane. */
@@ -170,8 +171,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         final List<String> warnings = new ArrayList<>();
         final Set<String> fixes = new LinkedHashSet<>();
         final Map<String, String> typesBefore = new LinkedHashMap<>();
-        /** Bounce to new tracks: the track list (flat window) before dispatch; null for in place. */
-        List<String> layout;
+        /** Bounce to new tracks: the track layout (flat window) before dispatch; null for in place. */
+        Layout layout;
 
         /** Export: the play position when dispatched, the files' verified-and-moved result, the position restoration. */
         volatile Double positionBefore, positionAfter;
@@ -490,16 +491,46 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             next = new Job(EXPORT, ids, sources, proxies, start, end, tap, plan, options);
         } else {
             next = new Job(BOUNCE, ids, sources, proxies, start, end, tap, null, null);
-            for (int i = 0; i < ids.size(); i++)
-                next.typesBefore.put(
-                        ids.get(i), ((Track) proxies.get(i)).trackType().get());
+            for (int i = 0; i < ids.size(); i++) {
+                String type = ((Track) proxies.get(i)).trackType().get();
+                if (type == null || type.isEmpty())
+                    throw Errors.notApplied(
+                            Reason.NOT_READY, "Track " + ids.get(i) + " type has not been observed yet.");
+                if (!BOUNCE_TYPES.contains(type))
+                    throw Errors.notApplied(
+                            Reason.UNSUPPORTED_SCOPE,
+                            "tracks.bounce supports audio, instrument, hybrid and group tracks only; "
+                                    + sources.get(i)
+                                            .getAsJsonObject()
+                                            .get("name")
+                                            .getAsString()
+                                    + " is " + type + ". Use export.audio to render effect or master tracks.");
+                next.typesBefore.put(ids.get(i), type);
+            }
             if (p.has("inPlace") && !p.get("inPlace").getAsBoolean()) {
                 if (window.total() + ids.size() > HostLimits.TRACKS)
                     throw Errors.notApplied(
                             Reason.OUTSIDE_WINDOW,
                             "Bouncing to new tracks needs the new tracks inside the " + HostLimits.TRACKS
                                     + "-track window; nothing changed.");
-                next.layout = layout().ids;
+                Layout beforeLayout = layout();
+                if (!beforeLayout.complete)
+                    throw Errors.notApplied(
+                            Reason.NOT_READY,
+                            "Track window is not fully observed yet; retry once the track list settles.");
+                for (String id : ids) {
+                    int after = beforeLayout.after(id);
+                    if (beforeLayout.isGroup(id)
+                            && after >= 0
+                            && after < beforeLayout.ids.size()
+                            && beforeLayout.ambiguous.get(after))
+                        throw Errors.notApplied(
+                                Reason.NOT_READY,
+                                "Group hierarchy under " + id
+                                        + " is not observed; call tracks.list first, then retry. Nothing changed.",
+                                "tracks.list");
+                }
+                next.layout = beforeLayout;
             }
         }
         Access bridge = access.get(op);
@@ -625,9 +656,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
 
     private boolean arranged(Job job, Access bridge, Runnable check, Layout now, int i) {
         int at = now.ids.indexOf(job.ids.get(i));
-        for (int slot = at; slot < now.after(job.ids.get(i)); slot++)
-            if (overlaps(bridge.clips(now.proxies.get(slot), now.ids.get(slot), check).rows, job.start, job.end))
+        if (at < 0) return false;
+        for (int slot = at; slot < now.after(job.ids.get(i)); slot++) {
+            String slotId = now.ids.get(slot);
+            if (!slotId.isEmpty()
+                    && overlaps(bridge.clips(now.proxies.get(slot), slotId, check).rows, job.start, job.end))
                 return true;
+        }
         return false;
     }
 
@@ -701,7 +736,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     private boolean waiting(Job current, JsonObject evaluation) {
         return current.bounce()
                 && !evaluation.get("verified").getAsBoolean()
-                && !evaluation.get("changed").getAsBoolean()
+                && evaluation.get("retryable").getAsBoolean()
                 && scheduler.now() - current.doneAt < applyGraceNanos;
     }
 
@@ -710,71 +745,112 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         JsonObject out = current.exported;
         if (out != null) return out;
         out = new JsonObject();
-        boolean verified = true, changed = false;
-        JsonArray rows = new JsonArray();
         if (!current.bounce()) {
             // The first look after the latch moves the verified files onto their targets; later looks reuse it.
             RenderPlan.Settled settled =
                     current.plan.settle(current.export.bitDepth, current.export.sampleRate, current.export.overwrite);
+            JsonArray rows = new JsonArray();
             for (int i = 0; i < settled.rows.size(); i++) {
                 JsonObject row = settled.rows.get(i);
                 row.add("source", current.sources.get(current.plan.sources.get(i)));
                 rows.add(row);
             }
-            verified = settled.verified;
-            changed = !settled.moved.isEmpty();
+            boolean verified = settled.verified, changed = !settled.moved.isEmpty();
             current.exportReason = settled.reason;
             out.add("files", rows);
             if (changed && !verified) out.add("changedTargets", strings(settled.moved));
             if (settled.stagingLeft != null) out.addProperty("stagingLeft", settled.stagingLeft.toString());
-        } else {
+            out.addProperty("verified", verified);
+            out.addProperty("changed", changed);
+            current.exported = out;
+            return out;
+        }
+        evaluateBounce(current, bridge, listed, check, out);
+        return out;
+    }
+
+    private void evaluateBounce(Job current, Access bridge, Layout listed, Runnable check, JsonObject out) {
+        JsonArray rows = new JsonArray();
+        boolean newTracks = current.layout != null;
+        if (newTracks && !listed.complete) {
+            boolean retryable = listed.total <= current.layout.ids.size() + current.ids.size();
             for (int i = 0; i < current.ids.size(); i++) {
-                String id = current.ids.get(i);
                 JsonObject row = new JsonObject();
                 row.add("track", current.sources.get(i));
-                Clips before = current.before.get(id);
-                Diff diff;
-                try {
-                    Clips after = bridge.clips(listed == null ? current.proxies.get(i) : listed.proxy(id), id, check);
-                    row.addProperty("clipsBefore", before.rows.size());
-                    row.addProperty("clipsAfter", after.rows.size());
-                    diff = current.layout == null
-                            ? inPlace(current, before, after)
-                            : newTrack(current, listed, id, before, after, bridge, check);
-                } catch (RpcException error) {
-                    diff = new Diff(true, "readback_failed: " + error.getMessage());
-                }
-                changed |= diff.changed;
-                if (diff.clip != null) {
-                    JsonObject owner = diff.track != null
-                            ? diff.track
-                            : current.sources.get(i).getAsJsonObject();
-                    if (diff.track != null) row.add("newTrack", diff.track);
-                    row.add("clip", diff.clip);
-                    row.add(
-                            "clipRef",
-                            Refs.arrangerClip(
-                                    owner,
-                                    diff.clip.get("start").getAsDouble(),
-                                    str(diff.clip, "name") == null ? "" : str(diff.clip, "name")));
-                }
-                if (diff.problem != null) {
-                    row.addProperty("problem", diff.problem);
-                    verified = false;
-                }
+                row.addProperty("problem", "track_window_incomplete");
                 rows.add(row);
             }
-            if (current.layout != null && !listed.ids.equals(current.layout) && !onlyInserted(current, listed)) {
-                verified = false;
-                changed = true;
-                out.addProperty("problem", "other_tracks_changed");
-            }
+            out.addProperty("problem", retryable ? "track_window_incomplete" : "other_tracks_changed");
             out.add("tracks", rows);
+            out.addProperty("verified", false);
+            out.addProperty("changed", true);
+            out.addProperty("retryable", retryable);
+            return;
         }
+        boolean verified = true, changed = false, retryable = true;
+        boolean partialCount = newTracks && listed.ids.size() < current.layout.ids.size() + current.ids.size();
+        boolean layoutPending = newTracks && (partialCount || parentsLagged(current.layout, listed));
+        for (int i = 0; i < current.ids.size(); i++) {
+            String id = current.ids.get(i);
+            JsonObject row = new JsonObject();
+            row.add("track", current.sources.get(i));
+            Clips before = current.before.get(id);
+            Diff diff;
+            try {
+                Clips after = bridge.clips(newTracks ? listed.proxy(id) : current.proxies.get(i), id, check);
+                row.addProperty("clipsBefore", before.rows.size());
+                row.addProperty("clipsAfter", after.rows.size());
+                diff = newTracks
+                        ? newTrack(current, listed, id, before, after, bridge, check, layoutPending)
+                        : inPlace(current, before, after);
+            } catch (RpcException error) {
+                diff = new Diff(true, "readback_failed: " + error.getMessage(), transientReadback(error));
+            }
+            changed |= diff.changed;
+            retryable &= diff.retryable;
+            if (diff.clip != null) {
+                JsonObject owner =
+                        diff.track != null ? diff.track : current.sources.get(i).getAsJsonObject();
+                if (diff.track != null) row.add("newTrack", diff.track);
+                row.add("clip", diff.clip);
+                row.add(
+                        "clipRef",
+                        Refs.arrangerClip(
+                                owner,
+                                diff.clip.get("start").getAsDouble(),
+                                str(diff.clip, "name") == null ? "" : str(diff.clip, "name")));
+            }
+            if (diff.problem != null) {
+                row.addProperty("problem", diff.problem);
+                verified = false;
+            }
+            rows.add(row);
+        }
+        if (newTracks && !listed.ids.equals(current.layout.ids) && !onlyInserted(current, listed)) {
+            verified = false;
+            changed = true;
+            out.addProperty("problem", "other_tracks_changed");
+            if (!partialCount) retryable = false;
+        }
+        out.add("tracks", rows);
         out.addProperty("verified", verified);
         out.addProperty("changed", changed);
-        if (!current.bounce()) current.exported = out;
-        return out;
+        out.addProperty("retryable", retryable);
+    }
+
+    private static boolean transientReadback(RpcException error) {
+        return error.is(Reason.TARGET_NOT_FOUND) || error.is(Reason.TARGET_CHANGED);
+    }
+
+    /** True when a track that existed before the bounce has not yet flushed its parent at its new slot. */
+    private static boolean parentsLagged(Layout before, Layout after) {
+        for (int i = 0; i < before.ids.size(); i++) {
+            String expectedParent = before.parents.get(i);
+            if (expectedParent == null) continue;
+            int nowAt = after.ids.indexOf(before.ids.get(i));
+            if (nowAt >= 0 && !expectedParent.equals(after.parents.get(nowAt))) return true;
+        }
+        return false;
     }
 
     /**
@@ -827,11 +903,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     private static final class Diff {
         final boolean changed;
         final String problem;
+        final boolean retryable;
         JsonObject clip, track;
 
-        Diff(boolean changed, String problem) {
+        Diff(boolean changed, String problem, boolean retryable) {
             this.changed = changed;
             this.problem = problem;
+            this.retryable = retryable;
         }
     }
 
@@ -852,7 +930,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         String problem = null;
         if (added == null) problem = changed ? "no_new_audio_clip_at_requested_range" : "lane_unchanged";
         else if (inRange != 1) problem = "range_still_overlapped_by_another_clip";
-        Diff diff = new Diff(changed, problem);
+        Diff diff = new Diff(changed, problem, problem == null || !changed);
         diff.clip = added;
         return diff;
     }
@@ -862,16 +940,24 @@ public final class RenderModule implements HostModule, JobsModule.Source {
      * where Bitwig puts it: observed on 6.1.10) new and holding exactly one audio clip at [start, end].
      */
     private static Diff newTrack(
-            Job current, Layout now, String id, Clips before, Clips after, Access bridge, Runnable check) {
-        if (!same(before, after)) return new Diff(true, "source_lane_changed");
-        boolean changed = !now.ids.equals(current.layout);
+            Job current,
+            Layout now,
+            String id,
+            Clips before,
+            Clips after,
+            Access bridge,
+            Runnable check,
+            boolean layoutPending) {
+        if (!same(before, after)) return new Diff(true, "source_lane_changed", false);
+        boolean changed = !now.ids.equals(current.layout.ids);
         int at = now.after(id);
-        if (at < 0 || at >= now.ids.size() || current.layout.contains(now.ids.get(at)))
-            return new Diff(changed, changed ? "no_new_track_after_source" : "track_list_unchanged");
+        if (at < 0 || at >= now.ids.size() || current.layout.ids.contains(now.ids.get(at)))
+            return new Diff(
+                    changed, changed ? "no_new_track_after_source" : "track_list_unchanged", !changed || layoutPending);
         Clips lane = bridge.clips(now.proxies.get(at), now.ids.get(at), check);
         JsonObject clip = lane.rows.size() == 1 ? lane.rows.get(0).getAsJsonObject() : null;
-        Diff diff = new Diff(
-                true, clip != null && bounced(current, clip) ? null : "new_track_lacks_one_audio_clip_at_range");
+        boolean ok = clip != null && bounced(current, clip);
+        Diff diff = new Diff(true, ok ? null : "new_track_lacks_one_audio_clip_at_range", ok || lane.rows.isEmpty());
         diff.track = now.refs.get(at);
         if (diff.problem == null) diff.clip = clip;
         return diff;
@@ -880,8 +966,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     /** The track list is the one before with one new track per source and nothing else. */
     private static boolean onlyInserted(Job current, Layout now) {
         List<String> kept = new ArrayList<>(now.ids);
-        kept.retainAll(current.layout);
-        return kept.equals(current.layout) && now.ids.size() == current.layout.size() + current.ids.size();
+        kept.retainAll(current.layout.ids);
+        return kept.equals(current.layout.ids) && now.ids.size() == current.layout.ids.size() + current.ids.size();
     }
 
     private static boolean bounced(Job current, JsonObject clip) {
@@ -903,14 +989,29 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         return true;
     }
 
-    /** The flat track window in order: ids, bank proxies, refs and track types, read on the controller thread. */
+    /** The flat track window in order: ids, bank proxies, refs, track types and resolved parents, read on the controller thread. */
     private static final class Layout {
+        final int total;
         final List<String> ids = new ArrayList<>();
         final List<Object> proxies = new ArrayList<>();
         final List<JsonObject> refs = new ArrayList<>();
         final List<String> types = new ArrayList<>();
-        /** Each track's parent channel id, null when unobserved. */
+        final List<Boolean> groups = new ArrayList<>();
+        /** Each track's resolved enclosing group channel id, or null when top-level / unobserved. */
         final List<String> parents = new ArrayList<>();
+        /** True for a group whose parent neither public proxies nor native group parents resolved unambiguously. */
+        final List<Boolean> ambiguous = new ArrayList<>();
+        /** True when the window is zero-offset, within limits, and every listed slot exists with a unique id and type. */
+        boolean complete = true;
+
+        Layout(int total) {
+            this.total = total;
+        }
+
+        boolean isGroup(String id) {
+            int at = ids.indexOf(id);
+            return at >= 0 && groups.get(at) && !"Master".equals(types.get(at));
+        }
 
         /** The slot right after a track and the tracks inside it; -1 when the track is not listed. */
         int after(String id) {
@@ -918,6 +1019,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             if (at < 0) return -1;
             int next = at + 1;
             while (next < ids.size() && inside(next, id)) next++;
+            for (int k = ids.size() - 1; k >= next; k--) if (inside(k, id)) return k + 1;
             return next;
         }
 
@@ -931,6 +1033,12 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 at = up;
             }
             return false;
+        }
+
+        private boolean canEnclose(int slot, int up, String parent, boolean requireGroup) {
+            if (up < 0 || up >= slot || "Master".equals(types.get(up))) return false;
+            if (requireGroup && !groups.get(up)) return false;
+            return slot > 0 && (up == slot - 1 || inside(slot - 1, parent));
         }
 
         /** A source's proxy where it is now: the new tracks before it have moved it down the list. */
@@ -947,16 +1055,67 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     }
 
     private Layout layout() {
-        Layout out = new Layout();
-        for (int slot = 0; slot < Math.min(window.total(), HostLimits.TRACKS); slot++) {
-            out.ids.add(window.at(slot).channelId().get());
+        int total = window.total();
+        Layout out = new Layout(total);
+        if (!window.observed() || window.offset() != 0 || total < 0 || total > HostLimits.TRACKS) out.complete = false;
+        int count = Math.max(0, Math.min(total, HostLimits.TRACKS));
+        Set<String> seen = new HashSet<>();
+        List<String> rawParents = new ArrayList<>(count);
+        for (int slot = 0; slot < count; slot++) {
+            Track track = window.at(slot);
+            boolean exists = track.exists().get();
+            String id = blankToNull(track.channelId().get());
+            String type = blankToNull(track.trackType().get());
+            boolean group = "Group".equals(type) || track.isGroup().get();
+            if (!exists || id == null || !seen.add(id) || type == null) out.complete = false;
+            out.ids.add(id == null ? "" : id);
             out.proxies.add(window.bank().getItemAt(slot));
             out.refs.add(trackRefs.ref(slot));
-            out.types.add(window.at(slot).trackType().get());
+            out.types.add(type == null ? "" : type);
+            out.groups.add(group);
             Track parent = window.parent(slot);
-            out.parents.add(parent.exists().get() ? parent.channelId().get() : null);
+            rawParents.add(
+                    parent.exists().get() ? blankToNull(parent.channelId().get()) : null);
+            out.parents.add(null);
+            out.ambiguous.add(false);
         }
+        resolveParents(out, rawParents);
         return out;
+    }
+
+    private void resolveParents(Layout out, List<String> rawParents) {
+        for (int slot = 0; slot < out.ids.size(); slot++) {
+            String id = out.ids.get(slot);
+            if (id.isEmpty() || "Master".equals(out.types.get(slot))) continue;
+            String raw = rawParents.get(slot);
+            if (!out.groups.get(slot)) {
+                int up = raw == null ? -1 : out.ids.indexOf(raw);
+                if (up >= 0 && up < slot && !"Master".equals(out.types.get(up))) out.parents.set(slot, raw);
+                continue;
+            }
+            String nativeParent = window.groupParent(id);
+            if (TrackWindow.ROOT_PARENT.equals(nativeParent)) continue;
+            if (nativeParent != null) {
+                int up = out.ids.indexOf(nativeParent);
+                if (out.canEnclose(slot, up, nativeParent, true)) {
+                    out.parents.set(slot, nativeParent);
+                    continue;
+                }
+            }
+            if (raw != null && !raw.equals(id)) {
+                int up = out.ids.indexOf(raw);
+                if (out.canEnclose(slot, up, raw, false)) {
+                    out.parents.set(slot, raw);
+                    continue;
+                }
+            }
+            boolean topLevel = slot == 0 || (out.parents.get(slot - 1) == null && !out.groups.get(slot - 1));
+            if (!topLevel) out.ambiguous.set(slot, true);
+        }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isEmpty() ? null : value;
     }
 
     private static int indexOf(List<Object> natives, Object clip) {
