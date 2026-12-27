@@ -45,11 +45,14 @@ from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections
 from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol.audio import METER_MODES
 from bitwig_agent.protocol.base import Outcome
-from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
+from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, MIN_TIMEOUT_MS
 from bitwig_agent.song import view as song_view
 
 DEFAULT_MODES = ["loudness", "spectrum"]
+MIN_BEATS_PER_BAR = 1.0
+MAX_BEATS_PER_BAR = 32.0
 FILE_TYPE = "flac"
 BIT_DEPTH = 24
 TREE = "tree.json"
@@ -89,13 +92,14 @@ class Host:
     def __init__(self, client: Any, timeout_ms: int) -> None:
         self.client = client
         self.timeout_ms = timeout_ms
-        self.until = jobs.clock() + timeout_ms / 1000
+        self.until_ms = jobs.clock() * 1000 + timeout_ms
         self.reads = 0
         self.renders = 0
         self.render_seconds = 0.0
+        self.budget_error: BridgeError | None = None
 
     def remaining_ms(self) -> int:
-        return max(MIN_TIMEOUT_MS, int((self.until - jobs.clock()) * 1000))
+        return max(0, int(self.until_ms - jobs.clock() * 1000))
 
     def follow_with(self) -> str:
         return f"{self.command} run={self.run_id}" + (
@@ -131,31 +135,48 @@ class Host:
 
     async def settle(self, first: dict[str, Any]) -> dict[str, Any]:
         """A render's first answer followed to its end within what is left of the budget."""
-        try:
-            done = await jobs.follow(self.client, first, self.remaining_ms())
-        except BridgeError as exc:
-            raise HostChanged(self.lost(first, exc)) from exc
-        if jobs.is_running(done):
-            raise HostChanged(self.unfinished(done))
-        return done
+        latest = first
+        while jobs.is_running(latest):
+            remaining = self.remaining_ms()
+            if jobs.is_acknowledged(latest) or remaining < MIN_TIMEOUT_MS:
+                raise HostChanged(self.unfinished(latest))
+            try:
+                latest = await self.client.call("jobs.get", {"id": first["job"]["id"]}, min(remaining, LONG_TIMEOUT_MS))
+            except BridgeError as exc:
+                raise HostChanged(self.lost(first, exc)) from exc
+            if jobs.is_running(latest) and not jobs.is_acknowledged(latest):
+                delay = min(jobs.POLL_SECONDS, self.until_ms / 1000 - jobs.clock())
+                if delay <= 0:
+                    raise HostChanged(self.unfinished(latest))
+                await jobs.sleep(delay)
+        return latest
 
-    async def resumed(self, job_id: str) -> dict[str, Any]:
+    async def resumed(self, job: dict[str, Any]) -> dict[str, Any]:
         """The render of a stored run, found by its job and followed; it is never sent again."""
         began = time.monotonic()
         try:
-            return await self.settle({"job": {"id": job_id, "state": "running"}})
+            # An acknowledgement ended the previous wait. An explicit resume can poll again.
+            return await self.settle({"job": {k: v for k, v in job.items() if k != "acknowledged"}})
         finally:
             self.render_seconds += time.monotonic() - began
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
-        timeout_ms = TOOLS[method].bound(timeout_ms)
+        timeout_ms = min(TOOLS[method].bound(timeout_ms), self.remaining_ms())
+        if timeout_ms < MIN_TIMEOUT_MS:
+            err = bridge_error(
+                "deadline",
+                f"Too little time remains to start {method}.",
+                self.follow_with() if self.run_id else "Increase timeoutMs.",
+            )
+            self.budget_error = err
+            raise err
         if method != "export.audio":
             self.reads += 1
             return await self.client.call(method, params, timeout_ms)
         self.renders += 1
         began = time.monotonic()
         try:
-            first = await self.client.call(method, params, min(timeout_ms, self.remaining_ms()))
+            first = await self.client.call(method, params, timeout_ms)
             self.dispatched(first)
             return await self.settle(first)
         finally:
@@ -237,7 +258,7 @@ async def render(host: Host, job: Job, folder: Path, phase: str, held: Pending) 
                     runId=held.run_id,
                 )
             )
-        done = await host.resumed(held.data["job"]["id"])
+        done = await host.resumed(held.data["job"])
     else:
         folder.mkdir(exist_ok=True)
         held.begin(phase)
@@ -313,10 +334,15 @@ async def measure_stems(
     return {node_id: out[node_id] for node_id in stems}, len(stems) - len(tasks)
 
 
+def _requests(modes: list[str], measuring: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    without_meter = {k: v for k, v in measuring.items() if k != "beatsPerBar"}
+    return {mode: measuring if mode in METER_MODES else without_meter for mode in modes}
+
+
 async def measure(
     files: dict[str, Path], modes: list[str], measuring: dict[str, Any], project: Path
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    requests = dict.fromkeys(modes, measuring)
+    requests = _requests(modes, measuring)
     return await measure_stems({node_id: (path, requests) for node_id, path in files.items()}, project)
 
 
@@ -331,8 +357,8 @@ async def measure_all(
         envelopes, hits = await measure(files, modes, measuring, project)
         return envelopes, {}, hits
     requests = {
-        **dict.fromkeys(modes, measuring),
-        **{f"{mode}:sections": section_measuring for mode in modes},
+        **_requests(modes, measuring),
+        **{f"{mode}:sections": args for mode, args in _requests(modes, section_measuring).items()},
     }
     combined, hits = await measure_stems({node_id: (path, requests) for node_id, path in files.items()}, project)
     whole = {node_id: {mode: env[mode] for mode in modes} for node_id, env in combined.items()}
@@ -651,11 +677,16 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
     if earlier is not None:
         args = inherit(args, earlier)
     host = TreeHost(client, timeout_ms)
+    if held is not None:
+        host.run_id, host.directory, host.state = held.run_id, args.get("cacheDir"), held
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))
+    if host.budget_error is not None:
+        raise host.budget_error
     start, end = float(args.get("start", song.start)), float(args.get("end", song.end))
-    tail = float(args.get("tailBeats", song.meter.beat_of(2) - song.meter.beat_of(1)))
+    beats_per_bar = song.meter.beat_of(2) - song.meter.beat_of(1)
+    tail = float(args.get("tailBeats", beats_per_bar))
     preroll = float(args.get("prerollBeats", 0.0))
     render_start = max(0.0, start - preroll)
     include_returns = bool(args.get("includeReturns", False))
@@ -666,12 +697,15 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
 
     measuring = {
         **tempo_args(song),
+        **({"beatsPerBar": beats_per_bar} if MIN_BEATS_PER_BAR <= beats_per_bar <= MAX_BEATS_PER_BAR else {}),
         "offsetBeats": render_start,
         **({"startBeat": start} if render_start < start else {}),
         "endBeat": end,
     }
     name = None if held else (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
     view_hash = await song_view.view_hash_for(song, host, timeout_ms)
+    if host.budget_error is not None:
+        raise host.budget_error
     fingerprint = cache.fingerprint(
         song, start, end, tail, preroll, args.get("tap"), modes, measuring, include_returns, resolved_sections
     )
@@ -756,8 +790,7 @@ async def report(
         None
         if seen.sections is None
         else {
-            **tempo_args(song),
-            "offsetBeats": max(0.0, start - preroll),
+            **{k: v for k, v in measuring.items() if k not in ("startBeat", "endBeat")},
             "sections": [{"name": s["name"], "startBeat": s["start"], "endBeat": s["end"]} for s in seen.sections],
         }
     )

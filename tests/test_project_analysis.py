@@ -1479,3 +1479,107 @@ def test_mixer_silent_faders_excludes_master():
     case = song([FX], TWO)
     out = run("mixer", Case(replace(case.song, channels=channels), case.sections))
     assert out["silentFaders"] == [track_ref("f", "FX")]
+
+
+def test_hybrid_density_tracks_notes_and_audio_separately_even_after_crop():
+    host = Host()
+    keys = host.tracks[0]["ref"]
+    host.tracks[0]["type"] = "Hybrid"
+    host.clips = [arranger_clip(keys, "k", 0, 6), arranger_clip(keys, "take", 6, 3, "audio")]
+    project = asyncio.run(acquire.from_host(host, 5000))
+    (track,) = project.tracks
+    assert [region.kind for region in track.regions] == ["instrument", "audio"]
+    bars = density_module.bar_rows(project)
+    assert [(bar["activeTracks"], bar["onsets"]) for bar in bars] == [(1, 1), (0, 0), (1, 0)]
+    cropped = crop(project, 3, 9)
+    assert density_module.active(cropped, 3, 6) == []
+    assert density_module.active(cropped, 6, 9) == ["Keys"]
+
+
+def test_muted_arranger_clips_keep_editing_metadata_but_contribute_no_sound():
+    host = Host()
+    host.clips[0]["muted"] = True
+    host.clips[2]["muted"] = True
+    project = asyncio.run(acquire.from_host(host, 5000))
+    metrics = analyze.analyze(project, {"metrics": ["density", "peak"]})["metrics"]
+    assert metrics["peak"]["firstSoundBeat"] == 4
+    assert [s["layers"] for s in metrics["density"]["sections"]] == [[], ["Drums"]]
+    assert sum(b["onsets"] for b in metrics["density"]["bars"]) == 1
+
+    editing = asyncio.run(acquire.from_host(host, 5000, include_muted=True))
+    keys, _, vox, _ = editing.tracks
+    assert keys.regions[0].slots == ((0.0, 60),)
+    assert keys.regions[0].ref == host.clips[0]["ref"]
+    assert keys.notes == ()
+    assert not keys.sounding(0, 8)
+    assert not vox.sounding(8, 12)
+    assert not crop(editing, 9, 12).tracks[2].sounding(9, 12)
+    unmuted_tracks = replace(editing, tracks=tuple(t for t in editing.tracks if not t.mute))
+    assert analyze.analyze(unmuted_tracks, {"metrics": ["peak"]})["metrics"]["peak"]["firstSoundBeat"] == 4
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cut", ["flag", "listed", "lane", "pointsInRange", "total"])
+async def test_partial_automation_is_listed_with_a_gap_and_never_extrapolated(cut, monkeypatch):
+    host = Host()
+    read = host.automation_points_get
+
+    def partial(params):
+        result = read(params)
+        if params["target"]["id"] == "volume":
+            if cut == "flag":
+                result["truncated"] = True
+            elif cut == "listed":
+                result["points"].pop()
+            elif cut == "lane":
+                result["lane"]["count"] = 3
+            else:
+                result[cut] = 3
+        return result
+
+    monkeypatch.setattr(host, "automation_points_get", partial)
+    result = (await run_call({"metrics": ["automation"]}, host)).result["metrics"]["automation"]
+    assert result["lanes"][0]["reason"] == "truncated"
+    assert all(not section["lanes"] for section in result["sections"])
+
+
+def test_short_transport_lane_falls_back_to_arranger_meter(monkeypatch):
+    host = Host()
+    read = host.automation_points_get
+
+    def partial(params):
+        if params["target"]["id"] == "timeSignature":
+            return {"points": [point(0, "7/8")], "lane": {"count": 2}, "truncated": False}
+        return read(params)
+
+    monkeypatch.setattr(host, "automation_points_get", partial)
+    project = asyncio.run(acquire.from_host(host, 5000))
+    assert project.meter == ConstantMeter(3)
+    assert project.source["unknown"][0]["reason"] == "truncated"
+
+
+def test_automation_metric_rejects_a_short_point_list_in_the_song_model():
+    lane = Lane(track_ref("k"), None, "Volume", 2, None, 0, (Point(0, 0.5, False),))
+    project = replace(model([]), lanes=(lane,))
+    result = run("automation", Case(project, marker_sections(project)))
+    assert result["lanes"][0]["reason"] == "truncated"
+    assert result["sections"][0]["lanes"] == []
+
+
+@pytest.mark.anyio
+async def test_concurrent_automation_point_deletion_reports_changed_between(monkeypatch):
+    host = Host()
+    read = host.automation_points_get
+
+    def deleted_between(params):
+        result = read(params)
+        if params["target"]["id"] == "volume":
+            result["points"] = result["points"][:1]
+            result["pointsInRange"] = 1
+            result["lane"] = {**result["lane"], "count": 1, "pointsHash": "after-delete"}
+            result["truncated"] = False
+        return result
+
+    monkeypatch.setattr(host, "automation_points_get", deleted_between)
+    result = (await run_call({"metrics": ["automation"]}, host)).result["metrics"]["automation"]
+    assert result["lanes"][0]["reason"] == acquire.CHANGED_BETWEEN

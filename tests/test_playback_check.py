@@ -553,3 +553,66 @@ async def test_playback_check_cancels_sibling_tasks_when_compare_to_fails(monkey
     with pytest.raises(BridgeError):
         await playback_check.check(FakePlaybackClient(), {"compareTo": str(tmp_path / "missing.wav")}, 5000)
     assert cancelled is True
+
+
+@pytest.mark.parametrize("gap", ["changed", "missing", "unknown", "unidentified", "window"])
+async def test_silent_master_requires_complete_meter_coverage(monkeypatch, gap):
+    _patch_sidecars(monkeypatch)
+    client = FakePlaybackClient()
+    rows = [_meter_row(BASS_REF, 0), _meter_row(MASTER_REF, 0)]
+    if gap == "window":
+        client.responses["tracks.list"]["window"] = {"complete": False}
+    if gap != "missing":
+        rows.append(_meter_row(LEAD_REF, 0, unchanged=gap != "changed"))
+    if gap == "unknown":
+        rows[-1].pop("silent")
+    if gap == "unidentified":
+        rows[-1].pop("ref")
+    client.responses["meters.get"] = {"tracks": rows}
+    result = await playback_check.check(client, {}, 5000)
+    assert result["metersComplete"] is False
+    assert result["unavailableTracks"] == ([] if gap == "window" else [LEAD_REF])
+    assert result["silentTracks"] == ([BASS_REF, LEAD_REF] if gap == "window" else [BASS_REF])
+    assert [f["cause"] for f in result["diagnosis"]] == ["meters_unavailable"]
+
+
+async def test_changed_master_is_unavailable_even_with_active_track(monkeypatch):
+    _patch_sidecars(monkeypatch)
+    client = FakePlaybackClient()
+    client.responses["meters.get"]["tracks"][-1] = {"ref": MASTER_REF, "targetUnchanged": False}
+    result = await playback_check.check(client, {}, 5000)
+    assert result["unavailableTracks"] == [MASTER_REF]
+    assert result["master"] is None
+    assert [f["cause"] for f in result["diagnosis"]] == ["meters_unavailable"]
+
+
+@pytest.mark.parametrize(("start", "end"), [(True, False), (False, True), (None, False)])
+@pytest.mark.parametrize("silent", [False, True])
+async def test_transport_transition_suppresses_healthy_and_silence_diagnoses(monkeypatch, start, end, silent):
+    _patch_sidecars(monkeypatch)
+    client = FakePlaybackClient()
+    meters = client.responses["meters.get"]
+    meters.update(playingAtStart=start, playingAtEnd=end)
+    if silent:
+        meters["tracks"] = [_meter_row(ref, 0) for ref in (MASTER_REF, BASS_REF, LEAD_REF)]
+    result = await playback_check.check(client, {}, 5000)
+    assert result["playing"] is end
+    assert result["metersComplete"] is True
+    assert [f["cause"] for f in result["diagnosis"]] == ["not_playing"]
+    assert "changed" in result["diagnosis"][0]["message"]
+
+
+@pytest.mark.parametrize(("peak", "silent"), [(0.00999, True), (-0.00999, True), (0.01, False), (-0.01, False)])
+@pytest.mark.parametrize("stereo", [False, True])
+async def test_offline_silence_uses_unrounded_samples(monkeypatch, tmp_path, peak, silent, stereo):
+    _patch_sidecars(monkeypatch)
+    path = tmp_path / "boundary.wav"
+    channels = [[peak] * 4800]
+    if stereo:
+        channels.insert(0, [0.0] * 4800)
+    write_audio(path, channels, 48000, 64, is_float=True)
+    result = await playback_check.check(FakePlaybackClient(), {"compareTo": str(path)}, 5000)
+    comparison = result["offlineComparison"]
+    assert comparison["peak"] == 0.01
+    assert comparison["silent"] is silent
+    assert comparison["matchesLiveMaster"] is not silent

@@ -54,11 +54,17 @@ def section_rows(song: Song, lanes: list[Lane], start: float, end: float) -> lis
     return rows
 
 
+def _gap(lane: Lane) -> str | None:
+    if lane.reason is None and lane.points is not None and lane.count is not None and len(lane.points) < lane.count:
+        return "truncated"
+    return lane.reason
+
+
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     song, parts = unpack(whole)
     if song.lanes is None:
         return {"lanes": None, "reason": NO_AUTOMATION}
-    measured = [lane for lane in song.lanes if lane.points]
+    measured = [lane for lane in song.lanes if lane.points and not _gap(lane)]
     return {
         "lanes": [
             {
@@ -68,7 +74,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
                 "count": lane.count,
                 "pointsHash": lane.points_hash,
                 "automationClips": lane.automation_clips,
-                **({"reason": lane.reason} if lane.reason else {}),
+                **({"reason": reason} if (reason := _gap(lane)) else {}),
             }
             for lane in song.lanes
         ],
@@ -86,7 +92,8 @@ METRIC = Metric(
     "parameter ref. Values are normalized 0..1 as the lane stores them; a lane's value at a beat is held or linear "
     "between its points (segment curves are not applied); a section's end is the value arriving there, so a step "
     "exactly at the end belongs to the next section. A lane whose points.get pointsHash differs from the listed one "
-    "changed between the reads and is not measured. Per section and lane: start, end, min and max value, travel "
+    "changed between the reads and is not measured. Truncated lanes are also excluded. Per section and lane: "
+    "start, end, min and max value, travel "
     "(summed absolute change), its direction, travelPerBar, and rampIntoEnd, the change over the last bar before the "
     "section's end. Lanes without a ref are listed with their reason and not measured.",
     compute,

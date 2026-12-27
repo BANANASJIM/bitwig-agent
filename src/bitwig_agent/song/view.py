@@ -349,10 +349,11 @@ def bar_grid(
 def layer_of(track: Track, start: float, end: float, gaps: list[dict[str, Any]]) -> dict[str, Any] | None:
     """A track's layer in [start, end): its ref and the clip refs that sound; None when silent, unknown when a clip of
     it could not be read and nothing else of it sounds."""
-    if track.kind == "instrument":
-        refs = [n.origin.clip for n in track.notes if n.start < end and n.end > start and n.origin]
-    else:
-        refs = [r.ref for r in track.regions if r.start < end and r.end > start and r.ref]
+    refs = [n.origin.clip for n in track.notes if n.start < end and n.end > start and n.origin] + [
+        r.ref
+        for r in track.regions
+        if not r.muted and (r.kind or track.kind) != "instrument" and r.start < end and r.end > start and r.ref
+    ]
     clips = sorted({canonical_key(r): r for r in refs}.values(), key=lambda r: (float(r["start"]), str(r.get("name"))))
     layer: dict[str, Any] = {"track": track.name, "ref": track.ref, "clips": clips}
     if track.mute:

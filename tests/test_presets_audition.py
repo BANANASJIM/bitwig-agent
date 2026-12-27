@@ -812,6 +812,37 @@ def test_cold_retry_that_returns_running_job_resumes_and_merges_first_pass_stems
     assert host.tracks == EXISTING
 
 
+def test_resume_cannot_clean_up_an_active_audition(tmp_path, monkeypatch):
+    host = host_for(tmp_path, [POLYMER_A])
+    build = execute.steps.build_item
+    finish = execute.finish
+
+    async def assert_locked(manifest):
+        before = manifest.path.read_bytes()
+        calls = len(host.calls)
+        with pytest.raises(BridgeError) as busy:
+            await execute.resume(host, {"directory": str(tmp_path / "cache"), "run": manifest.folder.name}, 5000)
+        assert busy.value.reason == "busy"
+        assert len(host.calls) == calls
+        assert manifest.path.read_bytes() == before
+
+    async def after_setup(client, manifest, index, setup):
+        await build(client, manifest, index, setup)
+        assert manifest.rows[index]["track"] in host.tracks
+        await assert_locked(manifest)
+
+    async def during_cleanup(client, manifest, started):
+        await assert_locked(manifest)
+        await finish(client, manifest, started)
+
+    monkeypatch.setattr(execute.steps, "build_item", after_setup)
+    monkeypatch.setattr(execute, "finish", during_cleanup)
+    result = run(tmp_path, host, [POLYMER_A])
+    assert result["outcome"] == "applied"
+    assert host.methods().count("tracks.delete") == 1
+    assert resume(tmp_path, host, result["runId"])["stored"] is True
+
+
 def _write_stereo_flac(path: Path, left: np.ndarray, right: np.ndarray, rate: int = 48000) -> Path:
     sf.write(path, np.stack([left, right], axis=1), rate, subtype="PCM_24")
     return path

@@ -20,6 +20,8 @@ class _Snapshot:
     dialog_open: bool | None
     dialog: dict[str, Any] | None
     playing: bool | None
+    playback_changed: bool
+    meters_complete: bool
     automation_override_active: bool | None
     master_muted: bool
     master: dict[str, Any] | None
@@ -43,37 +45,51 @@ def _master_track(tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((row for row in tracks if row.get("type") == "Master"), None)
 
 
+@dataclass(frozen=True)
+class _Meters:
+    master: dict[str, Any] | None
+    active: list[dict[str, Any]]
+    silent: list[dict[str, Any]]
+    unavailable: list[dict[str, Any]]
+    complete: bool
+
+
 def _classify_meters(
     meters: dict[str, Any] | None,
     master_id: str | None,
+    tracks: list[dict[str, Any]],
     *,
-    tracks_list_failed: bool = False,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    tracks_list_failed: bool,
+    window_complete: bool,
+) -> _Meters:
     master: dict[str, Any] | None = None
     active: list[dict[str, Any]] = []
     silent: list[dict[str, Any]] = []
-    if not isinstance(meters, dict):
-        return master, active, silent
-    for row in meters.get("tracks") or []:
-        if not row.get("targetUnchanged", True):
-            continue
+    missing = {row["ref"]["id"]: row["ref"] for row in tracks if isinstance(row.get("ref"), dict)}
+    for row in (meters or {}).get("tracks") or []:
         ref = row.get("ref")
-        if not isinstance(ref, dict):
+        if not isinstance(ref, dict) or not isinstance(ref.get("id"), str):
+            window_complete = False
             continue
-        if master_id is not None and ref.get("id") == master_id:
+        if not row.get("targetUnchanged", True) or not isinstance(row.get("silent"), bool):
+            missing[ref["id"]] = ref
+            continue
+        missing.pop(ref["id"], None)
+        if master_id is not None and ref["id"] == master_id:
             master = {
                 "ref": ref,
                 "peakMax": row.get("peakMax"),
                 "rmsMax": row.get("rmsMax"),
-                "silent": bool(row.get("silent")),
+                "silent": row["silent"],
             }
         elif master_id is None and tracks_list_failed and ref.get("name") == "Master":
             continue
-        elif row.get("silent") is False:
-            active.append({"ref": ref, "peakMax": row.get("peakMax"), "rmsMax": row.get("rmsMax")})
-        elif row.get("silent") is True:
+        elif row["silent"]:
             silent.append(ref)
-    return master, active, silent
+        else:
+            active.append({"ref": ref, "peakMax": row.get("peakMax"), "rmsMax": row.get("rmsMax")})
+    complete = window_complete and master is not None and not missing
+    return _Meters(master, active, silent, list(missing.values()), complete)
 
 
 def _launcher_overridden(context: dict[str, Any]) -> list[dict[str, Any]]:
@@ -145,13 +161,18 @@ def _offline_levels_sync(compare_to: str) -> dict[str, Any]:
         rms = float(level["rms"])
         peak_db = level.get("peakDb")
         rms_db = level.get("rmsDb")
+    # Level envelopes round to four decimals, which can move a quiet peak onto the threshold.
+    silent = all(
+        channel.max(initial=0.0) < SILENT_PEAK and channel.min(initial=0.0) > -SILENT_PEAK
+        for channel in source.channels[:STEREO_CHANNELS]
+    )
     return {
         "path": compare_to,
         "peak": peak,
         "peakDb": peak_db,
         "rms": rms,
         "rmsDb": rms_db,
-        "silent": peak < SILENT_PEAK,
+        "silent": silent,
     }
 
 
@@ -198,7 +219,16 @@ def _host_findings(snap: _Snapshot) -> list[dict[str, str]]:
                 "Inspect status.dialog and resolve it with dialog.answer or in Bitwig.",
             )
         )
-    if snap.playing is False:
+    if snap.playback_changed:
+        findings.append(
+            _finding(
+                "not_playing",
+                "warning",
+                "Transport changed state during the check. The meter window may include stopped playback.",
+                "Re-run playback.check during steady playback.",
+            )
+        )
+    elif snap.playing is False:
         findings.append(
             _finding(
                 "not_playing",
@@ -270,7 +300,7 @@ def _mix_findings(snap: _Snapshot) -> list[dict[str, str]]:
             )
         )
         return findings
-    if snap.playing is not True or master_silent is not True:
+    if snap.playing is not True or snap.playback_changed or master_silent is not True:
         return findings
     if snap.soloed_tracks:
         findings.append(
@@ -308,7 +338,7 @@ def _mix_findings(snap: _Snapshot) -> list[dict[str, str]]:
                 "Call launcher.returnToArrangement or launcher.stop to return tracks to the Arranger.",
             )
         )
-    if not snap.active_tracks:
+    if not snap.active_tracks and snap.meters_complete:
         findings.append(
             _finding(
                 "all_tracks_silent",
@@ -383,6 +413,15 @@ def _external_findings(snap: _Snapshot) -> list[dict[str, str]]:
                     "Re-run playback.check or inspect tracks.list and meters.get once the project is stable.",
                 )
             )
+    elif not snap.meters_complete and (not snap.active_tracks or not snap.master["silent"]):
+        findings.append(
+            _finding(
+                "meters_unavailable",
+                "warning",
+                "Meter coverage was incomplete. Some tracks could not be checked.",
+                "Inspect unavailableTracks and re-run playback.check once the track list is stable.",
+            )
+        )
     return findings
 
 
@@ -439,8 +478,12 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         master_row["ref"]["id"] if isinstance(master_row, dict) and isinstance(master_row.get("ref"), dict) else None
     )
     master_muted = bool(master_row.get("mute") is True) if isinstance(master_row, dict) else False
-    master, active_tracks, silent_tracks = _classify_meters(
-        meters, master_id, tracks_list_failed="tracks.list" in read_errors
+    coverage = _classify_meters(
+        meters,
+        master_id,
+        tracks,
+        tracks_list_failed="tracks.list" in read_errors,
+        window_complete=listed.get("window", {}).get("complete", True),
     )
 
     muted_tracks = [row["ref"] for row in tracks if row.get("mute") is True and isinstance(row.get("ref"), dict)]
@@ -454,7 +497,11 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     launcher_overridden = _launcher_overridden(context)
 
     engine_active = status.get("engineActive") if "engineActive" in status else context.get("engineActive")
-    playing = transport.get("playing") if "playing" in transport else status.get("playing")
+    initial = transport.get("playing") if "playing" in transport else status.get("playing")
+    states = [initial, (meters or {}).get("playingAtStart"), (meters or {}).get("playingAtEnd")]
+    observed = [state for state in states if isinstance(state, bool)]
+    playing = observed[-1] if observed else None
+    playback_changed = len(set(observed)) > 1
     automation_override = (
         transport.get("automationOverrideActive")
         if "automationOverrideActive" in transport
@@ -463,17 +510,23 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     dialog_open = status.get("dialogOpen")
     holds = list(status.get("holds") or [])
 
-    offline_comparison = _attach_live_match(offline_levels, master) if offline_levels is not None else None
+    offline_comparison = (
+        _attach_live_match(offline_levels, None if playback_changed else coverage.master)
+        if offline_levels is not None
+        else None
+    )
 
     snap = _Snapshot(
         engine_active=engine_active,
         dialog_open=dialog_open,
         dialog=status.get("dialog") if isinstance(status.get("dialog"), dict) else None,
         playing=playing,
+        playback_changed=playback_changed,
+        meters_complete=coverage.complete,
         automation_override_active=automation_override,
         master_muted=master_muted,
-        master=master,
-        active_tracks=active_tracks,
+        master=coverage.master,
+        active_tracks=coverage.active,
         muted_tracks=muted_tracks,
         effective_muted_ids=_effective_muted_ids(tracks),
         soloed_tracks=soloed_tracks,
@@ -491,9 +544,11 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         "automationOverrideActive": automation_override,
         "dialogOpen": dialog_open,
         "holds": holds,
-        "master": master,
-        "activeTracks": active_tracks,
-        "silentTracks": silent_tracks,
+        "master": coverage.master,
+        "activeTracks": coverage.active,
+        "silentTracks": coverage.silent,
+        "unavailableTracks": coverage.unavailable,
+        "metersComplete": coverage.complete,
         "mutedTracks": muted_tracks,
         "soloedTracks": soloed_tracks,
         "armedTracks": armed_tracks,

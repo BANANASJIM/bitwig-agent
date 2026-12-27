@@ -1596,3 +1596,182 @@ def test_muted_children_inside_unmuted_group_do_not_propagate_into_sounds():
     mixed_plan = plan.plan(mixed, mixed_roles, {}, (0, 8))
     assert [n.id for n in mixed_plan.nodes] == ["mix", "group:Drums", "track:Snare"]
     assert mixed_plan.skipped == ({"node": "track:Kick", "reason": "muted"},)
+
+
+def test_hybrid_stems_and_preroll_use_only_audible_clips(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    clips = [
+        clip(KICK, 0, 4),
+        {**clip(KICK, 4, 4), "kind": "audio"},
+        {**clip(HAT, 4), "muted": True},
+        {**clip(BASS, 4), "kind": "audio", "muted": True},
+    ]
+    monkeypatch.setattr(host, "arranger_list", lambda params: {**ARRANGER, "clips": clips})
+    song = asyncio.run(acquire.from_host(host, 5000, include_muted=True, inputs=frozenset({"devices"})))
+    roles, categories = execute.classified(song, {})
+    planned = plan.plan(song, roles, categories, (4, 8))
+    assert [n.source for n in planned.nodes] == ["master", BUS, KICK]
+    assert plan.crossing_tracks(song, planned, 4) == ()
+    assert plan.crossing_tracks(song, planned, 5) == ("track:Kick",)
+    assert plan.crossing_tracks(song, planned, 2) == ()
+    assert [n.source for n in plan.plan(song, roles, categories, (1, 4)).nodes] == ["master"]
+
+
+@pytest.mark.parametrize("sectioned", [False, True])
+def test_tree_uses_project_meter_for_whole_span_and_sections(tmp_path, monkeypatch, sectioned):
+    host = TreeHost(tmp_path)
+    monkeypatch.setattr(host, "arranger_list", lambda params: {**ARRANGER, "timeSignature": "3/4"})
+    observed = {}
+    analyze = execute.offline.analyze_source_sync
+
+    def capture(source, args):
+        observed[args["mode"], "sections" in args] = args.get("beatsPerBar")
+        return analyze(source, args)
+
+    monkeypatch.setattr(execute.offline, "analyze_source_sync", capture)
+    modes = ["dynamics", "spectrum", "loudness", "level"]
+    options = {"sections": [{"name": "verse", "start": 0, "end": 6}]} if sectioned else {}
+    _, result = run(tmp_path, host, modes=modes, tailBeats=1, **options)
+    assert observed == {
+        (mode, section): None if mode == "level" else 3
+        for mode in modes
+        for section in ([False, True] if sectioned else [False])
+    }
+    mix = json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))["nodes"][0]
+    assert mix["metrics"]["dynamics"]["beatsPerBar"] == 3
+    if sectioned:
+        assert mix["sectionMetrics"]["dynamics"]["sections"][0]["beatsPerBar"] == 3
+
+
+def test_tree_caps_reads_and_refuses_dispatch_below_minimum(tmp_path, clock):
+    client = TreeHost(tmp_path)
+    host = execute.TreeHost(client, 1000)
+    clock[0] = 0.75
+    asyncio.run(host.call("status", {}, 5000))
+    assert client.waits == {"status": 250}
+    clock[0] = 0.9
+    asyncio.run(host.call("tracks.list", {}, 5000))
+    assert client.waits["tracks.list"] == execute.MIN_TIMEOUT_MS
+    for now, method in [(0.95, "status"), (1.0, "export.audio"), (2.0, "project.read")]:
+        clock[0] = now
+        assert 0 <= host.remaining_ms() < execute.MIN_TIMEOUT_MS
+        with pytest.raises(BridgeError) as refused:
+            asyncio.run(host.call(method, {}, 5000))
+        assert refused.value.reason == "deadline"
+    assert client.calls == ["status", "tracks.list"]
+    assert (host.reads, host.renders) == (2, 0)
+
+
+@pytest.mark.parametrize("before_first_poll", [True, False])
+def test_tree_returns_running_handle_without_polling_past_deadline(tmp_path, clock, monkeypatch, before_first_poll):
+    client = TreeHost(tmp_path)
+    client.follows = True
+    export = client.export_audio
+
+    def slow_export(params):
+        handle = export(params)
+        clock[0] = 4.95 if before_first_poll else 4.5
+        return handle
+
+    monkeypatch.setattr(client, "export_audio", slow_export)
+    client.running = 0 if before_first_poll else 1
+    with pytest.raises(HostChanged) as waiting:
+        run(tmp_path, client)
+    handle = waiting.value.result
+    assert handle["job"] == client.handle()["job"]
+    assert client.calls.count("jobs.get") == (0 if before_first_poll else 1)
+    stays_pending(tmp_path, handle)
+    assert follow(tmp_path, client, handle["runId"])["outcome"] == "applied"
+    assert len(client.exports) == 1
+
+
+def test_calibration_stops_between_renders_and_can_resume(tmp_path, clock, monkeypatch):
+    client = TreeHost(tmp_path)
+    export = client.export_audio
+
+    def warmup(params):
+        result = export(params)
+        clock[0] = 5.0
+        return result
+
+    monkeypatch.setattr(client, "export_audio", warmup)
+    with pytest.raises(BridgeError) as stopped:
+        run(tmp_path, client, calibrate=True, modes=["level"])
+    assert stopped.value.reason == "deadline"
+    assert len(client.exports) == 1
+    (pending,) = (tmp_path / "cache").glob("*/*/pending.json")
+    data = json.loads(pending.read_text(encoding="utf-8"))
+    assert data["phase"] is None
+    assert data["cost"]["renders"] == 1
+    assert data["runId"] in (stopped.value.next or "")
+    result = follow(tmp_path, client, data["runId"])
+    assert result["cost"]["jobs"] == len(client.exports) == 4
+
+
+def test_resuming_with_only_time_for_project_reads_preserves_the_full_job(tmp_path, monkeypatch):
+    client, handle = running(tmp_path, monkeypatch)
+    now = spent_clock(monkeypatch)
+    read = client.project_key_get
+    polls = client.calls.count("jobs.get")
+
+    def exhaust_budget(params):
+        now[0] = 4.99
+        return read(params)
+
+    monkeypatch.setattr(client, "project_key_get", exhaust_budget)
+    with pytest.raises(HostChanged) as stopped:
+        follow(tmp_path, client, handle["runId"])
+    assert stopped.value.result["job"] == handle["job"]
+    assert client.calls.count("jobs.get") == polls
+    assert len(client.exports) == 1
+    stays_pending(tmp_path, handle)
+
+
+def test_tree_omits_out_of_range_beats_per_bar_without_failing_post_render(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    monkeypatch.setattr(host, "arranger_list", lambda params: {**ARRANGER, "timeSignature": "3/16"})
+    observed = {}
+    analyze = execute.offline.analyze_source_sync
+
+    def capture(source, args):
+        observed[args["mode"]] = args.get("beatsPerBar")
+        return analyze(source, args)
+
+    monkeypatch.setattr(execute.offline, "analyze_source_sync", capture)
+    _, result = run(tmp_path, host, modes=["loudness", "spectrum"], tailBeats=1)
+    assert result["outcome"] == "applied"
+    assert observed == {"loudness": None, "spectrum": None}
+
+
+def test_tree_propagates_budget_deadline_from_swallowed_acquire_and_key_reads(tmp_path, monkeypatch):
+    client, handle = running(tmp_path, monkeypatch)
+    now = spent_clock(monkeypatch)
+    original_call = client.call
+
+    async def exhaust_after_read(method, params, timeout_ms=5000):
+        result = await original_call(method, params, timeout_ms)
+        if method == "project.read":
+            now[0] = 4.99
+        return result
+
+    monkeypatch.setattr(client, "call", exhaust_after_read)
+    with pytest.raises(BridgeError) as key_stopped:
+        follow(tmp_path, client, handle["runId"])
+    assert key_stopped.value.reason == "deadline"
+    assert handle["runId"] in (key_stopped.value.next or "")
+
+    now[0] = 0.0
+
+    async def partial_read_and_exhaust(method, params, timeout_ms=5000):
+        result = await original_call(method, params, timeout_ms)
+        if method == "project.read":
+            now[0] = 4.99
+            return {**result, "complete": False, "stoppedAt": "limit_reached", "devices": []}
+        return result
+
+    monkeypatch.setattr(client, "call", partial_read_and_exhaust)
+    with pytest.raises(BridgeError) as acquire_stopped:
+        follow(tmp_path, client, handle["runId"])
+    assert acquire_stopped.value.reason == "deadline"
+    assert handle["runId"] in (acquire_stopped.value.next or "")
+    stays_pending(tmp_path, handle)
