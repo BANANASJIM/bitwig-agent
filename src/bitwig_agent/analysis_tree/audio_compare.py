@@ -17,7 +17,7 @@ from typing import Any
 from bitwig_agent.analysis_tree import compare
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.reference import Reference, Stat
-from bitwig_agent.audio import offline
+from bitwig_agent.audio import checks, offline
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import invalid_params_message, validate_call
 from bitwig_agent.protocol.audio import METER_MODES, needs_grid
@@ -109,7 +109,7 @@ async def export_reference(client: Any, args: dict[str, Any], timeout_ms: int) -
         tmp_path = Path(raw_tmp)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(payload)
-        tmp_path.replace(target)
+        checks.place_file(tmp_path, target, bool(args.get("overwrite")))
         tmp_path = None
         written = refs.load(str(target))
     except OSError as exc:

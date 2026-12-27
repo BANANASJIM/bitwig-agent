@@ -138,13 +138,6 @@ def crossing_tracks(song: Song, planned: Plan, start: float) -> tuple[str, ...]:
         if node.kind != "track" or node.ref is None:
             continue
         track = by_id.get(node.ref["id"])
-        if track is None:
-            continue
-        crosses = (
-            any(n.start < start < n.end for n in track.notes)
-            if track.kind == "instrument"
-            else any(r.start < start < r.end for r in track.regions)
-        )
-        if crosses:
+        if track is not None and track.sounding(start, start):
             found.append(node.id)
     return tuple(found)

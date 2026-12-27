@@ -1,7 +1,9 @@
 """analysis_tree: reference ranges (schema, importer, emitter), comparison against ranges and a previous run, and
 audio.compare. The acceptance test rebuilds kawaii-bass-v5's cmp_final table from data."""
 
+import errno
 import json
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,8 +15,9 @@ from audio_support import BPM, RATE, tone, write
 from audio_support import run as run_analysis
 from pydantic import ValidationError
 
-from bitwig_agent.analysis_tree import compare, reference
+from bitwig_agent.analysis_tree import audio_compare, compare, reference
 from bitwig_agent.core.invoke import Error, Result, invoke
+from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.annotations import resolve
 from bitwig_agent.protocol.base import leaf_rule_holds
@@ -864,3 +867,33 @@ async def test_export_reference_validates_target_translates_errors_and_writes_at
     assert failed.error["reason"] == "job_failed"
     assert existing.read_text(encoding="utf-8") == "original"
     assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("options", [{}, {"overwrite": False}, {"overwrite": True}])
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_reference_target_created_during_measurement(renders, tmp_path, monkeypatch, options, fallback):
+    target = tmp_path / "race.json"
+    dump = reference.dump
+
+    def create_competing_file(built):
+        target.write_bytes(b"concurrent writer")
+        return dump(built)
+
+    def unsupported_link(*args):
+        raise OSError(errno.EPERM, "links are unavailable")
+
+    if fallback:
+        monkeypatch.setattr(os, "link", unsupported_link)
+    monkeypatch.setattr(reference, "dump", create_competing_file)
+    args = {"paths": [renders["loud"]], "outPath": str(target), **options}
+    if options.get("overwrite"):
+        result = await audio_compare.export_reference(None, args, 5000)
+        assert result["outcome"] == "applied"
+        assert reference.load(str(target)).levels["mix"]
+    else:
+        with pytest.raises(BridgeError) as refused:
+            await audio_compare.export_reference(None, args, 5000)
+        assert refused.value.reason == "target_exists"
+        assert target.read_bytes() == b"concurrent writer"
+    assert not list(tmp_path.glob(".bwa-ref-*"))

@@ -59,6 +59,8 @@ class Region:
     content: str | None = field(default=None, compare=False)
     """A hash of every note the clip holds as notes.get read them; None where the clip was not read. Clips with equal
     content may be aliases (Bitwig lists no pattern identity): unequal content is never an alias."""
+    kind: str | None = field(default=None, compare=False)  # fall back to the track kind for untyped regions
+    muted: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -77,10 +79,11 @@ class Track:
         return bool(self.notes) and not self.drums
 
     def sounding(self, start: float, end: float) -> bool:
-        """Whether anything of the track plays in [start, end): a note for an instrument track, a region otherwise."""
-        if self.kind == "instrument":
-            return any(n.start < end and n.end > start for n in self.notes)
-        return any(r.start < end and r.end > start for r in self.regions)
+        """A note or non-instrument region overlaps [start, end), or crosses the boundary if start == end."""
+        return any(n.start < end and n.end > start for n in self.notes) or any(
+            not r.muted and (r.kind or self.kind) != "instrument" and r.start < end and r.end > start
+            for r in self.regions
+        )
 
 
 @dataclass(frozen=True)
@@ -243,7 +246,9 @@ def crop(song: Song, start: float, end: float) -> Song:
             t,
             notes=tuple(replace(n, duration=min(n.end, end) - n.start) for n in t.notes if start <= n.start < end),
             regions=tuple(
-                Region(max(r.start, start), min(r.end, end)) for r in t.regions if r.start < end and r.end > start
+                Region(max(r.start, start), min(r.end, end), kind=r.kind, muted=r.muted)
+                for r in t.regions
+                if r.start < end and r.end > start
             ),
         )
         for t in song.tracks

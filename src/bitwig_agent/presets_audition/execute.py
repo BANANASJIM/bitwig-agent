@@ -26,6 +26,7 @@ from bitwig_agent.presets_audition.manifest import DISPATCHING, DONE, EXPORTING,
 from bitwig_agent.protocol import invalid_params_message, validate_call
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
 from bitwig_agent.protocol.devices import TRACK_REF
+from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 from bitwig_agent.protocol.presets import AUDITION_PAGE
 from bitwig_agent.song import view as song_view
 
@@ -45,6 +46,10 @@ class AuditionHost(Host):
     command = "presets.audition"
     directory_key = "directory"
     manifest: Manifest | None = None
+
+    def remaining_ms(self) -> int:
+        # Auditions must still be able to clean up temporary tracks after the render.
+        return max(MIN_TIMEOUT_MS, super().remaining_ms())
 
     def dispatched(self, handle: dict[str, Any]) -> None:
         if self.manifest is not None and jobs.is_running(handle):
@@ -446,52 +451,53 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     project = cache.project_dir(cache.root(args.get("directory"), AUDITION), transport.get("projectName") or "project")
     project.mkdir(parents=True, exist_ok=True)
     run_id, folder = cache.new_run(project, cache.fingerprint(items, args.get("phrase"), args.get("scan"), before))
-    host.run_id = run_id
-    blinded = bool(args.get("blind"))
-    numbers = blind.labels(run_id, len(items)) if blinded else []
-    manifest = Manifest.create(
-        folder,
-        {
-            "runId": run_id,
-            "stage": WRITING,
-            "directory": args.get("directory"),
-            "baseline": before,
-            "tempo": tempo_args(song),
-            "keep": bool(args.get("keep")),
-            "match": args.get("match", True),
-            "blind": blinded,
-            "tailBeats": line.tail,
-            "warnings": phrase_warnings,
-            "items": [
-                {"index": i, "requested": item, **({"label": numbers[i]} if blinded else {}), **NOT_REACHED}
-                for i, item in enumerate(items)
-            ],
-        },
-    )
-    if blinded:
-        blind.write_key(manifest)
-    setup = steps.Setup(
-        line,
-        args.get("position", "end"),
-        args.get("automation", steps.STATIC),
-        {r["ref"]["id"].lower(): r for r in song.track_rows},
-    )
-    stop: dict[str, Any] | None = None
-    for i in range(len(items)):
-        try:
-            await steps.build_item(host, manifest, i, setup)
-        except steps.Unfinished as unfinished_write:
-            stop = unfinished_write.result
-            break
-    manifest.data["fileEnd"] = max((r["plan"]["end"] for r in ready(manifest)), default=0.0) + line.tail
-    if stop is not None:
-        settle_ready(manifest, not_applied("not_rendered", "A write did not finish; nothing was rendered."))
-        return await failed_render(host, manifest, stop, started)
-    if not ready(manifest):
-        return await failed_render(
-            host, manifest, not_applied("nothing_to_render", "No item has an instrument with its notes."), started
+    with cache.exclusive(folder, f"presets.audition run={run_id}"):
+        host.run_id = run_id
+        blinded = bool(args.get("blind"))
+        numbers = blind.labels(run_id, len(items)) if blinded else []
+        manifest = Manifest.create(
+            folder,
+            {
+                "runId": run_id,
+                "stage": WRITING,
+                "directory": args.get("directory"),
+                "baseline": before,
+                "tempo": tempo_args(song),
+                "keep": bool(args.get("keep")),
+                "match": args.get("match", True),
+                "blind": blinded,
+                "tailBeats": line.tail,
+                "warnings": phrase_warnings,
+                "items": [
+                    {"index": i, "requested": item, **({"label": numbers[i]} if blinded else {}), **NOT_REACHED}
+                    for i, item in enumerate(items)
+                ],
+            },
         )
-    return await render_and_finish(host, manifest, args, started)
+        if blinded:
+            blind.write_key(manifest)
+        setup = steps.Setup(
+            line,
+            args.get("position", "end"),
+            args.get("automation", steps.STATIC),
+            {r["ref"]["id"].lower(): r for r in song.track_rows},
+        )
+        stop: dict[str, Any] | None = None
+        for i in range(len(items)):
+            try:
+                await steps.build_item(host, manifest, i, setup)
+            except steps.Unfinished as unfinished_write:
+                stop = unfinished_write.result
+                break
+        manifest.data["fileEnd"] = max((r["plan"]["end"] for r in ready(manifest)), default=0.0) + line.tail
+        if stop is not None:
+            settle_ready(manifest, not_applied("not_rendered", "A write did not finish; nothing was rendered."))
+            return await failed_render(host, manifest, stop, started)
+        if not ready(manifest):
+            return await failed_render(
+                host, manifest, not_applied("nothing_to_render", "No item has an instrument with its notes."), started
+            )
+        return await render_and_finish(host, manifest, args, started)
 
 
 async def follow_render(host: Host, manifest: Manifest, args: dict[str, Any], started: float) -> dict[str, Any]:

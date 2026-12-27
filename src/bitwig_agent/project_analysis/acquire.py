@@ -79,6 +79,13 @@ BPM_DECIMALS = (
 DISPLAY_ROUNDING = 0.5 + 1e-9  # the tempo display may round to whole bpm: a value it disagrees with by more is not read
 
 
+def _truncated(read: dict[str, Any], listed_count: int | None = None) -> bool:
+    """We request the entire lane. A short response is incomplete even without the truncation flag."""
+    returned = len(read.get("points", []))
+    counts = (listed_count, read.get("pointsInRange"), read.get("lane", {}).get("count"), read.get("total"))
+    return bool(read.get("truncated")) or any(count is not None and returned < count for count in counts)
+
+
 async def _lane(client: HostClient, lane: str, timeout_ms: int, unknown: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The points of a transport lane; empty (and listed under unknown with the read's reason) when unreadable or cut."""
     try:
@@ -88,7 +95,7 @@ async def _lane(client: HostClient, lane: str, timeout_ms: int, unknown: list[di
         entry = {"element": lane + "Lane", "method": "automation.points.get", "reason": error["reason"]}
         unknown.append(entry | ({"next": error["next"]} if "next" in error else {}))
         return []
-    if read.get("truncated"):
+    if _truncated(read):
         unknown.append({"element": lane + "Lane", "method": "automation.points.get", "reason": "truncated"})
         return []
     return list(read.get("points", []))
@@ -207,6 +214,8 @@ def segments(clip: dict[str, Any]) -> list[tuple[float, float, float]]:
 def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     """The notes of an arranger clip on the timeline: content from playStart, wrapping at the loop end when the loop is
     on; a note keeps its onset only where the clip plays it and is cut where the clip or the loop pass ends."""
+    if clip.get("muted"):
+        return []
     start = float(clip["start"])
     out = []
     for loop_pass, (offset, content_start, content_end) in enumerate(segments(clip)):
@@ -336,10 +345,15 @@ async def lanes(
             if lane.get("target") is not None:
                 lost: list[dict[str, Any]] = []
                 read = await optional(client, "automation.points.get", {"target": lane["target"]}, timeout_ms, lost)
-                if read is not None and read["lane"]["pointsHash"] != lane["pointsHash"]:
-                    read, lost = None, [{"message": CHANGED_BETWEEN}]
-                points = None if read is None else tuple(point(p) for p in read.get("points", []))
-                reason = lost[0]["message"] if lost else None
+                if read is None:
+                    reason = lost[0]["message"]
+                elif _truncated(read, lane.get("count")):
+                    reason = "truncated"
+                elif read["lane"]["pointsHash"] != lane["pointsHash"]:
+                    reason = CHANGED_BETWEEN
+                else:
+                    points = tuple(point(p) for p in read.get("points", []))
+                    reason = None
             out.append(
                 Lane(
                     row["ref"],
@@ -428,6 +442,8 @@ async def _track(
             tuple(segments(c)) if c.get("kind") == "instrument" else (),
             slots.get(canonical_key(c["ref"]), ()),
             contents.get(canonical_key(c["ref"])),
+            kind=c.get("kind"),
+            muted=bool(c.get("muted")),
         )
         for c in clips
     )
@@ -628,6 +644,9 @@ async def acquire(
     rows = {row["ref"]["id"]: row for row in tracks_listed["tracks"]}
     by_track: dict[str, list[dict[str, Any]]] = {}
     for clip in sorted(arranger["clips"], key=lambda c: (float(c["start"]), str(c.get("name")))):
+        # Editing views need muted clips' refs and occupied slots, but their notes never sound.
+        if clip.get("muted") and not include_muted:
+            continue
         by_track.setdefault(clip["ref"]["track"]["id"], []).append(clip)
     order = [i for i in rows if i in by_track] + [i for i in by_track if i not in rows]  # track-window order
     tally = _Tally(keep_unreadable)
