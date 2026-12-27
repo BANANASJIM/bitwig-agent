@@ -733,3 +733,64 @@ def test_a_second_resume_of_the_same_run_is_busy_and_deletes_nothing(tmp_path):
         resume(tmp_path, host, run_id)
     assert busy.value.error["reason"] == "busy"
     assert len(host.calls) == calls
+
+
+def _cold_setup(tmp_path, monkeypatch, wait=0.0):
+    monkeypatch.setattr(execute, "COLD_SAMPLE_WAIT_SECONDS", wait)
+    pair = [
+        Preset("Warm Vibes", device="Sampler", db=-18.0),
+        Preset("Grand Piano", device="Sampler", db=-24.0, cold_silent_passes=1),
+    ]
+    return pair, host_for(tmp_path, pair)
+
+
+def test_cold_multisample_preset_all_zero_on_first_render_recovers_on_retry(tmp_path, monkeypatch):
+    pair, host = _cold_setup(tmp_path, monkeypatch, wait=0.01)
+    result = run(tmp_path, host, pair)
+    assert (result["outcome"], result["verification"]) == ("applied", "file_readback")
+    assert len(host.exports) == 2
+    assert [s["name"] for s in host.exports[0]["sources"]] == ["Audition 1", "Audition 2"]
+    assert [s["name"] for s in host.exports[1]["sources"]] == ["Audition 2"]
+    row_warm, row_cold = result["items"]
+    assert (Path(row_warm["file"]).name, Path(row_cold["file"]).name) == ("stem-01.flac", "stem-02.flac")
+    assert (row_warm["silent"], row_cold["silent"]) == (False, False)
+    assert "warnings" not in row_warm
+    assert execute.COLD_SAMPLE_RECOVERED in row_cold["warnings"]
+    assert "matchedFile" in row_warm
+    assert "matchedFile" in row_cold
+    assert host.tracks == EXISTING
+    assert result["cost"]["renders"] == 2
+
+
+def test_cold_retry_failure_preserves_first_pass_stems_and_cleans_up(tmp_path, monkeypatch):
+    pair, host = _cold_setup(tmp_path, monkeypatch)
+    original_export = host.export_audio
+    host.export_audio = lambda p: (
+        (_ for _ in ()).throw(bridge_error("busy", "Render busy")) if len(host.exports) == 1 else original_export(p)
+    )
+    result = run(tmp_path, host, pair)
+    assert (result["outcome"], result["verification"]) == ("applied", "file_readback")
+    assert (result["items"][0]["silent"], result["items"][1]["silent"]) == (False, True)
+    assert any("Cold-sample retry failed" in w for w in result["warnings"])
+    assert host.tracks == EXISTING
+    assert execute._is_all_zero(tmp_path / "missing.flac") is False
+
+
+def test_cold_retry_that_returns_running_job_resumes_and_merges_first_pass_stems(tmp_path, monkeypatch, clock):
+    pair, host = _cold_setup(tmp_path, monkeypatch)
+    original_export = host.export_audio
+
+    def slow_on_retry(params):
+        if len(host.exports) == 1:
+            host.follows = True
+        return original_export(params)
+
+    host.export_audio = slow_on_retry
+    host.kill_before = ("jobs.get", 1)
+    run_id = killed(tmp_path, host, pair)
+    host.kill_before = None
+    finished = resume(tmp_path, host, run_id)
+    assert (finished["outcome"], finished["verification"]) == ("applied", "file_readback")
+    assert [r["silent"] for r in finished["items"]] == [False, False]
+    assert execute.COLD_SAMPLE_RECOVERED in finished["items"][1]["warnings"]
+    assert host.tracks == EXISTING

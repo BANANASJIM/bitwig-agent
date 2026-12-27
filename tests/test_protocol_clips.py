@@ -771,6 +771,17 @@ def test_clip_fades():
     ):
         with pytest.raises(ValidationError):
             validate_call("clips.fades.set", bad)
+    # Alias fields ("in" -> in_) must descend into Fade and display wire names (#551).
+    with pytest.raises(ValidationError) as nested_exc:
+        validate_call("clips.fades.set", {"target": ARRANGER_CLIP_REF, "in": {"beats": 0.25}})
+    msg = invalid_params_message("clips.fades.set", nested_exc.value)
+    assert "Accepted at in: length, shape, level" in msg
+    assert "in_" not in msg
+    with pytest.raises(ValidationError) as top_exc:
+        validate_call("clips.fades.set", {"target": ARRANGER_CLIP_REF, "fadeIn": 0.25})
+    top_msg = invalid_params_message("clips.fades.set", top_exc.value)
+    assert "Accepted: target, in, out" in top_msg
+    assert "in_" not in top_msg
 
 
 def test_consolidate_takes_arranger_clips_of_one_track():

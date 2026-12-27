@@ -366,4 +366,21 @@ final class ClipSlicerTest {
         assertRpcError(
                 "unresolved", f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
     }
+
+    @Test
+    void aSlowDrumMachineSliceIsObservedBeyondTheDefaultObserveWindowBeforeDeadline() {
+        LauncherFake arrangerFake = LauncherFake.withNativeNotes();
+        arrangerFake.slices.appearAfterMs = 1200;
+        JsonObject arrOut = arrangerFake.call("clips.slice", slice(arrangerFake, arranger(arrangerFake)));
+        assertEquals("applied", arrOut.get("outcome").getAsString());
+        assertEquals("track-1", arrOut.getAsJsonObject("track").get("id").getAsString());
+        assertTrue(arrangerFake.services.holds.list().isEmpty());
+
+        LauncherFake launcherFake = loop();
+        launcherFake.slices.appearAfterMs = 1200;
+        JsonObject launchOut = launcherFake.call("clips.slice", slice(launcherFake, launcherFake.clip(2)));
+        assertEquals("applied", launchOut.get("outcome").getAsString());
+        assertEquals("track-1", launchOut.getAsJsonObject("track").get("id").getAsString());
+        assertTrue(launcherFake.services.holds.list().isEmpty());
+    }
 }

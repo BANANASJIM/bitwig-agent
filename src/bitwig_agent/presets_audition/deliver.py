@@ -13,7 +13,7 @@ STEMS = "stems"
 
 
 def name_of(row: Mapping[str, Any], rendered: Path, blind: bool) -> str:
-    return f"{row['label']:02d}{rendered.suffix}" if blind else rendered.name
+    return f"{row['label']:02d}{rendered.suffix}" if blind else f"stem-{row['index'] + 1:02d}{rendered.suffix}"
 
 
 def write(rows: Sequence[dict[str, Any]], rendered: Mapping[str, Path], folder: Path, blind: bool) -> None:

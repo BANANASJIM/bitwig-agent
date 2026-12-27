@@ -65,6 +65,7 @@ class Preset:
     release: float = 0.0
     click: bool = False
     noise_db: float | None = None
+    cold_silent_passes: int = 0
 
 
 def preset_path(stem):
@@ -106,6 +107,7 @@ class AuditionHost(ProjectReads, RunningRender):
         self.unknown_insert_device: set[str] = set()
         self.export_warnings: list[str] = []
         self.refuse_automation = False
+        self.stem_renders: dict[str, int] = {}
 
     def add_original(self, original: Original):
         self.next_id += 1
@@ -350,7 +352,11 @@ class AuditionHost(ProjectReads, RunningRender):
 
     def stem(self, track_id, seconds):
         _, preset = self.devices[track_id]
+        render_num = self.stem_renders.get(track_id, 0)
+        self.stem_renders[track_id] = render_num + 1
         out = np.zeros(int(seconds * RATE))
+        if render_num < preset.cold_silent_passes:
+            return out
         amplitude = 10 ** (preset.db / 20)
         for note in self.notes.get(track_id, []):
             if preset.sounds is not None and note["pitch"] not in preset.sounds:

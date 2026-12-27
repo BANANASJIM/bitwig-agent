@@ -31,8 +31,11 @@ from bitwig_agent.song import view as song_view
 
 AUDITION = "audition"
 RENDER = "render"
+RETRY_RENDER = "render-retry"
 TAP = "post_fader"
 SEVERITY = list(Outcome)
+COLD_SAMPLE_WAIT_SECONDS = 2.0
+COLD_SAMPLE_RECOVERED = "Rendered silent on the first pass while Bitwig was still loading samples; recovered on retry."
 
 
 class AuditionHost(Host):
@@ -308,41 +311,115 @@ def listing(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
     return blind.conceal(body, manifest) if manifest.data["blind"] else body
 
 
+def _is_all_zero(path: Path) -> bool:
+    try:
+        return bool(offline.load_audio_module("source").is_all_zero(path))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _cold_silent_rows(manifest: Manifest) -> list[dict[str, Any]]:
+    """File-preset rows whose first render pass produced strictly all-zero audio (typical of cold async sample loads)."""
+    files = manifest.data.get("files", {})
+    out = []
+    for row in exported(manifest):
+        insert = (row.get("requested") or {}).get("insert")
+        tid = row["track"]["id"]
+        if (
+            isinstance(insert, dict)
+            and insert.get("kind") == "file"
+            and tid in files
+            and _is_all_zero(Path(files[tid]))
+        ):
+            out.append(row)
+    return out
+
+
+async def _complete_rendered(host: Host, manifest: Manifest, args: dict[str, Any], started: float) -> dict[str, Any]:
+    manifest.stage(RENDERED)
+    await finish(host, manifest, started)
+    if manifest.data["directory"] is None:
+        cache.prune(manifest.folder.parent, manifest.folder, finished)
+    return present(manifest, args, stored=False)
+
+
+async def _finish_after_retry_failure(
+    host: Host, manifest: Manifest, args: dict[str, Any], started: float, detail: str
+) -> dict[str, Any]:
+    """Preserve usable first-pass stems and finish cleanup when the optional cold-sample retry fails."""
+    manifest.data["warnings"] = [
+        *manifest.data["warnings"],
+        f"Cold-sample retry failed ({detail}); kept first-pass renders.",
+    ]
+    return await _complete_rendered(host, manifest, args, started)
+
+
 async def render_and_finish(
-    host: AuditionHost, manifest: Manifest, args: dict[str, Any], started: float
+    host: AuditionHost,
+    manifest: Manifest,
+    args: dict[str, Any],
+    started: float,
+    rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     data = manifest.data
-    folder = manifest.folder / RENDER
+    is_retry = rows is not None
+    folder = manifest.folder / (RENDER if not is_retry else RETRY_RENDER)
     folder.mkdir(exist_ok=True)
-    params = export_params([r["track"] for r in exported(manifest)], folder, 0, data["fileEnd"], TAP)
+    targets = exported(manifest) if rows is None else rows
+    params = export_params([r["track"] for r in targets], folder, 0, data["fileEnd"], TAP)
     manifest.stage(DISPATCHING)
     host.manifest = manifest
     try:
-        done = checks.require_success("export.audio", await host.call("export.audio", params, host.remaining_ms()))
+        raw = await host.call("export.audio", params, host.remaining_ms())
     except HostChanged as stop:
-        if jobs.is_running(stop.result) or "job" in data:
-            data["cost"] = accumulated(data.get("cost"), host, started)
-            manifest.save()
-            return listing(manifest, stop.result)
-        return await failed_render(host, manifest, stop.result, started)
+        data["cost"] = accumulated(data.get("cost"), host, started)
+        manifest.save()
+        return listing(manifest, stop.result)
     except BridgeError as exc:
+        if is_retry:
+            return await _finish_after_retry_failure(host, manifest, args, started, exc.error["message"])
         return await failed_render(host, manifest, not_applied(exc.error["reason"], exc.error["message"]), started)
+    try:
+        done = checks.require_success("export.audio", raw)
+    except HostChanged as stop:
+        if is_retry and stop.result.get("outcome") != Outcome.UNKNOWN:
+            return await _finish_after_retry_failure(host, manifest, args, started, steps.message_of(stop.result))
+        return await failed_render(host, manifest, stop.result, started)
     return await after_render(host, manifest, done, args, started)
 
 
 async def after_render(
     host: Host, manifest: Manifest, done: dict[str, Any], args: dict[str, Any], started: float
 ) -> dict[str, Any]:
+    data = manifest.data
     by_source = files_by_source(done)
-    manifest.data["files"] = {
-        r["track"]["id"]: str(by_source[r["track"]["id"]]) for r in ready(manifest) if r["track"]["id"] in by_source
-    }
-    manifest.data["warnings"] = [*manifest.data["warnings"], *done.get("warnings", ())]
-    manifest.stage(RENDERED)
-    await finish(host, manifest, started)
-    if manifest.data["directory"] is None:
-        cache.prune(manifest.folder.parent, manifest.folder, finished)
-    return present(manifest, args, stored=False)
+    files = dict(data.get("files", {}))
+    for r in ready(manifest):
+        tid = r["track"]["id"]
+        if tid in by_source:
+            files[tid] = str(by_source[tid])
+    data["files"] = files
+    data["warnings"] = [*data["warnings"], *done.get("warnings", ())]
+    if data.get("sampleLoadRetried"):
+        for r in ready(manifest):
+            tid = r["track"]["id"]
+            if (
+                tid in data.get("retryTracks", ())
+                and tid in files
+                and not await asyncio.to_thread(_is_all_zero, Path(files[tid]))
+            ):
+                r.setdefault("notes", []).append(COLD_SAMPLE_RECOVERED)
+    elif isinstance(host, AuditionHost):
+        silent_rows = await asyncio.to_thread(_cold_silent_rows, manifest)
+        if silent_rows and host.remaining_ms() > int(COLD_SAMPLE_WAIT_SECONDS * 1000) + 1000:
+            if COLD_SAMPLE_WAIT_SECONDS > 0:
+                await asyncio.sleep(COLD_SAMPLE_WAIT_SECONDS)
+            data["sampleLoadRetried"] = True
+            data["retryTracks"] = [r["track"]["id"] for r in silent_rows]
+            data.pop("job", None)
+            manifest.stage(RENDERED)
+            return await render_and_finish(host, manifest, args, started, rows=silent_rows)
+    return await _complete_rendered(host, manifest, args, started)
 
 
 async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -437,6 +514,12 @@ async def follow_render(host: Host, manifest: Manifest, args: dict[str, Any], st
         running = {**host.unfinished(result), "folder": str(manifest.folder)}
         return blind.conceal(running, manifest) if manifest.data["blind"] else running
     if result.get("outcome") not in SUCCEEDED:
+        if (
+            manifest.data.get("sampleLoadRetried")
+            and manifest.data.get("files")
+            and result.get("outcome") != Outcome.UNKNOWN
+        ):
+            return await _finish_after_retry_failure(host, manifest, args, started, steps.message_of(result))
         return await failed_render(host, manifest, result, started)
     return await after_render(host, manifest, result, args, started)
 
