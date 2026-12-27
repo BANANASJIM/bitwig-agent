@@ -574,7 +574,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 grid = null;
                 clip = null;
                 parent = null;
-                reference(resolve());
+                reference(initialParameter());
                 models = new Object[] {parameter, laneSet, owner};
                 labels = new String[] {"parameterDeleted", "lanesDeleted", "transportDeleted", "projectDeleted"};
             } else {
@@ -590,7 +590,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 if (clip != null) requireClipAtScene();
                 parent = spec.arrangerClip == null ? null : arranger().locate(proxy, spec.arrangerClip, check);
                 if (parent != null) requireParentAtPlace();
-                Object found = resolve();
+                Object found = initialParameter();
                 if (found == null) {
                     models = new Object[] {laneSet, owner};
                     labels = new String[] {"lanesDeleted", "trackDeleted", "projectDeleted"};
@@ -621,6 +621,13 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         Reason.NATIVE_UNAVAILABLE, "Native automation reference is unavailable for this parameter.");
             parameter = found;
             ref = target;
+        }
+
+        private Object initialParameter() {
+            Object found = resolve();
+            if (found == null && spec.kind != AutomationModule.Target.Kind.MIDI)
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Native automation parameter is unavailable.");
+            return found;
         }
 
         private Object resolve() {
@@ -737,7 +744,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_UNIT,
                         "This MIDI lane does not exist yet, so it has no display scale: create it with normalized values first.");
-            return timeline == null ? a.invoke(referenceRange, ref) : a.invoke(range, timeline);
+            return timeline == null ? a.invoke(referenceRange, ref) : timelineRange(timeline);
         }
 
         /**
@@ -1184,15 +1191,23 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return span <= 0.0 || !Double.isFinite(span) ? 0.0 : spread / span;
     }
 
+    private Object timelineRange(Object timeline) {
+        Object scale = a.invoke(range, timeline);
+        if (scale == null)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Automation timeline has no value range.");
+        return scale;
+    }
+
     private AutomationModule.Listed listed(Listing l, Object lane, Object parameter, int candidate, Object[] device) {
         String name = l.parameterName(parameter);
         Object timeline = arrangerPoints(lane);
         List<?> natives = (List<?>) a.invoke(events, timeline);
-        Object scale = natives.isEmpty() ? null : a.invoke(range, timeline);
-        boolean readable = scale == null || kindOf(scale) != null;
+        boolean empty = natives.isEmpty();
+        Object scale = empty ? null : timelineRange(timeline);
+        boolean readable = empty || kindOf(scale) != null;
         List<AutomationLane.Point> points = null;
         if (AutomationModule.Listed.readsPoints(natives.size(), readable))
-            points = scale == null ? List.of() : pointsOf(new ArrayList<>(natives), new Values(scale));
+            points = empty ? List.of() : pointsOf(new ArrayList<>(natives), new Values(scale));
         return new AutomationModule.Listed(
                 candidate,
                 device == null ? null : (JsonObject) device[0],

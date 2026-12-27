@@ -96,14 +96,17 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
             dispatch.accept(command);
         } finally {
             a.invoke(end, project, false);
-            // A converted track that the host rebuilt is the model now behind the same bank proxy.
-            Object now = resolver.target(proxy);
             List<Object> restore = new ArrayList<>(previous.size());
             for (Object item : previous) {
-                Object target = item == track ? now : item;
-                if (target != null) restore.add(target);
+                if (item == track) {
+                    Object now = resolver.target(proxy);
+                    if (resolver.kind(now) != NativeTrackResolver.Kind.CHANNEL
+                            || !UUID.fromString(trackId).equals(resolver.identity(now))) continue;
+                    item = now;
+                }
+                restore.add(item);
             }
-            restored = restore(selection, restore);
+            restored = restore(selection, restore) && restore.size() == previous.size();
         }
         JsonObject out = info("track_selection.convert_track", restored, previous.size());
         out.addProperty("enabled", true);

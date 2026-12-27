@@ -730,18 +730,21 @@ public final class NativeRoutingAccess implements RoutingPort {
 
     private List<Part> parts(Object device) {
         List<Part> out = new ArrayList<>();
-        Iterator<?> found = ((Stream<?>) a.invoke(descendants, null, device, componentType, null)).iterator();
-        int seen = 0;
-        while (found.hasNext()) {
-            Object model = found.next();
-            if (++seen > MAX_COMPONENTS * 4)
-                throw Errors.notApplied(
-                        Reason.OUT_OF_BOUNDS, "Device holds more routing components than this version reads.");
-            if (!componentType.isInstance(model) || resolver.owner(model, deviceType) != device) continue;
-            if (out.size() >= MAX_COMPONENTS)
-                throw Errors.notApplied(
-                        Reason.OUT_OF_BOUNDS, "Device holds more than " + MAX_COMPONENTS + " sidechain components.");
-            out.add(new Part(model, device, out.size()));
+        try (Stream<?> stream = (Stream<?>) a.invoke(descendants, null, device, componentType, null)) {
+            Iterator<?> found = stream.iterator();
+            int seen = 0;
+            while (found.hasNext()) {
+                Object model = found.next();
+                if (++seen > MAX_COMPONENTS * 4)
+                    throw Errors.notApplied(
+                            Reason.OUT_OF_BOUNDS, "Device holds more routing components than this version reads.");
+                if (!componentType.isInstance(model) || resolver.owner(model, deviceType) != device) continue;
+                if (out.size() >= MAX_COMPONENTS)
+                    throw Errors.notApplied(
+                            Reason.OUT_OF_BOUNDS,
+                            "Device holds more than " + MAX_COMPONENTS + " sidechain components.");
+                out.add(new Part(model, device, out.size()));
+            }
         }
         return out;
     }

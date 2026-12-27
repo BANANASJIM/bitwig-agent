@@ -26,6 +26,16 @@ import org.junit.jupiter.api.function.Executable;
 public final class NativeHostTest {
 
     @Test
+    void nonEnumConstantLookupIsACachedBindingFailure() throws Exception {
+        assertSame(Reason.TARGET_CHANGED, NativeHost.constant(Reason.class, "TARGET_CHANGED"));
+        assertThrows(NoSuchFieldException.class, () -> NativeHost.constant(String.class, "TARGET_CHANGED"));
+        LazyBinding<Object> binding = new LazyBinding<>("Missing enum: ");
+        RpcException failure = assertRpcError(
+                "native_unavailable", () -> binding.get(() -> NativeHost.constant(String.class, "TARGET_CHANGED")));
+        assertSame(failure, assertThrows(RpcException.class, () -> binding.get(() -> fail("retried binding"))));
+    }
+
+    @Test
     void aClosedGateIsAnIncompatibleHostForEveryAccessor() {
         NativeHost runtime = new NativeHost(new Object(), "unsupported-version", () -> {});
         NativeHost.Access grid = runtime.access(), modulators = runtime.access();
