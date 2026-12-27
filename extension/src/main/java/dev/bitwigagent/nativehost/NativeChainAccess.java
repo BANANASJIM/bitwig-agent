@@ -418,7 +418,8 @@ public final class NativeChainAccess implements NativeChains.Access {
     private Object selectorIndex(Layers l, Object device) {
         Object chains = a.invoke(chainsOf, device);
         if (!l.selector.isInstance(chains)) return null;
-        return a.invoke(l.index, a.invoke(l.selection, chains));
+        Object selection = a.invoke(l.selection, chains);
+        return selection == null ? null : a.invoke(l.index, selection);
     }
 
     @Override

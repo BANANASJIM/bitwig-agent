@@ -50,11 +50,11 @@ public final class DialogModule implements HostModule {
     }
 
     private void requireFree() {
-        if (!holds.held(HOLD)) return;
-        for (Holds.View hold : holds.list())
-            if (hold.id.equals(HOLD) && !hold.ackable)
-                throw Errors.notApplied(Reason.BUSY, "Another dialog.answer is waiting for a dialog to close.");
-        throw holds.blocked(HOLD, "An earlier dialog.answer has an unknown outcome.", "Inspect status.dialog");
+        holds.requireClear(
+                HOLD,
+                "Another dialog.answer is waiting for a dialog to close.",
+                "An earlier dialog.answer has an unknown outcome.",
+                "Inspect status.dialog");
     }
 
     @Override
@@ -78,13 +78,13 @@ public final class DialogModule implements HostModule {
             String unresolved =
                     "dialog.answer " + button + " on \"" + dialog.title + "\" was not observed to close it.";
             op.markDispatched();
-            holds.inFlight(
-                    HOLD, op, "dialog.answer " + button + " on \"" + dialog.title + "\" is waiting for it to close.");
-            op.result.whenComplete((result, error) -> {
-                if (holds.release(HOLD, op)) holds.place(HOLD, unresolved);
-            });
+            holds.untilResult(
+                    HOLD,
+                    op,
+                    "dialog.answer " + button + " on \"" + dialog.title + "\" is waiting for it to close.",
+                    unresolved);
             action.invoke();
-            awaitClosed(op, dialog, button, unresolved, scheduler.observeUntil(op));
+            awaitClosed(op, dialog, button, scheduler.observeUntil(op));
         });
     }
 
@@ -95,10 +95,9 @@ public final class DialogModule implements HostModule {
         throw Errors.expectMismatch("The open dialog is another one: \"" + dialog.title + "\".", observed);
     }
 
-    private void awaitClosed(HostOperation op, Dialogs.Dialog dialog, String button, String unresolved, long until) {
+    private void awaitClosed(HostOperation op, Dialogs.Dialog dialog, String button, long until) {
         dialogs.read(op, seen -> {
             if (seen.observed && (seen.dialog == null || seen.dialog.identity != dialog.identity)) {
-                holds.release(HOLD, op);
                 JsonObject out = new JsonObject();
                 Results.stamp(out, Outcome.APPLIED, Verification.NATIVE_READBACK);
                 out.addProperty("button", button);
@@ -106,14 +105,12 @@ public final class DialogModule implements HostModule {
                 if (seen.dialog != null) out.add("dialog", seen.dialog.json());
                 op.result.complete(out);
             } else if (scheduler.expired(until)) {
-                holds.release(HOLD, op);
-                holds.place(HOLD, unresolved);
                 throw Errors.unknown(
                         Reason.NOT_OBSERVED,
                         "Bitwig's \"" + ACTIONS.get(button) + "\" was invoked once, but the dialog \"" + dialog.title
                                 + "\" was not observed closed.",
                         "Inspect status.dialog, then ack " + HOLD + "; never answer again blindly.");
-            } else scheduler.schedule(op, () -> awaitClosed(op, dialog, button, unresolved, until), Scheduler.POLL_MS);
+            } else scheduler.schedule(op, () -> awaitClosed(op, dialog, button, until), Scheduler.POLL_MS);
         });
     }
 }

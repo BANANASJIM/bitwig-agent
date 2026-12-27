@@ -5,6 +5,7 @@ import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
 import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
+import dev.bitwigagent.core.BoundedJson;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostLimits;
@@ -12,6 +13,7 @@ import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.NativeTask;
+import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -285,7 +287,7 @@ public final class ArrangerModule implements HostModule {
                 true,
                 (bridge, track, id, check, beforeWrite) ->
                         bridge.create(track, id, clipStart, clipLength, name, notes, check, beforeWrite),
-                results -> done.accept(shaped(results.get(0), current)));
+                results -> done.accept(writeResult(results.get(0), current)));
     }
 
     /** The launcher clip in {@code source}'s slot, copied onto the same track's timeline. */
@@ -301,7 +303,7 @@ public final class ArrangerModule implements HostModule {
                 (bridge, track, id, check, beforeWrite) ->
                         bridge.copyFromLauncher(track, source.slot.api, id, name, clipStart, check, beforeWrite),
                 // read at completion: Bitwig may have renamed the track after the clip's file since the request
-                results -> done.accept(shaped(results.get(0), trackRefs.ref(index))));
+                results -> done.accept(writeResult(results.get(0), trackRefs.ref(index))));
     }
 
     /** An edit of the arranger clip {@code ref} names: move, resize, rename or delete. */
@@ -314,7 +316,17 @@ public final class ArrangerModule implements HostModule {
                 -1,
                 true,
                 (bridge, track, id, check, beforeWrite) -> bridge.edit(track, ref, kind, args, check, beforeWrite),
-                results -> done.accept(shaped(results.get(0), trackRef)));
+                results -> done.accept(writeResult(results.get(0), trackRef)));
+    }
+
+    private static JsonObject writeResult(JsonObject result, JsonObject trackRef) {
+        JsonObject out = shaped(result, trackRef);
+        BoundedJson.serialize(
+                out,
+                HostLimits.RESPONSE_CHARS,
+                Reason.OUT_OF_BOUNDS,
+                "Arranger response exceeds the bounded transport size.");
+        return out;
     }
 
     /** The access result with arranger clip rows as refs plus values; indexes are no identity. */
@@ -364,17 +376,20 @@ public final class ArrangerModule implements HostModule {
         public final List<JsonObject> trackRefs;
         /** The request is live, the track window did not move and, for a write, the transport is still safe. */
         public final Runnable check;
-        /** The check, then the request marked dispatched and arranger writes quarantined until {@link #settled}. */
+        /** Checks and marks dispatch, reserving arranger writes through completion. */
         public final Runnable beforeWrite;
 
+        private final HostOperation owner;
         private volatile boolean dispatched, settled;
 
         private Session(
+                HostOperation owner,
                 List<Track> tracks,
                 List<String> ids,
                 List<JsonObject> trackRefs,
                 Runnable check,
                 Runnable beforeWrite) {
+            this.owner = owner;
             this.tracks = tracks;
             this.ids = ids;
             this.trackRefs = trackRefs;
@@ -399,15 +414,14 @@ public final class ArrangerModule implements HostModule {
             return unresolved(error.reason, error.getMessage());
         }
 
-        /** Lifts the quarantine: what was dispatched was read back, or its outcome is sent. */
+        /** Records native readback. Result shaping can still fail, so this alone cannot lift quarantine. */
         public void settled() {
             settled = true;
-            holds.release(QUARANTINE);
         }
 
-        /** Whether this operation's write placed the quarantine and has not lifted it. */
+        /** Whether this operation still owns the in-flight quarantine. */
         public boolean held() {
-            return dispatched && !settled;
+            return dispatched && holds.keys(QUARANTINE, Object.class).contains(owner);
         }
 
         /** An unknown result: arranger writes stay refused until the agent inspects arranger.list and acks. */
@@ -426,8 +440,12 @@ public final class ArrangerModule implements HostModule {
          */
         public JsonObject finish(JsonObject result, Throwable error) {
             JsonObject out = error == null ? result : dispatched ? unresolved(error) : Errors.entryResult(error);
-            if (held() && Results.outcomeOf(out) == dev.bitwigagent.core.Outcome.UNKNOWN)
-                out.addProperty("next", next());
+            if (dispatched && Results.outcomeOf(out) == Outcome.UNKNOWN) {
+                // Quantize and slice explicitly settle an unchanged readback as not_observed without a hold.
+                if (settled && error == null && new JsonPrimitive(Reason.NOT_OBSERVED.wire()).equals(out.get("reason")))
+                    holds.release(QUARANTINE, owner);
+                else out.addProperty("next", next());
+            }
             return out;
         }
 
@@ -476,14 +494,15 @@ public final class ArrangerModule implements HostModule {
         Runnable[] guards = guards(op, indexes, offset, write, where);
         holds.inFlight(PENDING, op, "A native arranger operation on " + where + " is running.");
         op.result.whenComplete((r, e) -> holds.release(PENDING, op));
-        return new Session(tracks, ids, current, guards[0], guards[1]);
+        return new Session(op, tracks, ids, current, guards[0], guards[1]);
     }
 
     private Runnable[] guards(HostOperation op, int[] indexes, int offset, boolean write, String where) {
         if (holds.held(PENDING)) throw Errors.notApplied(Reason.BUSY, "Another native arranger operation is pending.");
-        if (write && holds.held(QUARANTINE))
-            throw holds.blocked(
+        if (write)
+            holds.requireClear(
                     QUARANTINE,
+                    "Another native arranger operation is pending.",
                     "An earlier arranger clip write has an unknown outcome; arranger writes are refused.",
                     "Inspect arranger.list");
         if (write) projectState.requireReady();
@@ -503,8 +522,12 @@ public final class ArrangerModule implements HostModule {
         };
         Runnable beforeWrite = () -> {
             check.run();
+            holds.untilResult(
+                    QUARANTINE,
+                    op,
+                    "Verifying an arranger clip write on " + where + ".",
+                    "An arranger clip write on " + where + " has an unknown outcome.");
             op.markDispatched();
-            holds.place(QUARANTINE, "An arranger clip write on " + where + " has an unknown outcome until read back.");
         };
         return new Runnable[] {check, beforeWrite};
     }
@@ -534,7 +557,6 @@ public final class ArrangerModule implements HostModule {
                     for (int i = 0; i < indexes.length; i++)
                         results.add(Errors.withInspect(
                                 call.run(bridge, tracks[i], ids[i], check, beforeWrite), op.inspect));
-                    if (write) holds.release(QUARANTINE);
                     return results;
                 },
                 results -> {

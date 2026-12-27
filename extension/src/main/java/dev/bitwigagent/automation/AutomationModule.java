@@ -26,7 +26,6 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.LauncherState;
 import java.util.*;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -586,7 +585,11 @@ public final class AutomationModule implements HostModule {
         RequestSnapshot snapshot = send == null ? resolved.snapshot() : send.snapshot();
         Object sendProxy = send == null ? null : send.proxy();
         Runnable check = check(op, index, write, List.of(snapshot));
-        Runnable after = unchanged(id, track);
+        Runnable unchanged = unchanged(id, track);
+        Runnable after = () -> {
+            unchanged.run();
+            snapshot.require(op);
+        };
         if (clip == null) {
             run(
                     op,
@@ -675,29 +678,22 @@ public final class AutomationModule implements HostModule {
         for (DeviceSources.Source device : devices) seen.add(RequestSnapshot.of(device));
         Access bridge = access.get(op);
         Runnable check = check(op, at.slot, false, seen);
-        task(
-                op,
-                "track " + id,
-                false,
-                bridge,
-                check,
-                unchanged(id, track),
-                () -> {
-                    List<Target> candidates = new ArrayList<>(fixed);
-                    for (String lane : bridge.midiLanes(track, id, check))
-                        candidates.add(parameter(Target.Kind.MIDI, trackRef, lane, null));
-                    Lanes read = bridge.lanes(track, id, candidates, devices, check);
-                    JsonObject out = Results.readBy(new JsonObject(), Verification.NATIVE_READBACK);
-                    out.add("lanes", lanes(candidates, read.lanes));
-                    for (Map.Entry<String, JsonElement> field : read.provenance.entrySet())
-                        out.add(field.getKey(), field.getValue());
-                    return BoundedJson.serialize(
-                            out,
-                            HostLimits.RESPONSE_CHARS,
-                            Reason.OUT_OF_BOUNDS,
-                            "Automation lanes exceed the bounded transport size.");
-                },
-                out -> out.add("ref", trackRef));
+        task(op, "track " + id, false, bridge, check, unchanged(id, track), () -> {
+            List<Target> candidates = new ArrayList<>(fixed);
+            for (String lane : bridge.midiLanes(track, id, check))
+                candidates.add(parameter(Target.Kind.MIDI, trackRef, lane, null));
+            Lanes read = bridge.lanes(track, id, candidates, devices, check);
+            JsonObject out = Results.readBy(new JsonObject(), Verification.NATIVE_READBACK);
+            out.add("lanes", lanes(candidates, read.lanes));
+            for (Map.Entry<String, JsonElement> field : read.provenance.entrySet())
+                out.add(field.getKey(), field.getValue());
+            out.add("ref", trackRef);
+            return BoundedJson.serialize(
+                    out,
+                    HostLimits.RESPONSE_CHARS,
+                    Reason.OUT_OF_BOUNDS,
+                    "Automation lanes exceed the bounded transport size.");
+        });
     }
 
     static JsonArray lanes(List<Target> candidates, List<Listed> read) {
@@ -720,6 +716,10 @@ public final class AutomationModule implements HostModule {
         return rows;
     }
 
+    /**
+     * Runs the read or write as one native task; {@code check} runs before every native step, {@code after} once the
+     * result is back on the controller thread.
+     */
     private void task(
             HostOperation op,
             String what,
@@ -727,8 +727,7 @@ public final class AutomationModule implements HostModule {
             Access bridge,
             Runnable check,
             Runnable after,
-            Supplier<String> compute,
-            Consumer<JsonObject> finish) {
+            Supplier<String> compute) {
         NativeTask.run(
                 scheduler,
                 holds,
@@ -744,21 +743,17 @@ public final class AutomationModule implements HostModule {
                     if (!write) check.run();
                     after.run();
                     JsonObject out = JsonParser.parseString(serialized).getAsJsonObject();
-                    finish.accept(out);
                     op.result.complete(out);
                 });
     }
 
-    /**
-     * Runs the read or write as one native task; {@code check} runs before every native step, {@code after} once the
-     * result is back on the controller thread.
-     */
     private void admit(boolean write) {
         if (holds.held(PENDING))
             throw Errors.notApplied(Reason.BUSY, "Another native automation operation is pending.");
-        if (write && holds.held(QUARANTINE))
-            throw holds.blocked(
+        if (write)
+            holds.requireClear(
                     QUARANTINE,
+                    "Another native automation operation is pending.",
                     "An earlier automation write has an unknown outcome; automation writes are refused.",
                     "Inspect automation.points.get");
     }
@@ -778,61 +773,50 @@ public final class AutomationModule implements HostModule {
         String what = id == null ? "the transport" : "track " + id;
         Runnable beforeWrite = () -> {
             check.run();
+            holds.untilResult(
+                    QUARANTINE,
+                    op,
+                    "Verifying automation on " + what + ".",
+                    "An automation write on " + what + " has an unknown outcome.");
             op.markDispatched();
-            holds.place(QUARANTINE, "An automation write on " + what + " has an unknown outcome until read back.");
         };
         double[] range = range(p);
-        task(
-                op,
-                what,
-                write,
-                bridge,
-                check,
-                after,
-                () -> {
-                    Target target = scoped.arrangerClip == null
-                            ? scoped
-                            : scoped.at(bridge.place(proxy, id, scoped.arrangerClip, check));
-                    JsonObject result;
-                    if (method.equals(INSERT))
-                        result = inserted(
-                                target,
-                                bridge.insert(proxy, id, target, before -> create(target, before), check, beforeWrite));
-                    else if (write) {
-                        List<AutomationPlan.Request> requests = points(p);
-                        String expected = p.has("expect")
-                                ? p.getAsJsonObject("expect").get("pointsHash").getAsString()
-                                : null;
-                        JsonObject shift = p.has("shift") ? p.getAsJsonObject("shift") : null;
-                        AutomationPlan plan = shift == null
-                                ? new AutomationPlan(expected, requests, range)
-                                : AutomationPlan.shifting(
-                                        expected,
-                                        range,
-                                        shift.has("offset")
-                                                ? shift.get("offset").getAsDouble()
-                                                : 0,
-                                        shift.has("scale") ? shift.get("scale").getAsDouble() : 1);
-                        Function<Observed, AutomationPlan.Write> planned =
-                                target.clip == null && target.automationClip == null
-                                        ? lane -> {
-                                            outsideClips(lane, requests, range);
-                                            return plan.apply(lane);
-                                        }
-                                        : clip -> inClip(plan.apply(clip), clip);
-                        result = written(
-                                bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
-                    } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
-                    if (write) holds.release(QUARANTINE);
-                    return BoundedJson.serialize(
-                            result,
-                            HostLimits.RESPONSE_CHARS,
-                            Reason.OUT_OF_BOUNDS,
-                            "Automation response exceeds the bounded transport size; pass a smaller range.");
-                },
-                out -> {
-                    out.add("ref", scoped.ref);
-                    if (p.has("scope")) out.add("scope", p.get("scope"));
-                });
+        task(op, what, write, bridge, check, after, () -> {
+            Target target = scoped.arrangerClip == null
+                    ? scoped
+                    : scoped.at(bridge.place(proxy, id, scoped.arrangerClip, check));
+            JsonObject result;
+            if (method.equals(INSERT))
+                result = inserted(
+                        target, bridge.insert(proxy, id, target, before -> create(target, before), check, beforeWrite));
+            else if (write) {
+                List<AutomationPlan.Request> requests = points(p);
+                String expected = p.has("expect")
+                        ? p.getAsJsonObject("expect").get("pointsHash").getAsString()
+                        : null;
+                JsonObject shift = p.has("shift") ? p.getAsJsonObject("shift") : null;
+                AutomationPlan plan = shift == null
+                        ? new AutomationPlan(expected, requests, range)
+                        : AutomationPlan.shifting(
+                                expected,
+                                range,
+                                shift.has("offset") ? shift.get("offset").getAsDouble() : 0,
+                                shift.has("scale") ? shift.get("scale").getAsDouble() : 1);
+                Function<Observed, AutomationPlan.Write> planned = target.clip == null && target.automationClip == null
+                        ? lane -> {
+                            outsideClips(lane, requests, range);
+                            return plan.apply(lane);
+                        }
+                        : clip -> inClip(plan.apply(clip), clip);
+                result = written(bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
+            } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
+            result.add("ref", scoped.ref);
+            if (p.has("scope")) result.add("scope", p.get("scope"));
+            return BoundedJson.serialize(
+                    result,
+                    HostLimits.RESPONSE_CHARS,
+                    Reason.OUT_OF_BOUNDS,
+                    "Automation response exceeds the bounded transport size; pass a smaller range.");
+        });
     }
 }

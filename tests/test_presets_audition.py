@@ -1,8 +1,10 @@
 """presets.audition over a fake host that renders synthetic tones for the notes each track was given."""
 
 import asyncio
+import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 import soundfile as sf
 from audition_support import (
@@ -18,9 +20,10 @@ from audition_support import (
 )
 
 from bitwig_agent.analysis_tree import cache
+from bitwig_agent.analysis_tree.execute import analyze_modes
 from bitwig_agent.core.composed import HANDLERS
 from bitwig_agent.errors import BridgeError, bridge_error
-from bitwig_agent.presets_audition import execute, plan
+from bitwig_agent.presets_audition import execute, measure, plan
 from bitwig_agent.presets_audition.manifest import Manifest
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.presets import SCAN_MARGIN_DB, SCAN_SILENCE_DB, TAIL_CEILING_BEATS
@@ -838,3 +841,151 @@ def test_resume_cannot_clean_up_an_active_audition(tmp_path, monkeypatch):
     assert result["outcome"] == "applied"
     assert host.methods().count("tracks.delete") == 1
     assert resume(tmp_path, host, result["runId"])["stored"] is True
+
+
+def _write_stereo_flac(path: Path, left: np.ndarray, right: np.ndarray, rate: int = 48000) -> Path:
+    sf.write(path, np.stack([left, right], axis=1), rate, subtype="PCM_24")
+    return path
+
+
+def test_opposite_polarity_stereo_preset_sounds_on_sweep_phrase_and_noise_floor(tmp_path):
+    preset = Preset("Wide Out Of Phase", db=-12.0, noise_db=-40.0, sounds=frozenset({60, 62}))
+    host = host_for(tmp_path, [preset])
+
+    def render_opposite_polarity(params, signals):
+        files = []
+        for i, (source, signal) in enumerate(zip(params["sources"], signals, strict=True)):
+            path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
+            _write_stereo_flac(path, signal, -signal)  # R = -L -> mid channel cancels identically to 0
+            files.append({"source": source, "file": str(path)})
+        return host.followed({"outcome": "applied", "files": files})
+
+    host.rendered = render_opposite_polarity
+    (row,) = run(tmp_path, host, [preset], scan={"low": 60, "high": 62, "duration": 1, "gap": 1})["items"]
+    assert row["silent"] is False
+    assert row["soundingKeys"] == [60, 62]
+    assert row["noiseFloorDb"] == pytest.approx(-40.0, abs=1.5)
+    assert row["keyLevelsDb"]["60"] > row["noiseFloorDb"] + SCAN_MARGIN_DB
+    assert row["keyLevelsDb"]["61"] < row["noiseFloorDb"] + SCAN_MARGIN_DB
+    assert row["loudness"]["truePeakDbtp"] is not None
+    assert "attackMs" in row
+
+
+def test_short_audible_phrase_under_400ms_is_not_classified_silent(tmp_path):
+    # 0.5 beats at 120 BPM = 250 ms (< 400 ms BS.1770 block): LUFS is unavailable, yet the tone is clearly audible.
+    rate = 48000
+    pre_roll = np.zeros(int(2.0 * rate))
+    t = np.arange(int(0.25 * rate)) / rate
+    phrase = 0.5 * np.sin(2 * math.pi * 440.0 * t)
+    tail = np.zeros(int(1.0 * rate))
+    sig = np.concatenate([pre_roll, phrase, tail])
+    wav = _write_stereo_flac(tmp_path / "short_phrase.flac", sig, -sig, rate=rate)
+
+    line = plan.timeline(
+        {"preRollBeats": 4.0, "phrase": [{"beat": 0, "pitch": 60, "velocity": 100, "duration": 0.5}], "scan": False},
+        4.0,
+        phrase_beats=0.5,
+    )
+    item = plan.item_plan(line, [])
+    item_dict = {
+        "phrase": item.phrase,
+        "scan_span": item.scan_span,
+        "windows": item.windows,
+        "floor": item.floor,
+        "end": item.end,
+        "scan_duration": item.scan_duration,
+    }
+    reqs = measure.requests(item_dict, {"bpm": 120.0}, 1.0)
+    envelopes = analyze_modes(str(wav), list(reqs), reqs)
+    summary = measure.summarize(envelopes)
+    assert summary["loudness"]["integratedLufs"] is None
+    assert summary["loudness"]["truePeakDbtp"] == pytest.approx(-6.02, abs=0.2)
+    assert summary["silent"] is False
+
+    # Short audible phrase with a silent scan still prefers the phrase and stays non-silent.
+    with_silent_scan = {
+        **envelopes,
+        measure.SCAN_LOUDNESS: {"integratedLufs": None, "truePeakDbtp": None, "loudnessRangeLu": None},
+    }
+    summary_with_scan = measure.summarize(with_silent_scan)
+    assert summary_with_scan["loudnessSource"] == measure.PHRASE
+    assert summary_with_scan["silent"] is False
+
+    # Short muted phrase containing only the same -40 dB noise floor as the pre-roll remains silent.
+    noise = 10 ** (-40.0 / 20) * np.random.default_rng(7).standard_normal(len(sig))
+    noisy_wav = _write_stereo_flac(tmp_path / "noisy_short.flac", noise, -noise, rate=rate)
+    noisy_envelopes = analyze_modes(str(noisy_wav), list(reqs), reqs)
+    assert measure.summarize(noisy_envelopes)["silent"] is True
+
+    # Synthetic fallback without PHRASE_LEFT/PHRASE_RIGHT still respects truePeakDbtp against the silence floor.
+    assert (
+        measure.summarize({measure.LOUDNESS: {"integratedLufs": None, "truePeakDbtp": -12.0, "loudnessRangeLu": None}})[
+            "silent"
+        ]
+        is False
+    )
+    assert (
+        measure.summarize({measure.LOUDNESS: {"integratedLufs": None, "truePeakDbtp": None, "loudnessRangeLu": None}})[
+            "silent"
+        ]
+        is True
+    )
+
+
+def test_attack_ms_is_bounded_to_note_on_interval_and_excludes_post_note_gap(tmp_path):
+    line = plan.timeline({"preRollBeats": 2.0, "scan": {"low": 60, "high": 61, "duration": 0.5, "gap": 1.5}}, 4.0)
+    item = plan.item_plan(line, [])
+    assert item.windows[0] == {"key": 60, "start": 2.0, "note_end": 2.5, "end": 4.0}
+    assert item.windows[1] == {"key": 61, "start": 4.0, "note_end": 4.5, "end": 6.0}
+
+    # At 120 BPM (0.5 s/beat):
+    # - Key 60: note-on is [1.0s, 1.25s) (250 ms), gap is [1.25s, 2.0s).
+    #   Plays immediate -20 dB tone during note-on AND a louder -6 dB burst in the gap at 1.6s..1.8s.
+    # - Key 61: note-on is [2.0s, 2.25s) (250 ms), gap is [2.25s, 3.0s).
+    #   Silent during note-on, audible -12 dB burst ONLY in the gap at 2.6s..2.8s.
+    rate = 48000
+    sig = np.zeros(int(4.0 * rate))
+    t = np.arange(len(sig)) / rate
+    tone_wave = np.sin(2 * math.pi * 440.0 * t)
+    sig[int(1.0 * rate) : int(1.25 * rate)] = 10 ** (-20.0 / 20) * tone_wave[int(1.0 * rate) : int(1.25 * rate)]
+    sig[int(1.6 * rate) : int(1.8 * rate)] = 10 ** (-6.0 / 20) * tone_wave[int(1.6 * rate) : int(1.8 * rate)]
+    sig[int(2.6 * rate) : int(2.8 * rate)] = 10 ** (-12.0 / 20) * tone_wave[int(2.6 * rate) : int(2.8 * rate)]
+    wav = _write_stereo_flac(tmp_path / "gap_attack.flac", sig, sig, rate=rate)
+
+    plan_dict = {
+        "phrase": item.phrase,
+        "scan_span": item.scan_span,
+        "windows": item.windows,
+        "floor": item.floor,
+        "end": item.end,
+        "scan_duration": item.scan_duration,
+    }
+    reqs = measure.requests(plan_dict, {"bpm": 120.0}, 0.0)
+    summary = measure.summarize(analyze_modes(str(wav), list(reqs), reqs))
+    # Both keys sound across their full stride (including key 61 whose audio arrived in the gap).
+    assert summary["soundingKeys"] == [60, 61]
+    # Attack is measured strictly within note-on [0, 250 ms]: key 60 attacks immediately (0 ms), ignoring the -6 dB gap burst at 600 ms.
+    assert summary["attackMs"] <= 20.0
+
+    # Key sounding ONLY in the gap produces no spurious >duration attackMs and does not crash.
+    gap_only_plan = {**plan_dict, "windows": [item.windows[1]], "scan_span": (4.0, 6.0)}
+    gap_only_reqs = measure.requests(gap_only_plan, {"bpm": 120.0}, 0.0)
+    gap_only = measure.summarize(analyze_modes(str(wav), list(gap_only_reqs), gap_only_reqs))
+    assert gap_only["soundingKeys"] == [61]
+    assert "attackMs" not in gap_only
+    # Note-on windows containing only sub-threshold noise also return None instead of reporting 0 ms noise attack.
+    assert measure.attack_ms([{"t": 0.0, "rmsDb": -40.0}, {"t": 0.01, "rmsDb": -40.0}], min_db=-34.0) is None
+
+    # Legacy manifest windows without explicit note_end still fall back to scan_duration cleanly.
+    legacy_plan = {
+        **plan_dict,
+        "windows": [{"key": w["key"], "start": w["start"], "end": w["end"]} for w in item.windows],
+    }
+    legacy_reqs = measure.requests(legacy_plan, {"bpm": 120.0}, 0.0)
+    assert legacy_reqs[measure.ATTACK_LEFT]["sections"][0]["endBeat"] == 2.5
+
+    # Slow swell lasting past note-off is bounded by note duration (<= 2000 ms for 4 beats at 120 BPM).
+    slow = Preset("Very Slow Pad", db=-20.0, attack=3.5, drone=True)
+    (row,) = run(tmp_path, host_for(tmp_path, [slow]), [slow], scan=LONG)["items"]
+    assert row["soundingKeys"] == KEYS
+    assert row["attackMs"] <= 2000.0

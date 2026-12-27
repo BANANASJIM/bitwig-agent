@@ -303,3 +303,147 @@ def test_audio_analyze_accepts_all_soundfile_extensions_and_decodes_aiff_and_ogg
     corrupt.write_bytes(b"not valid mp3 bytes")
     with pytest.raises(BridgeError, match="Cannot decode"):
         run(corrupt, mode="level")
+
+
+def test_whole_file_analysis_preserves_final_sample_on_non_integer_second_length(tmp_path):
+    frames = 48005  # (48005 / 48000) * 48000 = 48004.99999999999 -> int(...) previously truncated to 48004
+    x = np.zeros(frames)
+    x[-1] = 0.8
+    path = write(tmp_path / "last_sample.wav", x, x)
+    assert run(path, mode="level")["peak"] == pytest.approx(0.8, abs=1e-3)
+    assert run(path, mode="level", endSeconds=5.0)["peak"] == pytest.approx(0.8, abs=1e-3)
+    self_ref = run(path, mode="level", windowSeconds=2.0, reference=str(path))
+    assert self_ref["windows"][0]["deltaDb"] == 0.0
+
+
+def test_envelope_onsets_exclude_pre_skip_samples_and_stay_inside_span(tmp_path):
+    # Pre-skip click at 6 ms (sample 288) lies in hop 1 [5 ms, 10 ms), before skipSeconds=0.007 (sample 336).
+    pre_only = np.zeros(RATE)
+    pre_only[int(0.006 * RATE)] = 0.9
+    pre_path = write(tmp_path / "pre_only.wav", pre_only, pre_only)
+    out = run(pre_path, mode="onsets", method="envelope", skipSeconds=0.007)
+    assert out["silent"] is True
+    assert out["peak"] == 0.0
+    assert out["onsets"] == []
+
+    # Pre-skip click + real burst at 100 ms: only the post-skip burst is detected, at >= skipSeconds.
+    with_real = pre_only.copy()
+    with_real[int(0.1 * RATE) : int(0.12 * RATE)] = 0.8
+    real_path = write(tmp_path / "with_real.wav", with_real, with_real)
+    out_real = run(real_path, mode="onsets", method="envelope", skipSeconds=0.007)
+    assert out_real["count"] == 1
+    assert all(t >= 0.007 for t in out_real["onsets"])
+    assert out_real["onsets"][0] == pytest.approx(0.1, abs=0.01)
+
+    # Burst at 8 ms (same 5 ms grid hop as 5 ms, after skipSeconds=0.007): timestamp must not precede skipSeconds.
+    post_click = np.zeros(RATE)
+    post_click[int(0.008 * RATE) : int(0.02 * RATE)] = 0.8
+    post_path = write(tmp_path / "post_click.wav", post_click, post_click)
+    out_post = run(post_path, mode="onsets", method="envelope", skipSeconds=0.007)
+    assert out_post["count"] == 1
+    assert out_post["onsets"][0] >= 0.007
+
+    # Fractional sub-0.1 ms skipSeconds (0.00701) never rounds emitted onset below skipSeconds.
+    out_frac = run(post_path, mode="onsets", method="envelope", skipSeconds=0.00701)
+    assert out_frac["count"] == 1
+    assert out_frac["onsets"][0] >= 0.00701
+
+    # Continuous tone already active before skipSeconds does not emit a false boundary onset.
+    steady = write(tmp_path / "steady.wav", tone(1), tone(1))
+    assert run(steady, mode="onsets", method="envelope", skipSeconds=0.007)["onsets"] == []
+
+    # Very short body (< 1 hop) with signal returns empty onsets without falsely marking silent.
+    tiny = np.full(100, 0.5)
+    assert analysis.onsets(tiny, RATE, 0.15, 0.0) == ([], {"silent": False, "peak": 0.5})
+
+
+def test_level_reference_comparison_nulls_incomplete_trailing_windows(tmp_path):
+    target = write(tmp_path / "target.wav", tone(2.0, db=-12), tone(2.0, db=-12))
+    short_ref = write(tmp_path / "ref_short.wav", tone(1.2, db=-18), tone(1.2, db=-18))
+    out = run(target, mode="level", windowSeconds=1.0, reference=str(short_ref))
+    assert len(out["windows"]) == 2
+    assert out["windows"][0]["referenceRmsDb"] is not None
+    assert out["windows"][0]["deltaDb"] == pytest.approx(6.0, abs=0.05)
+    assert out["windows"][1]["referenceRmsDb"] is None
+    assert out["windows"][1]["deltaDb"] is None
+    assert out["summary"] == pytest.approx({"meanDeltaDb": 6.0, "minDeltaDb": 6.0, "maxDeltaDb": 6.0}, abs=0.05)
+
+    # Cross-sample-rate matching partial trailing window (both 1.5s) is still compared, while a shorter ref is nulled.
+    target_15 = write(tmp_path / "t15.wav", tone(1.5, db=-12), tone(1.5, db=-12))
+    ref_44_15 = write(tmp_path / "r44_15.wav", tone(1.5, db=-18, rate=44100), tone(1.5, db=-18, rate=44100), rate=44100)
+    matched = run(target_15, mode="level", windowSeconds=1.0, reference=str(ref_44_15))
+    assert [w["deltaDb"] for w in matched["windows"]] == pytest.approx([6.0, 6.0], abs=0.05)
+
+    ref_44_12 = write(tmp_path / "r44_12.wav", tone(1.2, db=-18, rate=44100), tone(1.2, db=-18, rate=44100), rate=44100)
+    partial = run(target, mode="level", windowSeconds=1.0, reference=str(ref_44_12))
+    assert partial["windows"][0]["deltaDb"] == pytest.approx(6.0, abs=0.05)
+    assert partial["windows"][1]["referenceRmsDb"] is None
+    assert partial["windows"][1]["deltaDb"] is None
+
+
+def test_short_spectral_windows_preserve_overall_chroma(tmp_path):
+    x = tone(1.0, db=-6, hz=440)
+    path = write(tmp_path / "short_win.wav", x, x)
+    out = run(path, mode="bands", key="A:aeolian", windowSeconds=0.5)
+    assert len(out["windows"]) == 2
+    assert all(w["chroma"]["inKeyShare"] is None for w in out["windows"])
+    assert out["chroma"]["inKeyShare"] == 1.0
+    assert out["chroma"]["topPitchClasses"][0] == {"name": "A", "share": 1.0}
+
+
+def test_close_custom_bands_have_unique_keys_and_duplicate_bands_are_rejected(tmp_path):
+    x = tone(1.0, db=-6, hz=1050)
+    path = write(tmp_path / "bands.wav", x, x)
+    close = [[1000.001, 1124.999], [1000.002, 1125.001]]
+    out = run(path, mode="bands", windowSeconds=1.0, bands=close)
+    assert list(out["bandEdgesHz"]) == ["1000.001-1124.999", "1000.002-1125.001"]
+    assert list(out["windows"][0]["bandsDb"]) == ["1000.001-1124.999", "1000.002-1125.001"]
+
+    with pytest.raises(BridgeError, match="duplicate frequency band") as exc:
+        run(path, mode="bands", windowSeconds=1.0, bands=[[100, 500], [100.0, 500.0]])
+    assert exc.value.error["reason"] == "invalid_params"
+
+    with pytest.raises(analysis.WavError, match="duplicate frequency band"):
+        analysis.bands(x, RATE, 1.0, None, 0.0, (("dup", 100.0, 500.0), ("dup", 500.0, 1000.0)))
+
+
+def test_level_silence_ratio_uses_unrounded_window_rms(tmp_path):
+    quiet = np.full(RATE, 0.00099)
+    path = write(tmp_path / "near_quiet.wav", quiet, quiet)
+    out = run(path, mode="level", windowSeconds=0.5)
+    assert out["rms"] == 0.001
+    assert out["silenceRatio"] == 1.0
+
+
+def test_envelope_onsets_include_trailing_partial_hop(tmp_path):
+    x = np.zeros(RATE)
+    x[int(0.999 * RATE)] = 0.9
+    path = write(tmp_path / "trailing_click.wav", x, x)
+    out = run(path, mode="onsets", method="envelope", skipSeconds=0.007)
+    assert out["silent"] is False
+    assert out["peak"] == pytest.approx(0.9, abs=1e-3)
+    assert out["count"] == 1
+    assert 0.99 <= out["onsets"][0] < 1.0
+
+
+def test_whole_span_chroma_preserves_trailing_pitched_content_beyond_max_block(tmp_path):
+    x = np.zeros(17 * RATE)
+    tail = tone(0.5, db=-6, hz=440)
+    x[int(16.5 * RATE) : int(16.5 * RATE) + len(tail)] = tail
+    path = write(tmp_path / "trailing_tone_17s.wav", x, x)
+    out = run(path, mode="bands", key="A:aeolian", windowSeconds=1.0)
+    assert out["windows"][-1]["chroma"]["topPitchClasses"][0]["name"] == "A"
+    assert out["chroma"]["inKeyShare"] > 0.9
+    assert out["chroma"]["topPitchClasses"][0]["name"] == "A"
+    assert out["chroma"]["topPitchClasses"][0]["share"] > 0.9
+
+
+def test_whole_span_chroma_floor_stays_duration_invariant_across_blocks(tmp_path):
+    carrier = tone(34.0, db=-6, hz=3000)
+    quiet_a = tone(34.0, db=-69, hz=440)
+    mix = carrier + quiet_a
+    path = write(tmp_path / "below_floor_34s.wav", mix, mix)
+    out = run(path, mode="bands", key="A:aeolian", windowSeconds=2.0)
+    assert all(w["chroma"]["inKeyShare"] is None and w["chroma"]["topPitchClasses"] == [] for w in out["windows"])
+    assert out["chroma"]["inKeyShare"] is None
+    assert out["chroma"]["topPitchClasses"] == []

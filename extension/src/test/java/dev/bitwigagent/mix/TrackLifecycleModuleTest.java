@@ -12,6 +12,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackWindow;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -1434,6 +1435,7 @@ public final class TrackLifecycleModuleTest {
     }
 
     static final class FakeGroup implements TrackLifecycleModule.GroupAccess {
+        java.util.function.Consumer<Runnable> executor = Runnable::run;
         Runnable effect = () -> {};
         java.util.function.Consumer<String> rename = name -> {};
         int calls;
@@ -1443,7 +1445,7 @@ public final class TrackLifecycleModuleTest {
         String groupId = G, groupParent = TrackWindow.ROOT_PARENT;
 
         public void execute(Runnable work) {
-            work.run();
+            executor.accept(work);
         }
 
         /** The native parents of the other groups after the edit, by group id (the wrapped group moves). */
@@ -1972,5 +1974,91 @@ public final class TrackLifecycleModuleTest {
         HostOperation group = f.submit(module, "tracks.group", groupRequest(f, HostFixture.A));
         f.next();
         assertRpcError("busy", group);
+    }
+
+    @Test
+    void groupOwnsTheFactoryBeforeNativeExecutionAndReleasesItOnPreflightFailure() {
+        HostFixture f = new HostFixture();
+        FakeGroup access = new FakeGroup();
+        List<Runnable> nativeQueue = new ArrayList<>();
+        access.executor = nativeQueue::add;
+        TrackLifecycleModule module = lifecycle(f, access);
+        HostOperation group = f.submit(module, "tracks.group", groupRequest(f, HostFixture.A));
+        f.next();
+        assertEquals(1, nativeQueue.size());
+        assertFalse(group.dispatched());
+        assertRpcError("busy", () -> f.services.holds.ack(TrackFactories.GROUP));
+        HostOperation slice = new HostOperation(f.tasks.after(1000));
+        assertRpcError("busy", () -> TrackFactories.claim(f.services.holds, slice, TrackFactories.SLICE));
+        f.transport.child("isArrangerRecordEnabled").emit(true);
+        nativeQueue.remove(0).run();
+        f.drain();
+        assertRpcError("unsafe_state", group);
+        assertFalse(group.dispatched());
+        assertTrue(f.services.holds.list().isEmpty());
+        TrackFactories.claim(f.services.holds, slice, TrackFactories.SLICE);
+        f.transport.child("isArrangerRecordEnabled").emit(false);
+        assertRpcError("busy", f.start(module, "tracks.group", groupRequest(f, HostFixture.A)));
+        assertTrue(nativeQueue.isEmpty());
+        slice.result.complete(Results.notApplied());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void eachActiveFactoryResistsAckUntilItsUnattributedResult() {
+        for (String method : List.of(TrackFactories.INSERTION, TrackFactories.DUPLICATE, TrackFactories.GROUP)) {
+            HostFixture f = new HostFixture();
+            duplicable(f, () -> {});
+            TrackLifecycleModule module = lifecycle(f, new FakeGroup());
+            JsonObject params = method.equals(TrackFactories.INSERTION)
+                    ? create("audio", -1)
+                    : method.equals(TrackFactories.DUPLICATE)
+                            ? HostFixture.targeting(HostFixture.B)
+                            : groupRequest(f, HostFixture.A);
+            HostOperation op = f.submit(module, method, params, f.tasks.after(300));
+            f.next();
+            assertTrue(op.dispatched(), method);
+            assertFalse(op.result.isDone());
+            assertRpcError("busy", () -> f.services.holds.ack(method));
+            assertRpcError("busy", () -> TrackFactories.requireAttributed(f.services.holds, "slice"));
+            settle(f, op);
+            assertUnknown("not_observed", op);
+            assertRpcError("unresolved", () -> TrackFactories.requireAttributed(f.services.holds, "slice"));
+            f.services.holds.ack(method);
+            assertTrue(f.services.holds.list().isEmpty());
+        }
+    }
+
+    @Test
+    void postAttributionRenameFailureDoesNotLeaveUnattributedHold() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.create = factory -> f.addTrack(2, HostFixture.C, "Audio");
+        f.tracks[2].child("name").notifyWrites = false;
+        HostOperation insert = f.submit(module, "tracks.insert", create("audio", -1), f.tasks.after(400));
+        settle(f, insert);
+        JsonObject insertOut = assertUnknown("not_observed", insert);
+        assertEquals(HostFixture.C, insertOut.getAsJsonObject("ref").get("id").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+
+        HostFixture g = new HostFixture();
+        FakeGroup access = new FakeGroup();
+        access.effect = () -> {
+            group(g, 2, G, 0);
+            g.tracks[0].child("position").emit(1);
+            g.tracks[1].child("position").emit(2);
+            g.bank.child("itemCount").emit(3);
+            parent(g, 2, ROOT);
+            parent(g, 0, G);
+            parent(g, 1, G);
+        };
+        TrackLifecycleModule grouped = lifecycle(g, access);
+        JsonObject groupParams = groupRequest(g, HostFixture.A, HostFixture.B);
+        groupParams.addProperty("name", "Drums");
+        HostOperation group = g.submit(grouped, "tracks.group", groupParams, g.tasks.after(400));
+        settle(g, group);
+        JsonObject groupOut = assertUnknown("not_observed", group);
+        assertEquals(G, groupOut.getAsJsonObject("ref").get("id").getAsString());
+        assertTrue(g.services.holds.list().isEmpty());
     }
 }

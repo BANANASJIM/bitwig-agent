@@ -12,7 +12,6 @@ import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
-import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.TransportSafety;
@@ -158,8 +157,11 @@ public final class MarkerModule implements HostModule {
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "Marker edits need the whole marker list inside the " + WINDOW + "-marker window.");
-        if (holds.held(UNRESOLVED))
+        if (holds.held(UNRESOLVED)) {
+            for (Holds.View hold : holds.list())
+                if (hold.id.equals(UNRESOLVED) && !hold.ackable) throw Errors.notApplied(Reason.BUSY, hold.description);
             throw holds.blocked(UNRESOLVED, "A prior marker write was not observed.", "Inspect markers.list");
+        }
         transportSafety.recheck(op);
         if (method.equals("markers.insert")) {
             insert(op, p, before);
@@ -177,12 +179,20 @@ public final class MarkerModule implements HostModule {
                 return;
             }
         }
-        op.markDispatched();
-        holds.place(UNRESOLVED, "A markers.* write was dispatched and its outcome was not observed.");
+        beginWrite(op);
         CueMarker marker = items[target.slot];
         if (method.equals("markers.set")) marker.name().set(newName);
         else marker.deleteObject();
         awaitMulti(op, method, expected, target.beat, newName, () -> true);
+    }
+
+    private void beginWrite(HostOperation op) {
+        holds.untilResult(
+                UNRESOLVED,
+                op,
+                "A marker write is awaiting observation.",
+                "A markers.* write was dispatched and its outcome was not observed.");
+        op.markDispatched();
     }
 
     private Marker locate(Snapshot snap, JsonObject ref) {
@@ -199,43 +209,40 @@ public final class MarkerModule implements HostModule {
     private void insert(HostOperation op, JsonObject p, Snapshot before) {
         double beat = p.get("beat").getAsDouble();
         for (Marker m : before.markers)
-            if (Math.abs(m.beat - beat) <= BEAT_TOLERANCE)
+            if (sameBeat(m.beat, beat))
                 throw Errors.notApplied(
                         Reason.TARGET_EXISTS, "A marker named " + m.name + " is already at beat " + m.beat + ".");
         if (before.total >= WINDOW) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The marker window is full.");
         double playhead = transport.playPosition().get();
-        op.markDispatched();
-        holds.place(UNRESOLVED, "A markers.* write was dispatched and its outcome was not observed.");
+        beginWrite(op);
         // The native add puts the marker at the playhead and adds nothing where one already sits, so it is made at
         // the beat itself (free, checked above) and the playhead is put back afterwards.
         transport.setPosition(beat);
         scheduler.poll(
                 op,
                 scheduler.deadlineUntil(op),
-                () -> stillStopped(op, playhead) && at(beat),
                 () -> {
+                    transportSafety.recheck(op);
+                    return at(beat);
+                },
+                () -> {
+                    transportSafety.recheck(op);
                     transport.addCueMarkerAtPlaybackPosition();
                     awaitInserted(op, p, before, playhead);
                 },
                 () -> {
+                    transportSafety.recheck(op);
                     transport.setPosition(playhead);
                     unobserved(op, "The playhead was not observed at the marker beat; no marker was added.");
                 });
     }
 
-    /** Playback or recording starting mid-insert stops it before the add; the playhead is still put back. */
-    private boolean stillStopped(HostOperation op, double playhead) {
-        try {
-            transportSafety.recheck(op);
-            return true;
-        } catch (RpcException error) {
-            transport.setPosition(playhead);
-            throw error;
-        }
+    private boolean at(double beat) {
+        return sameBeat(transport.playPosition().get(), beat);
     }
 
-    private boolean at(double beat) {
-        return Math.abs(transport.playPosition().get() - beat) <= BEAT_TOLERANCE;
+    private static boolean sameBeat(double actual, double expected) {
+        return Math.abs(actual - expected) <= BEAT_TOLERANCE;
     }
 
     private void unobserved(HostOperation op, String message) {
@@ -247,29 +254,26 @@ public final class MarkerModule implements HostModule {
         op.result.complete(result);
     }
 
-    /**
-     * The new marker is whatever single entry the multiset gained; it is then named (and moved, should the host have
-     * placed it elsewhere) and the playhead put back in one controller callback.
-     */
+    /** The add has no return identity. Only the single gain at the requested beat can be named. */
     private void awaitInserted(HostOperation op, JsonObject p, Snapshot before, double playhead) {
         Runnable finish = () -> {
             transportSafety.recheck(op);
             transport.setPosition(playhead);
             Snapshot now = read();
             Marker created = gained(now, before);
-            if (created == null) {
-                unobserved(op, "The inserted marker was not observed as a single new entry.");
+            double beat = p.get("beat").getAsDouble();
+            if (created == null || !sameBeat(created.beat, beat)) {
+                unobserved(op, "No single new marker was observed at the requested beat.");
                 return;
             }
-            double beat = p.get("beat").getAsDouble();
             String name = p.has("name") ? p.get("name").getAsString() : created.name;
-            boolean sameName = name.equals(created.name), sameBeat = Math.abs(created.beat - beat) <= BEAT_TOLERANCE;
-            CueMarker marker = items[created.slot];
-            if (!sameName) marker.name().set(name);
-            if (!sameBeat) marker.position().set(beat);
+            if (!name.equals(created.name)) {
+                transportSafety.recheck(op);
+                items[created.slot].name().set(name);
+            }
             Map<String, Integer> expected = before.multiset();
-            expected.merge(new Marker(0, name, beat).key(), 1, Integer::sum);
-            awaitMulti(op, "markers.insert", expected, beat, name, () -> at(playhead));
+            expected.merge(new Marker(0, name, created.beat).key(), 1, Integer::sum);
+            awaitMulti(op, "markers.insert", expected, created.beat, name, () -> at(playhead));
         };
         scheduler.poll(
                 op,
@@ -317,8 +321,6 @@ public final class MarkerModule implements HostModule {
     }
 
     private void finish(HostOperation op, String method, double beat, String name, Outcome outcome, Reason reason) {
-        // An already-satisfied set dispatched nothing, so it leaves no unresolved write behind.
-        if (outcome.succeeded()) holds.release(UNRESOLVED);
         Snapshot now = read();
         JsonObject result = describe(now);
         Results.stamp(result, outcome, Verification.API_READBACK);

@@ -51,20 +51,24 @@ def cut(
     either end is clamped and says so, one outside the file or empty is refused). reference is another file's (rate,
     analyzed channel), cut to the same seconds."""
     rate = source.rate
+    duration = source.frames / rate
     try:
-        resolved = section.resolve(0.0, source.frames / rate, "Seconds", tempo)
+        resolved = section.resolve(0.0, duration, "Seconds", tempo)
     except ValueError as exc:
         raise WavError(str(exc)) from exc
     start_seconds, end_seconds = resolved.values("Seconds")
     start = int(start_seconds * rate)
-    end = min(source.frames, int(end_seconds * rate))
+    if section.end is None or "end" in resolved.clamped or end_seconds >= duration:
+        end = source.frames
+    else:
+        end = min(source.frames, int(end_seconds * rate))
     if end <= start:
         raise WavError(f"{section.label} is shorter than one sample")
     ref = None
     if reference is not None:
         ref_rate, ref_signal = reference
         begin = int(start_seconds * ref_rate)
-        ref = (ref_rate, ref_signal[begin : begin + int((end - start) / rate * ref_rate)])
+        ref = (ref_rate, ref_signal[begin : begin + (end - start) * ref_rate // rate])
     return Clip(source, signal, start_seconds, start, end, tempo, ref, resolved.clamped)
 
 

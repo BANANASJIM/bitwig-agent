@@ -84,7 +84,7 @@ final class NativeClipImportAccess implements ClipImport.Access {
         List<ClipImport.Event> out = new ArrayList<>();
         for (Object event : clips.events(at.clip)) {
             double beats = (Double) a.invoke(length, event);
-            double seconds = (Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event);
+            double seconds = Math.abs((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
             boolean linear = ((List<?>) a.invoke(warpPoints, clips.warpMap(event))).size() == LINEAR;
             out.add(new ClipImport.Event(
                     ((Enum<?>) a.invoke(stretchMode, event)).name(),

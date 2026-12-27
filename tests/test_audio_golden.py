@@ -64,6 +64,17 @@ def _allowed(signal, path, field, old, new):
     )
 
 
+def _zero_share_tie(old_call, new_call, path, field):
+    """Overall chroma runs on the full span instead of summing per-window FFTs, so 0.0-share sidelobes can swap order."""
+    if field != "name" or ".chroma.topPitchClasses[" not in path:
+        return False
+    index = int(path.rsplit("[", 1)[1].split("]", 1)[0])
+    return (
+        old_call["chroma"]["topPitchClasses"][index]["share"] == 0.0
+        and new_call["chroma"]["topPitchClasses"][index]["share"] == 0.0
+    )
+
+
 def test_outputs_match_the_stdlib_baseline_except_the_documented_changes(tmp_path):
     current = run_all(tmp_path)
     assert current.keys() == BASELINE.keys()
@@ -72,7 +83,9 @@ def test_outputs_match_the_stdlib_baseline_except_the_documented_changes(tmp_pat
         signal = call.split(" ", 1)[0]
         diffs: list[tuple[str, str, object, object]] = []
         _diff(old, current[call], call, diffs)
-        unexplained += [d for d in diffs if not _allowed(signal, *d)]
+        unexplained += [
+            d for d in diffs if not (_allowed(signal, *d) or _zero_share_tie(old, current[call], d[0], d[1]))
+        ]
     assert unexplained == []
     for signal, (most, latest) in NO_REAL_ONSETS.items():
         found = current[key(signal, {"mode": "onsets"})]["onsets"]

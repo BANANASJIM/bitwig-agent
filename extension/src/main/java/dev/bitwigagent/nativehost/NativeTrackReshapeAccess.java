@@ -96,14 +96,16 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
             dispatch.accept(command);
         } finally {
             a.invoke(end, project, false);
-            // A converted track that the host rebuilt is the model now behind the same bank proxy.
-            Object now = resolver.target(proxy);
             List<Object> restore = new ArrayList<>(previous.size());
             for (Object item : previous) {
-                Object target = item == track ? now : item;
-                if (target != null) restore.add(target);
+                if (item == track) {
+                    Object now = replacement(proxy, trackId);
+                    if (now == null) continue;
+                    item = now;
+                }
+                restore.add(item);
             }
-            restored = restore(selection, restore);
+            restored = restore(selection, restore) && restore.size() == previous.size();
         }
         JsonObject out = info("track_selection.convert_track", restored, previous.size());
         out.addProperty("enabled", true);
@@ -141,6 +143,18 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
         // Children that are groups now sit in the ungrouped group's parent: read from the model.
         out.add("groupParents", resolver.parentIds(groups));
         return out;
+    }
+
+    private Object replacement(Object proxy, String trackId) {
+        try {
+            Object now = resolver.target(proxy);
+            return resolver.kind(now) == NativeTrackResolver.Kind.CHANNEL
+                            && UUID.fromString(trackId).equals(resolver.identity(now))
+                    ? now
+                    : null;
+        } catch (RuntimeException error) {
+            return null;
+        }
     }
 
     /** Sets the selection to {@code items} and reads it back: true when exactly those items are selected. */
