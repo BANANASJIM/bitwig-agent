@@ -494,3 +494,17 @@ def test_unreadable_clip_gap_matches_by_track_id_when_two_tracks_share_a_name():
     assert song_notes.gap_matches_track(gap_with_id, t1) is True
     assert song_notes.gap_matches_track(gap_with_id, t2) is False
     assert song_notes.gap_matches_track({"track": "Dup"}, t2) is True
+
+
+def test_track_filter_is_persisted_deterministically_only_for_filtered_deeper_views():
+    for level in (0, 1, 2):
+        assert "trackFilter" not in run(level=level)[1]
+    assert "trackFilter" not in run(level=0, tracks=["Lead"])[1]
+    a = run(level=1, tracks=["Lead", "Drums"])[1]
+    b = run(level=1, tracks=["Drums", "Lead"])[1]
+    assert a["trackFilter"] == ["Drums", "Lead"]
+    assert b["trackFilter"] == ["Drums", "Lead"]
+    assert a["source"]["viewHash"] == b["source"]["viewHash"]
+    assert a["source"]["viewHash"] != run(level=1)[1]["source"]["viewHash"]
+    l2 = run(level=2, tracks=["Drums"])[1]
+    assert l2["trackFilter"] == ["Drums"]

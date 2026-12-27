@@ -2,18 +2,33 @@
 suggestions validated against the protocol, over the 8-bar song fixture of test_song_view."""
 
 import asyncio
+import json
 from copy import deepcopy
 
 import pytest
 from fakes import track_ref
-from song_support import IDS, EndMarkerHost, Host, clip, ids, locked, looped_drums, mutated, only, remap, seen, valid
+from song_support import (
+    IDS,
+    EndMarkerHost,
+    Host,
+    clip,
+    ids,
+    locked,
+    looped_drums,
+    mutated,
+    only,
+    point,
+    remap,
+    seen,
+    valid,
+)
 from song_support import diff_run as run
 
-from bitwig_agent.core.invoke import Result, invoke
+from bitwig_agent.core.invoke import Error, Result, invoke
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
-from bitwig_agent.song import chords, diff, diff_handler, view
-from bitwig_agent.song.findings import Scope, narrowest
+from bitwig_agent.song import chords, diff, diff_handler, diff_notes, view
+from bitwig_agent.song.findings import Context, Scope, narrowest
 
 # --- the round trip and the summary -------------------------------------------------------------------------
 
@@ -762,3 +777,270 @@ def test_unicode_black_key_signatures_match_sharp_and_flat_intents(root, scale_i
 def test_declared_pair_parses_unicode_label_even_without_spec():
     declared = {"root": "A♯ / B♭", "scale": "Major", "scaleName": "major"}
     assert diff.declared_pair(declared) == (10, "ionian")
+
+
+def _write_complete_view(tmp_path, name, view_doc):
+    non_chord_unknown = [u for u in view_doc["source"]["unknown"] if u.get("element") != "chords"]
+    cleaned = {
+        **view_doc,
+        "source": {**view_doc["source"], "unknown": non_chord_unknown, "complete": not non_chord_unknown},
+    }
+    path = tmp_path / name
+    path.write_text(json.dumps(cleaned), encoding="utf-8")
+    return str(path)
+
+
+def test_exact_note_onset_outside_bar_is_refused_before_comparison_or_suggestion():
+    bad = exact("Lead", 5, [{"beat": 4, "pitch": 70, "duration": 1}])
+    with pytest.raises(BridgeError, match="beatsPerBar") as exc:
+        run(bad)
+    assert exc.value.error["reason"] == "invalid_params"
+    env = asyncio.run(invoke("song.diff", {"intent": bad, "originBeat": 4}, Host()))
+    assert isinstance(env, Error)
+    assert env.error["code"] == "invalid_params"
+
+    for bad_beat in (4.5, 4 - 1e-9, 3.9999999, 4 - 0.5 / 1048576):
+        with pytest.raises(BridgeError, match="beatsPerBar"):
+            run(exact("Lead", 5, [{"beat": bad_beat, "pitch": 70, "duration": 1}]))
+
+    last_tick = 4 - 1 / 1048576
+    at_last_tick = only(
+        run(exact("Lead", 5, [lead_bar5(), {"beat": last_tick, "pitch": 70, "duration": 1}])),
+        "L2.Lead.5.missing[1]",
+    )
+    assert at_last_tick["suggestion"]["affects"] == ["bar 5"]
+    valid(at_last_tick)
+
+    unreadable = Host()
+    unreadable.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "no names")
+    with pytest.raises(BridgeError, match="beatsPerBar"):
+        run(bad, unreadable)
+    silent = Host()
+    silent.notes = {name: [] for name in silent.notes}
+    with pytest.raises(BridgeError, match="beatsPerBar"):
+        run(exact("*", 5, [{"beat": 4, "pitch": 70, "duration": 1}]), silent)
+
+    waltz = Host()
+    waltz.lanes["timeSignature"] = [point(0, "3/4")]
+    with pytest.raises(BridgeError, match="beatsPerBar"):
+        run(exact("Lead", 5, [{"beat": 3, "pitch": 70, "duration": 1}]), waltz)
+    ok_waltz = run(exact("Lead", 5, [{"beat": 2.5, "pitch": 70, "duration": 1}]), waltz)
+    assert any(f["id"] == "L2.Lead.5.missing[0]" for f in ok_waltz["findings"])
+
+    sustain = only(
+        run(exact("Lead", 5, [lead_bar5(), {"beat": 3.75, "pitch": 72, "duration": 2}])), "L2.Lead.5.missing[1]"
+    )
+    assert sustain["suggestion"]["affects"] == ["bar 5"]
+    valid(sustain)
+
+    _, view_doc = seen(Host(), level=2)
+    for bad_note in (
+        {"beat": -0.25, "pitch": 69, "duration": 1},
+        {"beat": True, "pitch": 69, "duration": 1},
+        {"beat": float("nan"), "pitch": 69, "duration": 1},
+        {"beat": 0, "pitch": "Z4", "duration": 1},
+    ):
+        with pytest.raises(diff_notes.NoteError):
+            diff.diff(exact("Lead", 5, [bad_note]), view_doc)
+
+
+def test_validate_notes_checks_ranges_in_constant_time_and_skips_empty_exact_lists(monkeypatch):
+    _, view_doc = seen(Host(), level=2)
+
+    def forbid_bars_of(_key):
+        raise AssertionError("validate_notes must not expand bar spans")
+
+    monkeypatch.setattr(diff_notes, "bars_of", forbid_bars_of)
+
+    empty_wide = exact("Lead", "-49500-49500", [])
+    diff_notes.validate_notes(Context(empty_wide, view_doc, Scope()))
+
+    disjoint_exact = exact("Lead", "-49500-49500", [{"beat": 4, "pitch": 70, "duration": 1}])
+    diff_notes.validate_notes(Context(disjoint_exact, view_doc, Scope(bars=(50000, 50010))))
+    with pytest.raises(diff_notes.NoteError):
+        diff_notes.validate_notes(Context(disjoint_exact, view_doc, Scope(bars=(1, 5))))
+
+    disjoint_rule = rules("Lead", "-49500-49500", grid="1/0")
+    diff_notes.validate_notes(Context(disjoint_rule, view_doc, Scope(bars=(50000, 50010))))
+    with pytest.raises(diff_notes.NoteError):
+        diff_notes.validate_notes(Context(disjoint_rule, view_doc, Scope(bars=(1, 5))))
+
+    monkeypatch.undo()
+    assert ids(run(exact("Lead", "5-6", []))) == ["L2.Lead.5.extra[0]"]
+
+
+def test_filtered_view_file_marks_out_of_scope_tracks_unknown_and_incomplete(tmp_path):
+    _, filtered = seen(Host(), level=2, tracks=["Drums"])
+    assert filtered["trackFilter"] == ["Drums"]
+    view_path = _write_complete_view(tmp_path, "drums-only.json", filtered)
+
+    lead_exact = run(exact("Lead", 5, [lead_bar5()]), viewFile=view_path)
+    found = only(lead_exact, "L2.Lead.5.notes")
+    assert (found["kind"], found["reason"], found["suggestion"]) == ("unknown", "not_in_file", None)
+    assert (
+        lead_exact["summary"]["differences"],
+        lead_exact["summary"]["unknown"],
+        lead_exact["summary"]["complete"],
+    ) == (0, 1, False)
+
+    lead_rules = run(rules("Lead", "5", onsetsPerBar=[1, 4]), viewFile=view_path)
+    rfound = only(lead_rules, "L2.Lead.5.rules")
+    assert (rfound["kind"], rfound["reason"]) == ("unknown", "not_in_file")
+    assert lead_rules["summary"]["complete"] is False
+
+    for empty_rule in ({"grid": None}, {"grid": None, "source": "plan"}, {}):
+        empty_res = run(rules("Lead", "5", **empty_rule), viewFile=view_path)
+        assert empty_res["findings"] == []
+        assert empty_res["summary"]["complete"] is True
+
+    star_all = run(exact("*", 5, []), viewFile=view_path)
+    assert ids(star_all) == [f"L2.{t}.5.notes" for t in ("Bass", "Keys", "Lead", "Pad")]
+    assert all(f["kind"] == "unknown" and f["reason"] == "not_in_file" for f in star_all["findings"])
+    assert star_all["summary"]["complete"] is False
+    star_drums = run(exact("*", 5, []), viewFile=view_path, tracks=["Drums"])
+    assert star_drums["findings"] == []
+    assert star_drums["summary"]["complete"] is True
+
+    drums_bar1 = [{"beat": b, "pitch": 36, "duration": 0.25, "velocity": 100} for b in range(4)]
+    drums_ok = run(exact("Drums", 1, drums_bar1), viewFile=view_path)
+    assert drums_ok["findings"] == []
+    assert drums_ok["summary"]["complete"] is True
+
+    layers_unfiltered = run({"intent": 1, "bars": {"1": {"layers": ["Drums"]}}}, viewFile=view_path)
+    lf = only(layers_unfiltered, "L1.1.layers")
+    assert (lf["kind"], lf["reason"], lf["actual"]) == ("unknown", "not_in_file", ["Pad", "Bass", "Lead"])
+    assert layers_unfiltered["summary"]["complete"] is False
+    layers_drums = run({"intent": 1, "bars": {"1": {"layers": ["Drums"]}}}, viewFile=view_path, tracks=["Drums"])
+    assert layers_drums["findings"] == []
+    assert layers_drums["summary"]["complete"] is True
+
+    l0 = run({"intent": 1, "song": {"bpm": 150}, "tracks": {"Lead": {"kind": "instrument"}}}, viewFile=view_path)
+    assert l0["findings"] == []
+    assert l0["summary"]["complete"] is True
+
+
+def test_filtered_view_wildcard_does_not_flag_excluded_duplicate_tracks_as_ambiguous(tmp_path):
+    host = Host()
+    twin = deepcopy(host.rows[4])
+    twin["ref"]["id"] = IDS["f"].replace("5", "9")
+    host.rows.append(twin)
+    twin_clip = deepcopy(host.clips[3])
+    twin_clip["ref"]["track"] = deepcopy(twin["ref"])
+    host.clips.append(twin_clip)
+
+    _, drums_view = seen(host, level=2, tracks=["Drums"])
+    drums_path = _write_complete_view(tmp_path, "dup-drums.json", drums_view)
+
+    star_exact = run(exact("*", 5, []), viewFile=drums_path)
+    assert "L0.track.Lead" not in ids(star_exact)
+    assert ids(star_exact) == [f"L2.{t}.5.notes" for t in ("Bass", "Keys", "Lead", "Pad")]
+    lead_unknown = only(star_exact, "L2.Lead.5.notes")
+    assert (lead_unknown["kind"], lead_unknown["reason"]) == ("unknown", "not_in_file")
+    assert len(lead_unknown["refs"]["tracks"]) == 2
+    assert (
+        star_exact["summary"]["differences"],
+        star_exact["summary"]["unknown"],
+        star_exact["summary"]["complete"],
+    ) == (
+        0,
+        4,
+        False,
+    )
+
+    star_empty_rule = run(rules("*", "5", grid=None), viewFile=drums_path)
+    assert star_empty_rule["findings"] == []
+    assert star_empty_rule["summary"]["complete"] is True
+
+    star_scoped = run(exact("*", 5, []), viewFile=drums_path, tracks=["Drums"])
+    assert star_scoped["findings"] == []
+    assert star_scoped["summary"]["complete"] is True
+
+    explicit_lead = run(exact("Lead", 5, []), viewFile=drums_path)
+    ambiguous = only(explicit_lead, "L0.track.Lead")
+    assert ambiguous["kind"] == "ambiguous"
+    assert len(ambiguous["candidates"]) == 2
+
+    _, lead_view = seen(host, level=2, tracks=["Lead"])
+    lead_path = _write_complete_view(tmp_path, "dup-lead.json", lead_view)
+    included_star = run(exact("*", 5, []), viewFile=lead_path, tracks=["Lead"])
+    assert only(included_star, "L0.track.Lead")["kind"] == "ambiguous"
+
+
+def test_view_file_rejects_malformed_track_filter_and_non_positive_beats_per_bar(tmp_path):
+    _, base = seen(Host(), level=2)
+    for name, mutated_view in (
+        ("str.json", {**base, "trackFilter": "Drums"}),
+        ("empty.json", {**base, "trackFilter": []}),
+        ("int.json", {**base, "trackFilter": [1]}),
+        ("unknown-track.json", {**base, "trackFilter": ["Nope"]}),
+        ("zero-bpb.json", {**base, "song": {**base["song"], "beatsPerBar": 0}}),
+    ):
+        path = tmp_path / name
+        path.write_text(json.dumps(mutated_view), encoding="utf-8")
+        with pytest.raises(BridgeError) as exc:
+            run({"intent": 1}, viewFile=str(path))
+        assert exc.value.error["reason"] == "invalid_file", name
+
+
+def test_invalid_grid_denominator_and_scale_mode_are_invalid_params():
+    for bad_rule in ({"grid": "1/0"}, {"grid": "1/00"}, {"scale": "F:notamode"}):
+        doc = rules("Lead", "5", **bad_rule)
+        with pytest.raises(BridgeError) as exc:
+            run(doc)
+        assert exc.value.error["reason"] == "invalid_params"
+        env = asyncio.run(invoke("song.diff", {"intent": doc, "originBeat": 4}, Host()))
+        assert isinstance(env, Error)
+        assert env.error["code"] == "invalid_params"
+
+    silent = Host()
+    silent.notes = {name: [] for name in silent.notes}
+    with pytest.raises(BridgeError) as exc:
+        run(rules("*", "5", grid="1/0"), silent)
+    assert exc.value.error["reason"] == "invalid_params"
+
+
+def test_explicit_null_optional_note_and_rule_fields_behave_like_omitted():
+    null_note = [{"beat": 0, "pitch": 69, "duration": 16, "velocity": None, "channel": None}]
+    assert run(exact("Lead", 5, null_note))["findings"] == []
+
+    missing_doc = exact(
+        "Lead", 5, [lead_bar5(), {"beat": 2, "pitch": 72, "duration": 1, "velocity": None, "channel": None}]
+    )
+    missing = only(run(missing_doc), "L2.Lead.5.missing[1]")
+    assert "velocity" not in missing["expected"]
+    assert "channel" not in missing["expected"]
+    assert missing["suggestion"]["calls"][0]["params"]["notes"] == [
+        {"beat": 2, "pitch": 72, "duration": 1, "velocity": 100}
+    ]
+    valid(missing)
+    assert diff_notes.new_note({"beat": 0, "pitch": 60, "duration": 1, "velocity": None}, 0)["velocity"] == 100
+    assert (
+        diff_notes.new_note({"beat": 0, "pitch": 60, "duration": 1, "velocity": None}, 0, {"velocity": 77})["velocity"]
+        == 77
+    )
+
+    looped = looped_drums()
+    looped_host_uuid = Host()
+    looped_host_uuid.clips, looped_host_uuid.notes = remap(looped.clips, IDS), looped.notes
+    null_rules = rules(
+        "Drums",
+        "1",
+        grid=None,
+        range=None,
+        scale=None,
+        onsetsPerBar=None,
+        operators=None,
+        source=None,
+    )
+    assert run(null_rules, looped_host_uuid)["findings"] == []
+
+    null_intent = {
+        "intent": 1,
+        "timeline": None,
+        "tolerance": {"onsetBeats": None, "durationBeats": None, "velocity": None},
+        "song": {"bpm": None, "timeSignature": None, "key": None, "bars": None},
+        "tracks": {"Lead": {"kind": None, "drums": None}},
+        "bars": {"1": {"chord": None}},
+    }
+    assert run(null_intent)["findings"] == []
+    assert run({"intent": 1, "tolerance": None})["findings"] == []

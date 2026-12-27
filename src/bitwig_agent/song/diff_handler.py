@@ -11,6 +11,7 @@ from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol.base import InputError
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
 from bitwig_agent.song import diff, diff_energy, view
 from bitwig_agent.song.chords import ChordError
@@ -33,7 +34,7 @@ def view_args(intent: dict[str, Any], args: dict[str, Any], levels: list[int]) -
         if GRID_LEVEL in levels and "bars" in intent
         else 0
     )
-    origin = args.get("originBeat", intent.get("timeline", {}).get("originBeat"))
+    origin = args.get("originBeat", (intent.get("timeline") or {}).get("originBeat"))
     return {"level": level, "maxNotes": ALL_NOTES, **({"originBeat": origin} if origin is not None else {})}
 
 
@@ -49,6 +50,7 @@ def _valid_view(seen: Any) -> bool:
     if not (
         is_number(song.get("originBeat"))
         and is_number(song.get("beatsPerBar"))
+        and song["beatsPerBar"] > 0
         and is_number(song.get("endBeat"))
         and isinstance(song.get("key"), dict)
         and isinstance(song["key"].get("declared"), dict)
@@ -101,6 +103,19 @@ def _check_bar_range(seen: dict[str, Any], need: int, bars: tuple[int, int] | No
     )
 
 
+def _check_track_filter(seen: dict[str, Any]) -> None:
+    if "trackFilter" not in seen:
+        return
+    track_filter = seen["trackFilter"]
+    names = {t["name"] for t in seen["tracks"]}
+    if (
+        not isinstance(track_filter, list)
+        or not track_filter
+        or not all(isinstance(t, str) and t in names for t in track_filter)
+    ):
+        raise bridge_error("invalid_file", "viewFile has a malformed trackFilter.")
+
+
 async def load_view_file(
     path: str,
     view_for: dict[str, Any],
@@ -121,6 +136,7 @@ async def load_view_file(
             f"viewFile has originBeat {seen['song']['originBeat']}, but originBeat {view_for['originBeat']} was requested.",
         )
     _check_bar_range(seen, need, bars)
+    _check_track_filter(seen)
     return cast(dict[str, Any], seen)
 
 
@@ -195,7 +211,7 @@ async def handle(client: HostClient, args: dict[str, Any], timeout_ms: int) -> d
         if wanted:
             lookups = await look_up(lookup_client, wanted, timeout_ms)
             done, _ = diff.diff(intent, seen, scope, replace(reads, lookups=lookups))
-    except (ChordError, LevelError) as exc:
+    except (ChordError, LevelError, InputError) as exc:
         raise bridge_error("invalid_params", str(exc)) from exc
     shown, cut = page(done["findings"], args.get("offset", 0), args.get("limit", DEFAULT_FINDINGS))
     return {

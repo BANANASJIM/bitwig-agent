@@ -79,9 +79,9 @@ def song_findings(c: Context) -> None:
         return
     source = want.get("source")
     for name, same, extra in SCALARS:
-        if name in want:
+        if want.get(name) is not None:
             c.add(compare(f"L0.{name}", f"song.{name}", (want[name], song[name]), same, source=source, **extra))
-    if "key" in want:
+    if want.get("key") is not None:
         actual = declared_pair(song["key"]["declared"])
         found = compare(
             "L0.key",
@@ -129,10 +129,10 @@ def track_findings(c: Context) -> None:
             continue
         row = c.track_rows(name)[0]
         base = {"source": want.get("source"), "refs": {"track": row["ref"]}}
-        if "kind" in want:
+        if want.get("kind") is not None:
             same = lambda e, a: e.lower() == str(a).lower()  # noqa: E731
             c.add(compare(f"L0.track.{name}.kind", f"tracks.{name}.kind", (want["kind"], row["type"]), same, **base))
-        if "drums" in want:
+        if want.get("drums") is not None:
             same = lambda e, a: e == a  # noqa: E731
             c.add(
                 compare(
@@ -183,7 +183,11 @@ def layer_finding(
     id, path = f"L1.{bar}.layers", f"bars.{bar}.layers"
     sounding = [la for la in layers if not la.get("mute") and c.scope.track(la["track"]) and la["track"] not in c.skip]
     expected = [n for n in want if n not in c.skip and c.scope.track(n)]
-    if lost := [n for n in c.unreadable_tracks(bar) if c.scope.track(n) and n not in c.skip]:
+    if omitted := [n for n in c.filtered_out_tracks(include=expected) if c.scope.track(n) and n not in c.skip]:
+        return finding(
+            id, 1, "unknown", path=path, bar=bar, expected=expected, actual=omitted, reason="not_in_file", source=source
+        )
+    if lost := [n for n in c.unreadable_tracks(bar) if c.scope.track(n) and n not in c.skip and c.track_included(n)]:
         return finding(
             id, 1, "unknown", path=path, bar=bar, expected=expected, actual=lost, reason="notes", source=source
         )
@@ -233,7 +237,7 @@ def bar_findings(c: Context) -> None:
     rows = bar_rows(c)
     wants = c.intent.get("bars", {})
     for name in ("layers", "chord"):
-        entries = [(key, bar[name]) for key, bar in wants.items() if name in bar]
+        entries = [(key, bar[name]) for key, bar in wants.items() if bar.get(name) is not None]
         for bar, (key, value) in sorted(narrowest(entries).items()):
             if not c.scope.bar(bar):
                 continue
@@ -272,7 +276,7 @@ def summarize(found: list[dict[str, Any]], view: dict[str, Any], skipped: list[s
         "differences": len(found) - kinds["unknown"],
         "unknown": kinds["unknown"],
         "viewHash": view["source"]["viewHash"],
-        "complete": view["source"]["complete"],
+        "complete": bool(view["source"]["complete"]) and kinds["unknown"] == 0,
         **({"notCompared": skipped} if skipped else {}),
     }
 

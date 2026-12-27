@@ -149,7 +149,8 @@ def build(reading: Reading, args: dict[str, Any]) -> dict[str, Any]:
     level = args.get("level", 1)
     song, _, _ = analyze.view(song, {k: args[k] for k in ("originBeat",) if k in args})
     names = [row["ref"]["name"] for row in song.track_rows]
-    unknown_tracks = [n for n in args.get("tracks", []) if n not in names]
+    selected = args.get("tracks")
+    unknown_tracks = [n for n in (selected or ()) if n not in names]
     if unknown_tracks:
         raise bridge_error("invalid_params", f"No track named {unknown_tracks}.", tracks=names)
     unknown: list[dict[str, Any]] = list(song.source.get("unknown", ())) + ([gap] if gap else [])
@@ -179,7 +180,9 @@ def build(reading: Reading, args: dict[str, Any]) -> dict[str, Any]:
         "markers": marker_records(song),
         "tracks": track_records(song),
     }
-    wanted = set(args.get("tracks", names))
+    wanted = set(names if selected is None else selected)
+    if level >= GRID_LEVEL and selected is not None:
+        body["trackFilter"] = [n for n in dict.fromkeys(names) if n in wanted]
     body.update(deeper_levels(song, metrics["metrics"], sections, args, wanted))
     mix_gaps: list[dict[str, Any]] = []
     if level >= MIX_LEVEL:
